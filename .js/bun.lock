@@ -24,7 +24,7 @@
         "@pulumi/pulumi": "3.213.0",
         "@pulumi/tls": "^5.3.0",
         "@sdlcworks/components": "https://github.com/sdlcworks/public-releases/releases/download/components%2Fcomponents%2F0.0.83+sdlc-release.1792531549/package.tgz",
-        "@sdlcworks/machine-components": "https://github.com/sdlcworks/public-releases/releases/download/grammar-provider-auth-u1c/sdlcworks-components-0.0.85-provider-auth.2.tgz",
+        "@sdlcworks/machine-components": "https://github.com/sdlcworks/public-releases/releases/download/grammar-provider-auth-u1c/sdlcworks-machine-components-0.0.85-provider-auth.3.tgz",
         "@smithy/node-http-handler": "4.9.13",
         "js-yaml": "^4.1.1",
         "zod": "4.1.13",
@@ -205,7 +205,7 @@
 
     "@sdlcworks/components": ["@sdlcworks/components@https://github.com/sdlcworks/public-releases/releases/download/components%2Fcomponents%2F0.0.83+sdlc-release.1792531549/package.tgz", { "peerDependencies": { "@pulumi/aws": "^7.14.0", "@pulumi/cloudflare": "6.19.0", "@pulumi/gcp": "^9.6.0", "@pulumi/pulumi": "3.213.0", "typescript": "^5.0.0", "zod": "^4.0.0" }, "optionalPeers": ["@pulumi/aws", "@pulumi/cloudflare", "@pulumi/gcp"] }, "sha512-pDWnA/8Bu4RHh7pRjVVb+B3dJGYBD1HabYN/uTurJ0jyvMeLRuZcBJlA+Lzhhp1jbTBfiNg/KSHFfQHT+wdnAw=="],
 
-    "@sdlcworks/machine-components": ["@sdlcworks/components@https://github.com/sdlcworks/public-releases/releases/download/grammar-provider-auth-u1c/sdlcworks-components-0.0.85-provider-auth.2.tgz", { "dependencies": { "@sdlcworks/providers": "https://github.com/sdlcworks/public-releases/releases/download/grammar-provider-auth-u1c/sdlcworks-providers-0.0.2-provider-auth.2.tgz" }, "peerDependencies": { "@pulumi/aws": "^7.14.0", "@pulumi/cloudflare": "6.19.0", "@pulumi/gcp": "^9.6.0", "@pulumi/pulumi": "3.213.0", "typescript": "^5.0.0", "zod": "^4.0.0" }, "optionalPeers": ["@pulumi/aws", "@pulumi/cloudflare", "@pulumi/gcp"] }, "sha512-enpmMHbKEAl71zfYIDkJCwYrZmYYX0ru9RQjaa5aSVBYZQ6HFRm3fdNaPbEhyTYWATs/m3nxDEArRXFQxnYogQ=="],
+    "@sdlcworks/machine-components": ["@sdlcworks/machine-components@https://github.com/sdlcworks/public-releases/releases/download/grammar-provider-auth-u1c/sdlcworks-machine-components-0.0.85-provider-auth.3.tgz", { "dependencies": { "@sdlcworks/providers": "https://github.com/sdlcworks/public-releases/releases/download/grammar-provider-auth-u1c/sdlcworks-providers-0.0.2-provider-auth.2.tgz" }, "peerDependencies": { "@pulumi/aws": "^7.14.0", "@pulumi/cloudflare": "6.19.0", "@pulumi/gcp": "^9.6.0", "@pulumi/pulumi": "3.213.0", "typescript": "^5.0.0", "zod": "^4.0.0" }, "optionalPeers": ["@pulumi/aws", "@pulumi/cloudflare", "@pulumi/gcp"] }, "sha512-j/1nJr2PC0OkV3BkugNtzg0ss/RFDIKadKIi009pSdW5PY0UB9nJsOXMqa3fNuNjy7G784FEQLj5+eD4aFdSjg=="],
 
     "@sdlcworks/providers": ["@sdlcworks/providers@https://github.com/sdlcworks/public-releases/releases/download/grammar-provider-auth-u1c/sdlcworks-providers-0.0.2-provider-auth.2.tgz", { "peerDependencies": { "zod": "^4.0.0" } }, "sha512-nlcTzxoO7SdfP/Jk2Wh0ze0gR0Pj7CqrXaeEX+d7a4/QXrsebp9UIqa1OdHIWisoiQ5Ibaqjfa/DSRasPJP3mg=="],
 
