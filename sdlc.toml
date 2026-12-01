@@ -9,3 +9,14 @@ build_inputs = { include = ["**"], exclude = [".js/**"] }
 build_cmd = "(cd .js && bun install) && sdlc-components-build --bundle"
 build_destination = "file://.js/infra-bundle.tar.gz"
 build_deps = []
+
+["t3-code"]
+derived_paths = []
+
+["t3-code".build.portable]
+managed_lifetime = "process-group-v1"
+companions = []
+build_inputs = { include = ["compositions/t3-code/**"] }
+build_cmd = "true"
+build_destination = "file://compositions/t3-code/t3-code-0.1.13-r1.tar"
+build_deps = []
