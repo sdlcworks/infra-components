@@ -1,0 +1,29 @@
+import { z } from "zod";
+
+const name = z.string().min(1);
+const cognitionBinding = z.strictObject({
+  binding: name,
+  group: z.string().optional(),
+});
+
+export const offeringConfigurationSchema = z.strictObject({
+  realization: z.string().regex(/^[^/]+\/[\s\S]+$/),
+  composition_package: z.string().regex(/^composition-package-[^:]+$/),
+  composition_version_policy: z.enum(["current", "hold"]).default("current"),
+  anchor: z.strictObject({ project: name, branch: name }).optional(),
+  span_ceiling_seconds: z.int().positive(),
+  recovery_grade: z.enum(["resumable", "disk-only"]).default("resumable"),
+  rest_horizon_seconds: z.int().nonnegative(),
+  dormancy_retention_seconds: z.int().nonnegative(),
+  cognition_bindings: z.array(cognitionBinding).refine(
+    (bindings) => new Set(bindings.map(({ binding }) => binding)).size === bindings.length,
+  ).default([]),
+}).meta({
+  required: ["realization", "composition_package", "span_ceiling_seconds", "rest_horizon_seconds", "dormancy_retention_seconds"],
+});
+
+export const memberAllocationSchema = z.strictObject({
+  cognition_standing: z.enum(["provided", "none"]).default("provided"),
+  cognition_bindings: z.array(name).optional(),
+  worktopic_ref: z.string().optional(),
+}).meta({ required: [] });
