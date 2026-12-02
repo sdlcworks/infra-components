@@ -154,12 +154,14 @@ export type AwsEc2Credentials = z.infer<typeof StaticAwsCredentialsSchema>;
 
 export const AwsEc2ComputeConstraintsSchema = z.strictObject({
   os: z.literal("linux"),
-  architecture: z.enum(["x86_64", "arm64"]),
-  minimumVcpus: positive,
-  minimumMemoryMiB: positive,
-  minimumWorkspaceGiB: positive,
-  attachedVolume: z.enum(["forbidden", "required", "either"]),
-  gpu: z.literal(false),
+  arch: z.enum(["x86-64", "aarch64"]),
+  cpu_cores: positive,
+  memory_mib: positive,
+  disk_gib: positive,
+  egress: z.enum(["open", "none", "restricted-allowlist"]),
+  ingress: z.enum(["none", "public-endpoint"]),
+  confidential_inputs: z.boolean(),
+  recovery: z.enum(["none", "restartable", "resumable"]),
 });
 export type AwsEc2ComputeConstraints = z.infer<typeof AwsEc2ComputeConstraintsSchema>;
 
