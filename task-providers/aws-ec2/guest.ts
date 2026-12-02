@@ -22,8 +22,6 @@ if (hash(runner) !== delivery.runnerSha256) throw new Error("task-runner-digest-
 const members = execFileSync(tar, ["-tzf", archive], { encoding: "utf8" });
 if (members.split("\\n").some((member) => member.startsWith("/") || member.split("/").includes("..")))
   throw new Error("task-archive-path-refused");
-mkdirSync(contentRoot, { mode: 0o700 });
-execFileSync(tar, ["-xzf", archive, "-C", contentRoot, "--no-same-owner"]);
 const architecture = execFileSync("uname", ["-m"], { encoding: "utf8" }).trim();
 if (architecture !== "x86_64" && architecture !== "aarch64") throw new Error("task-runner-system-unsupported");
 
@@ -37,9 +35,29 @@ const metadata = Object.entries({
 }).map(([key, value]) => key + "=" + value).join(",");
 const objectKey = (suffix) => delivery.carriage.runPrefix + "/" + suffix;
 const numberedKey = (sequence) => String(sequence).padStart(20, "0") + ".json";
-const report = { deliveryClaimed: null, entryStarted: null, entryExited: null, commandAcknowledgements: [] };
+const commandFile = join(workspace, "command.json");
+const statusFile = join(workspace, "status.json");
+let report = { deliveryClaimed: null, entryStarted: null, entryExited: null, commandAcknowledgements: [] };
+const listing = execFileSync(aws, [
+  "s3api", "list-objects-v2", "--bucket", delivery.carriage.bucket, "--prefix", objectKey("status/"), "--output", "json",
+], { encoding: "utf8" });
+const { Contents = [] } = listing.trim() ? JSON.parse(listing) : {};
+const statusKeys = Contents.map(({ Key }) => Key).sort();
+if (statusKeys.some((key, index) => key !== objectKey("status/" + numberedKey(index + 1))))
+  throw new Error("task-status-sequence-conflict");
+let statusSequence = statusKeys.length;
+if (statusSequence > 0) {
+  execFileSync(aws, ["s3api", "get-object", "--bucket", delivery.carriage.bucket, "--key", statusKeys.at(-1), statusFile],
+    { stdio: ["ignore", "ignore", "inherit"] });
+  report = JSON.parse(readFileSync(statusFile, "utf8"));
+  if (report.entryExited) process.exit(0);
+}
+
+mkdirSync(contentRoot, { mode: 0o700, recursive: true });
+execFileSync(tar, ["-xzf", archive, "-C", contentRoot, "--no-same-owner"]);
 const commands = new Map();
-let statusSequence = 0;
+const acknowledged = new Set(report.commandAcknowledgements.map((ack) => ack.commandId));
+let runnerSequence = 0;
 let commandSequence = 0;
 let commandFailure;
 const child = spawn(runner, ["run"], { stdio: ["pipe", "pipe", "inherit"] });
@@ -62,8 +80,6 @@ send({
   input_document: delivery.inputDocument,
   maximum_output_bytes: delivery.maximumOutputBytes,
 });
-const commandFile = join(workspace, "command.json");
-const statusFile = join(workspace, "status.json");
 const poll = setInterval(() => {
   if (child.exitCode !== null || child.signalCode !== null) return;
   try {
@@ -92,13 +108,16 @@ child.once("exit", () => clearInterval(poll));
 
 function record(frame) {
   const at = frame.reported_at;
-  if (frame.version !== 1 || frame.run_id !== delivery.runId || frame.sequence !== statusSequence + 1 || !Number.isFinite(Date.parse(at)))
+  if (frame.version !== 1 || frame.run_id !== delivery.runId || frame.sequence !== runnerSequence + 1 || !Number.isFinite(Date.parse(at)))
     throw new Error("task-runner-status-identity-mismatch");
+  runnerSequence = frame.sequence;
   switch (frame.kind) {
     case "delivery-claimed":
+      if (report.deliveryClaimed) return false;
       report.deliveryClaimed = { at };
       break;
     case "entry-started":
+      if (report.entryStarted) return false;
       report.entryStarted = { at };
       break;
     case "entry-exited":
@@ -117,6 +136,8 @@ function record(frame) {
     case "command-acknowledged": {
       const command = commands.get(frame.command_sequence);
       if (!command) throw new Error("task-runner-command-acknowledgement-unknown");
+      if (acknowledged.has(command.commandId)) return false;
+      acknowledged.add(command.commandId);
       report.commandAcknowledgements.push({
         commandId: command.commandId,
         command: command.command,
@@ -129,14 +150,15 @@ function record(frame) {
     default:
       throw new Error("task-runner-status-kind-unknown");
   }
-  statusSequence = frame.sequence;
+  return true;
 }
 
 try {
   for await (const line of createInterface({ input: child.stdout, crlfDelay: Infinity })) {
-    record(JSON.parse(line));
+    if (!record(JSON.parse(line))) continue;
     writeFileSync(statusFile, JSON.stringify(report), { mode: 0o600 });
-    execFileSync(aws, ["s3api", "put-object", "--bucket", delivery.carriage.bucket, "--key", objectKey("status/" + numberedKey(statusSequence)), "--body", statusFile, "--if-none-match", "*", "--metadata", metadata], { stdio: ["ignore", "ignore", "inherit"] });
+    execFileSync(aws, ["s3api", "put-object", "--bucket", delivery.carriage.bucket, "--key", objectKey("status/" + numberedKey(statusSequence + 1)), "--body", statusFile, "--if-none-match", "*", "--metadata", metadata], { stdio: ["ignore", "ignore", "inherit"] });
+    statusSequence += 1;
   }
   const code = await closed;
   if (commandFailure) throw commandFailure;
@@ -170,8 +192,12 @@ else
   mkfs.ext4 -L sdlc-data "$device"
 fi
 install -d ${q(guest.dataMountPath)}
+findmnt --mountpoint ${q(guest.dataMountPath)} --source "$device" >/dev/null ||
 mount "$device" ${q(guest.dataMountPath)}` : "";
   return `#!${guest.shellPath}
+set -euo pipefail
+install -d /usr/local/lib
+cat > /usr/local/lib/sdlc-guest-bootstrap.sh <<'SDLC_GUEST_BOOTSTRAP'
 set -euo pipefail
 export PATH=${q(guest.pathDirectories.join(":"))}
 install -d -m 0700 ${workspace}
@@ -184,5 +210,22 @@ ${guest.tarPath} -tzf ${workspace}/task.archive | while IFS= read -r member; do 
 while ! ${guest.awsCliPath} s3 cp s3://${bucket}/${prefix}/launch-ready.json ${workspace}/launch-ready.json; do sleep 1; done${mountData}
 chmod 0700 ${workspace}/task-runner
 SDLC_DELIVERY=${workspace}/delivery.json ${guest.nodePath} ${workspace}/carriage.mjs
+SDLC_GUEST_BOOTSTRAP
+cat > /etc/systemd/system/sdlc-guest.service <<'SDLC_GUEST_SERVICE'
+[Unit]
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+Restart=on-failure
+RestartSec=10
+ExecStart=${JSON.stringify(guest.shellPath.replaceAll("%", "%%"))} /usr/local/lib/sdlc-guest-bootstrap.sh
+
+[Install]
+WantedBy=multi-user.target
+SDLC_GUEST_SERVICE
+systemctl daemon-reload && systemctl enable --now sdlc-guest.service
 `;
 }
