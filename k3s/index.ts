@@ -4792,6 +4792,17 @@ function buildProbe(
   return probe.type === "tcp" ? buildTcpProbe(probe) : buildHttpProbe(probe);
 }
 
+function buildStartupProbe(
+  probe: z.infer<typeof ProbeSchema>,
+): k8s.types.input.core.v1.Probe {
+  return {
+    ...buildProbe(probe),
+    initialDelaySeconds: 0,
+    periodSeconds: 10,
+    failureThreshold: 30,
+  };
+}
+
 const PLACEHOLDER_IMAGE = "busybox:1.36" as const;
 
 // ---- buildDeployment ----
@@ -4884,6 +4895,9 @@ function buildDeployment({
                   : undefined,
                 readinessProbe: config.readinessProbe
                   ? buildProbe(config.readinessProbe)
+                  : undefined,
+                startupProbe: config.livenessProbe
+                  ? buildStartupProbe(config.livenessProbe)
                   : undefined,
               },
             ],
@@ -5041,6 +5055,9 @@ function buildStatefulSet({
                   : undefined,
                 readinessProbe: config.readinessProbe
                   ? buildProbe(config.readinessProbe)
+                  : undefined,
+                startupProbe: config.livenessProbe
+                  ? buildStartupProbe(config.livenessProbe)
                   : undefined,
               },
             ],
