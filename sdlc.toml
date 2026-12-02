@@ -13,7 +13,7 @@ build_deps = []
 ["t3-code"]
 derived_paths = []
 
-["t3-code".build.portable]
+["t3-code".build.default]
 managed_lifetime = "process-group-v1"
 companions = []
 build_inputs = { include = ["compositions/t3-code/**"] }
