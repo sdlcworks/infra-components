@@ -68,7 +68,7 @@ export async function readScopedInstance(
 ): Promise<{ kind: "found"; output: any; instance: any } | { kind: "missing"; native: JSONValue } | { kind: "conflict"; native: JSONValue }> {
   const runState = context.runState;
   const allocation = context.allocationState;
-  if (!runState || !allocation) throw taskProviderRefusal("ec2-run-state-required", null);
+  if (!runState) throw taskProviderRefusal("ec2-run-state-required", null);
   let output: any;
   try {
     output = await dependencies.ec2.send(new DescribeInstancesCommand({ InstanceIds: [runState.instanceId] }));
@@ -94,13 +94,16 @@ export async function readScopedInstance(
     tags[protectedTags.token] === runState.clientToken;
   const retired =
     instance.State?.Name === "terminated" || instance.State?.Name === "shutting-down";
+  const allocationMatches =
+    !allocation ||
+    (instance.ImageId === allocation.image.id &&
+      instance.InstanceType === allocation.instanceType.name &&
+      instance.SubnetId === allocation.network.subnetId &&
+      instance.IamInstanceProfile?.Arn === allocation.instanceProfileArn);
   const exact =
     identity &&
     (retired ||
-      (instance.ImageId === allocation.image.id &&
-        instance.InstanceType === allocation.instanceType.name &&
-        instance.SubnetId === allocation.network.subnetId &&
-        instance.IamInstanceProfile?.Arn === allocation.instanceProfileArn &&
+      (allocationMatches &&
         instance.HibernationOptions?.Configured === true &&
         mappings.some((mapping: any) => mapping.Ebs?.VolumeId === runState.rootVolumeId) &&
         attachedMatches));
