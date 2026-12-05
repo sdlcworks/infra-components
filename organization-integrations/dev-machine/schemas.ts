@@ -18,6 +18,7 @@ export const offeringConfigurationSchema = z.strictObject({
   cognition_bindings: z.array(cognitionBinding).refine(
     (bindings) => new Set(bindings.map(({ binding }) => binding)).size === bindings.length,
   ).default([]),
+  founding_brief: z.string().min(1).max(4000).optional(),
 }).meta({
   required: ["realization", "composition_package", "span_ceiling_seconds", "rest_horizon_seconds", "dormancy_retention_seconds"],
 });
