@@ -83,22 +83,27 @@ export async function readScopedInstance(
   const tags = Object.fromEntries((instance.Tags ?? []).map((tag: any) => [tag.Key, tag.Value]));
   const mappings = instance.BlockDeviceMappings ?? [];
   const attachedMatches = runState.attachedVolumeId === null || mappings.some((mapping: any) => mapping.Ebs?.VolumeId === runState.attachedVolumeId);
-  const exact =
+  const identity =
     instances.length === 1 &&
     instance.InstanceId === runState.instanceId &&
     instance.ClientToken === runState.clientToken &&
-    instance.ImageId === allocation.image.id &&
-    instance.InstanceType === allocation.instanceType.name &&
-    instance.SubnetId === allocation.network.subnetId &&
-    instance.IamInstanceProfile?.Arn === allocation.instanceProfileArn &&
-    instance.HibernationOptions?.Configured === true &&
-    mappings.some((mapping: any) => mapping.Ebs?.VolumeId === runState.rootVolumeId) &&
-    attachedMatches &&
     tags[protectedTags.run] === sha256(context.runId) &&
     tags[protectedTags.configuration] === runState.configurationDigest &&
     tags[protectedTags.archive] === runState.carriage.archiveSha256 &&
     tags[protectedTags.tree] === runState.carriage.treeSha256 &&
     tags[protectedTags.token] === runState.clientToken;
+  const retired =
+    instance.State?.Name === "terminated" || instance.State?.Name === "shutting-down";
+  const exact =
+    identity &&
+    (retired ||
+      (instance.ImageId === allocation.image.id &&
+        instance.InstanceType === allocation.instanceType.name &&
+        instance.SubnetId === allocation.network.subnetId &&
+        instance.IamInstanceProfile?.Arn === allocation.instanceProfileArn &&
+        instance.HibernationOptions?.Configured === true &&
+        mappings.some((mapping: any) => mapping.Ebs?.VolumeId === runState.rootVolumeId) &&
+        attachedMatches));
   return exact ? { kind: "found", output, instance } : { kind: "conflict", native: nativeJSON(output) };
 }
 
