@@ -170,6 +170,7 @@ const RELEASE_WITNESS_PATH = "/.well-known/sdlc-release";
 const RELEASE_WITNESS_VERSION = 1;
 const RELEASE_WITNESS_MODULE = "__sdlc_release_witness.js";
 const PROOF_TIMEOUT_MS = 5_000;
+const CLOUDFLARE_API_TIMEOUT_MS = 15_000;
 const PROOF_ATTEMPTS = 30;
 const PROOF_RETRY_MS = 2_000;
 const PROOF_MAX_BYTES = 4_096;
@@ -230,14 +231,41 @@ export default wrapped;`;
   return [...modules, { name: RELEASE_WITNESS_MODULE, content, contentType: ESM_MODULE_CONTENT_TYPE }];
 }
 
-async function exactRoute(proof: PublicReleaseProof, scriptName: string, apiToken: string): Promise<boolean> {
-  const response = await fetch(`${CLOUDFLARE_API_BASE}/zones/${proof.route.zoneId}/workers/routes`, {
-    headers: { Authorization: `Bearer ${apiToken}` }, signal: AbortSignal.timeout(PROOF_TIMEOUT_MS), redirect: "error",
-  });
+class TransientRouteObservation extends Error {}
+
+async function observeRoutesOnce(proof: PublicReleaseProof, apiToken: string): Promise<{ pattern: string; script?: string }[]> {
+  let response: Response;
+  try {
+    response = await fetch(`${CLOUDFLARE_API_BASE}/zones/${proof.route.zoneId}/workers/routes`, {
+      headers: { Authorization: `Bearer ${apiToken}` }, signal: AbortSignal.timeout(CLOUDFLARE_API_TIMEOUT_MS), redirect: "error",
+    });
+  } catch (error) {
+    throw new TransientRouteObservation(`${PROOF_REFUSAL}: route observation unreachable (${error instanceof Error ? error.message : String(error)})`);
+  }
+  if (response.status === 429 || response.status >= 500) throw new TransientRouteObservation(`${PROOF_REFUSAL}: route observation failed (${response.status})`);
   if (!response.ok) throw new Error(`${PROOF_REFUSAL}: route observation failed (${response.status})`);
   const payload = await response.json() as { success?: boolean; result?: { pattern: string; script?: string }[] };
   if (payload.success === false || !Array.isArray(payload.result)) throw new Error(`${PROOF_REFUSAL}: invalid route observation`);
-  const matches = payload.result.filter((route) => route.pattern === proof.route.pattern);
+  return payload.result;
+}
+
+async function observeRoutes(proof: PublicReleaseProof, apiToken: string): Promise<{ pattern: string; script?: string }[]> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < PROOF_ATTEMPTS; attempt++) {
+    try {
+      return await observeRoutesOnce(proof, apiToken);
+    } catch (error) {
+      if (!(error instanceof TransientRouteObservation)) throw error;
+      lastError = error;
+    }
+    if (attempt + 1 < PROOF_ATTEMPTS) await new Promise((resolve) => setTimeout(resolve, PROOF_RETRY_MS * (attempt + 1)));
+  }
+  throw lastError;
+}
+
+async function exactRoute(proof: PublicReleaseProof, scriptName: string, apiToken: string): Promise<boolean> {
+  const routes = await observeRoutes(proof, apiToken);
+  const matches = routes.filter((route) => route.pattern === proof.route.pattern);
   if (matches.length > 1 || matches.some((route) => route.script !== scriptName)) throw new Error(`${ROUTE_REFUSAL}: exact route has a foreign holder`);
   return matches.length === 1;
 }
@@ -248,7 +276,7 @@ async function reconcileRoute(proof: PublicReleaseProof, scriptName: string, api
     await fetch(`${CLOUDFLARE_API_BASE}/zones/${proof.route.zoneId}/workers/routes`, {
       method: "POST", headers: { Authorization: `Bearer ${apiToken}`, "Content-Type": "application/json" },
       body: JSON.stringify({ pattern: proof.route.pattern, script: scriptName }),
-      signal: AbortSignal.timeout(PROOF_TIMEOUT_MS), redirect: "error",
+      signal: AbortSignal.timeout(CLOUDFLARE_API_TIMEOUT_MS), redirect: "error",
     });
   } catch {}
   if (!await exactRoute(proof, scriptName, apiToken)) throw new Error(`${PROOF_REFUSAL}: route creation unconfirmed`);

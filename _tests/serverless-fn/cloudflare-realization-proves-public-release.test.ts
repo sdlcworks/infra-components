@@ -27,6 +27,7 @@ let publicAddresses: {address: string; family: number}[];
 let publicCalls: {url: string; options: any}[];
 let timeoutPublic: boolean;
 let stalePublicCalls: number;
+let routeObservationFaults: (() => Response)[];
 let httpsSpy: ReturnType<typeof spyOn>;
 let dnsSpy: ReturnType<typeof spyOn>;
 let timerSpy: ReturnType<typeof spyOn>;
@@ -43,6 +44,7 @@ beforeEach(() => {
   publicAddresses = [{address: "104.16.1.2", family: 4}];
   publicCalls = [];
   stalePublicCalls = 0;
+  routeObservationFaults = [];
   const originalTimeout = globalThis.setTimeout;
   timerSpy = spyOn(globalThis, "setTimeout").mockImplementation(((callback: any, delay: number, ...args: any[]) =>
     originalTimeout(callback, delay === 2000 ? 1 : delay === 5000 ? 5 : delay, ...args)) as any);
@@ -51,6 +53,7 @@ beforeEach(() => {
     const url = String(input);
     requests.push({url, init});
     if (url.endsWith("/workers/routes")) {
+      if (init.method !== "POST" && routeObservationFaults.length) return routeObservationFaults.shift()!();
       if (init.method === "POST") {
         holder = JSON.parse(String(init.body)).script;
         if (loseCreate) throw new Error("lost create acknowledgement");
@@ -131,6 +134,22 @@ test.each([false,true])("absent route is created and exact ownership observed, l
   expect(creates).toHaveLength(1);
   expect(JSON.parse(String(creates[0]!.init.body))).toEqual({pattern:ROUTE.pattern,script:"existing-worker"});
   expect(holder as string | null).toBe("existing-worker");
+});
+
+test("a slow or briefly failing route observation is retried until ownership is observed", async () => {
+  routeObservationFaults = [
+    () => { throw new DOMException("The operation was aborted due to timeout", "TimeoutError"); },
+    () => new Response("upstream", { status: 503 }),
+  ];
+  await deploy();
+  expect(routeObservationFaults).toHaveLength(0);
+  expect(publicCalls).toHaveLength(1);
+});
+
+test("a refused route observation fails without retrying", async () => {
+  routeObservationFaults = [() => new Response("forbidden", { status: 403 }), () => Response.json({success:true, result:[{...ROUTE, script: holder}]})];
+  await expect(deploy()).rejects.toThrow("route observation failed (403)");
+  expect(routeObservationFaults).toHaveLength(1);
 });
 
 test("foreign route is refused before upload or route mutation", async () => {
