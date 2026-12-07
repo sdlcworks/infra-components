@@ -22,7 +22,7 @@ import {
   sha256,
   writeAwsCommandImmutable,
 } from "../aws-common";
-import { readSupervisorTestimonyAcks, realizationAcknowledgements, writeRealizationCommand } from "./supervisor-lane";
+import { readRealizationCommand, readSupervisorTestimonyAcks, realizationAcknowledgements, writeRealizationCommand } from "./supervisor-lane";
 import type { AwsEc2Dependencies } from "./index";
 import type { AwsEc2AllocationState, AwsEc2Configuration, AwsEc2Credentials, AwsEc2RunState } from "./schemas";
 
@@ -132,9 +132,16 @@ async function announce(
   timeout: number,
 ) {
   const runState = { ...context.runState!, supervisorCommandSequence: context.runState!.supervisorCommandSequence + 1 };
-  const commandId = sha256(`${kind}\0${context.actIdentity}`);
+  let commandId = sha256(`${kind}\0${context.actIdentity}`);
   const command = kind === "pause" ? { commandId, kind, graceMilliseconds: timeout } : { commandId, kind };
-  await writeRealizationCommand(dependencies.s3, runState.carriage, command, runState.supervisorCommandSequence);
+  try {
+    await writeRealizationCommand(dependencies.s3, runState.carriage, command, runState.supervisorCommandSequence);
+  } catch (error) {
+    if (typeof error !== "object" || error === null || (error as { name?: unknown }).name !== "aws-object-content-conflict") throw error;
+    const occupant = await readRealizationCommand(dependencies.s3, runState.carriage, runState.supervisorCommandSequence);
+    if (occupant === null || occupant.kind !== kind) throw error;
+    commandId = occupant.commandId;
+  }
   const deadline = dependencies.now().getTime() + timeout;
   let acknowledgements: Acknowledgement[];
   let acknowledgement: Acknowledgement | undefined;

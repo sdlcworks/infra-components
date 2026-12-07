@@ -52,6 +52,29 @@ export async function writeRealizationCommand(
   await putAwsObjectImmutable(s3, location(carriage), relativeKey, bytes, stateAssociation(carriage));
 }
 
+const commandSchema = z.object({
+  version: z.literal(SUPERVISOR_PROTOCOL_VERSION),
+  commandId: z.string().min(1),
+  kind: z.enum(["pause", "resume", "cancel"]),
+  graceMilliseconds: z.number().optional(),
+});
+
+export async function readRealizationCommand(
+  s3: S3Sender,
+  carriage: AwsRunCarriageState,
+  sequence: number,
+): Promise<{ commandId: string; kind: "pause" | "resume" | "cancel" } | null> {
+  const relativeKey = `${SUPERVISOR_COMMAND_KEY_PREFIX}/${String(sequence).padStart(20, "0")}.json`;
+  const bytes = await getAwsObjectOptional(s3, location(carriage), relativeKey);
+  if (bytes === null) return null;
+  try {
+    const { commandId, kind } = commandSchema.parse(JSON.parse(new TextDecoder().decode(bytes)));
+    return { commandId, kind };
+  } catch {
+    throw taskProviderRefusal("ec2-supervisor-command-malformed", { sequence });
+  }
+}
+
 export async function readSupervisorTestimonyAcks(
   s3: S3Sender,
   carriage: AwsRunCarriageState,
