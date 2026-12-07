@@ -188,8 +188,20 @@ export function createPause(dependencies: AwsEc2Dependencies) {
   return async (context: Context): Promise<Account> => {
     try {
       const scoped = await readScopedInstance(dependencies, context);
-      if (scoped.kind !== "found" || scoped.instance.State?.Name !== "running")
+      const state = scoped.kind === "found" ? String(scoped.instance.State?.Name ?? "unknown") : "unscoped";
+      if (scoped.kind !== "found" || (state !== "running" && state !== "stopping" && state !== "stopped"))
         return account(context, { outcome: taskProviderRefusal("ec2-pause-state-invalid", scoped.kind === "found" ? nativeJSON(scoped.output) : scoped.native) });
+      if (state !== "running") {
+        const stopped = await pollState(dependencies, context, "stopped");
+        if (stopped.kind !== "found") return account(context, { outcome: taskProviderRefusal("ec2-hibernation-unwitnessed", stopped.native) });
+        const pausedAt = context.runState!.pauseWitnessedAt ?? dependencies.now().toISOString();
+        const converged = { ...context.runState!, lastProviderState: "stopped" as const, pauseWitnessedAt: pausedAt };
+        return account(context, {
+          runState: converged,
+          providerTestimony: { kind: "witnessed", standing: "paused", observedAt: dependencies.now().toISOString(), native: nativeJSON({ ...stopped.output, flush: "converged" }) },
+          retention: pausedRetention(context, pausedAt),
+        });
+      }
       let runState = context.runState!;
       let environmentStatus = context.environmentStatus;
       let flush = "not-requested";
@@ -226,9 +238,11 @@ export function createResume(dependencies: AwsEc2Dependencies) {
   return async (context: Context): Promise<Account> => {
     try {
       const scoped = await readScopedInstance(dependencies, context);
-      if (scoped.kind !== "found" || scoped.instance.State?.Name !== "stopped" || context.runState?.pauseWitnessedAt === null)
+      const state = scoped.kind === "found" ? String(scoped.instance.State?.Name ?? "unknown") : "unscoped";
+      const resumable = state === "stopped" ? context.runState?.pauseWitnessedAt !== null : state === "pending" || state === "running";
+      if (scoped.kind !== "found" || !resumable)
         return account(context, { outcome: taskProviderRefusal("ec2-resume-state-invalid", scoped.kind === "found" ? nativeJSON(scoped.output) : scoped.native) });
-      await dependencies.ec2.send(new StartInstancesCommand({ InstanceIds: [context.runState!.instanceId] }));
+      if (state === "stopped") await dependencies.ec2.send(new StartInstancesCommand({ InstanceIds: [context.runState!.instanceId] }));
       const running = await pollState(dependencies, context, "running");
       if (running.kind !== "found") return account(context, { outcome: taskProviderLostAnswer("StartInstances", running.native) });
       let environmentStatus = await environment(dependencies, context);
