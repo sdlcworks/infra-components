@@ -31,6 +31,8 @@ export type SupervisorConfig = {
   foundingBrief?: string;
   t3Version: string;
   binT3Archive: string;
+  claudeVersion?: string;
+  binClaudeBinary?: string;
   binAws: string;
   binGit: string;
   binRunuser: string;
@@ -92,6 +94,10 @@ export function loadConfig(env: Record<string, string | undefined>, readFile: (p
   if (foundingBrief !== undefined && typeof foundingBrief !== "string") {
     throw new ConfigError("config-invalid:founding_brief");
   }
+  const claudeVersion = env.SUPERVISOR_CLAUDE_VERSION;
+  if (claudeVersion !== undefined && !/^[A-Za-z0-9][A-Za-z0-9.+_-]{0,127}$/.test(claudeVersion)) {
+    throw new ConfigError("config-claude-version-invalid");
+  }
   const t3Version = env.SUPERVISOR_T3_VERSION;
   if (!t3Version || !/^[A-Za-z0-9][A-Za-z0-9.+_-]{0,127}$/.test(t3Version)) {
     throw new ConfigError("config-invalid:SUPERVISOR_T3_VERSION");
@@ -112,6 +118,10 @@ export function loadConfig(env: Record<string, string | undefined>, readFile: (p
     ...(foundingBrief === undefined ? {} : { foundingBrief }),
     t3Version,
     binT3Archive: absolute(env.SUPERVISOR_BIN_T3_ARCHIVE, "SUPERVISOR_BIN_T3_ARCHIVE"),
+    ...(claudeVersion === undefined ? {} : {
+      claudeVersion,
+      binClaudeBinary: absolute(env.SUPERVISOR_BIN_CLAUDE_BINARY, "SUPERVISOR_BIN_CLAUDE_BINARY"),
+    }),
     binAws: absolute(env.SUPERVISOR_BIN_AWS, "SUPERVISOR_BIN_AWS"),
     binGit: absolute(env.SUPERVISOR_BIN_GIT ?? "/usr/bin/git", "SUPERVISOR_BIN_GIT"),
     binRunuser: absolute(env.SUPERVISOR_BIN_RUNUSER, "SUPERVISOR_BIN_RUNUSER"),

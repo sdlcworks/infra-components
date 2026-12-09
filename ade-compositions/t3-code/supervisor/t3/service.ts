@@ -122,6 +122,26 @@ if (!existing || fs.readlinkSync(launcher) !== executable) {
 }
 `;
 
+const INSTALL_HARNESS = `
+const fs = require("node:fs");
+const { join } = require("node:path");
+const [binDir, name, version, source] = process.argv.slice(1);
+fs.mkdirSync(binDir, { recursive: true });
+const target = join(binDir, name);
+const marker = join(binDir, "." + name + "-version");
+let held;
+try { held = fs.readFileSync(marker, "utf8"); } catch { held = ""; }
+if (held !== version || !fs.existsSync(target)) {
+  const staging = join(binDir, "." + name + "-staging");
+  fs.rmSync(staging, { force: true });
+  fs.copyFileSync(source, staging);
+  fs.chmodSync(staging, 0o755);
+  fs.renameSync(staging, target);
+  fs.writeFileSync(marker, version);
+}
+fs.accessSync(target, fs.constants.X_OK);
+`;
+
 export async function ensureInstalled(config: SupervisorConfig, user: DevboxUser, deps: Pick<ServiceDependencies, "run">): Promise<void> {
   await runUserScript(config, user, deps.run, INSTALL, [
     versionsDir(user), config.t3Version, join(user.home, ".local/bin"), config.binTar, config.binT3Archive,
@@ -130,6 +150,11 @@ export async function ensureInstalled(config: SupervisorConfig, user: DevboxUser
   const expected = config.t3Version.replace(/^v(?=\d)/, "");
   if (!version.split(/\s+/).some(word => word.replace(/^v(?=\d)/, "") === expected)) {
     throw new Error("t3-version-mismatch");
+  }
+  if (config.binClaudeBinary && config.claudeVersion) {
+    await runUserScript(config, user, deps.run, INSTALL_HARNESS, [
+      join(user.home, ".local/bin"), "claude", config.claudeVersion, config.binClaudeBinary,
+    ], 110_000);
   }
 }
 

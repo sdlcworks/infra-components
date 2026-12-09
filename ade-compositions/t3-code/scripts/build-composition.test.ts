@@ -12,8 +12,10 @@ import { gunzipSync } from "node:zlib";
 const source = fileURLToPath(new URL("../", import.meta.url));
 const revision = /^const revision = (\d+);$/m.exec(readFileSync(join(source, "scripts/build-composition.ts"), "utf8"))![1];
 const programFiles = [
+  "claude-pin.json",
   "flake.lock",
   "flake.nix",
+  "supervisor/activity/harness.ts",
   "supervisor/activity/idleness.ts",
   "supervisor/activity/terminal.ts",
   "supervisor/channel/lane.ts",
@@ -21,6 +23,7 @@ const programFiles = [
   "supervisor/code-host/credentials.ts",
   "supervisor/code-host/helper.ts",
   "supervisor/cognition/consumption.ts",
+  "supervisor/cognition/env-seeder.ts",
   "supervisor/cognition/seed.ts",
   "supervisor/commands.ts",
   "supervisor/config.ts",

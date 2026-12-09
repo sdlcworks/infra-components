@@ -7,6 +7,7 @@
       systems = [ "x86_64-linux" "aarch64-linux" ];
       forSystems = nixpkgs.lib.genAttrs systems;
       pin = builtins.fromJSON (builtins.readFile ./t3-pin.json);
+      claudePin = builtins.fromJSON (builtins.readFile ./claude-pin.json);
       wrappers = forSystems (system:
         let
           pkgs = nixpkgs.legacyPackages.${system};
@@ -15,12 +16,15 @@
             fileset = pkgs.lib.fileset.fileFilter (file: !pkgs.lib.hasSuffix ".test.ts" file.name) ./supervisor;
           };
           t3Archive = pkgs.fetchurl { inherit (pin.assets.${system}) url sha256; };
+          claudeBinary = pkgs.fetchurl { inherit (claudePin.assets.${system}) url sha256; };
         in
         pkgs.writeShellApplication {
           name = "ade-supervisor";
           runtimeInputs = if pin.designated then [ pkgs.nodejs_22 pkgs.awscli2 pkgs.gnutar pkgs.coreutils ] else [ ];
           text = if pin.designated then ''
             export SUPERVISOR_BIN_T3_ARCHIVE=${t3Archive}
+            export SUPERVISOR_BIN_CLAUDE_BINARY=${claudeBinary}
+            export SUPERVISOR_CLAUDE_VERSION=${pkgs.lib.escapeShellArg claudePin.version}
             export SUPERVISOR_T3_VERSION=${pkgs.lib.escapeShellArg pin.version}
             export SUPERVISOR_BIN_GIT=${pkgs.git}/bin/git
             export SUPERVISOR_BIN_AWS=${pkgs.awscli2}/bin/aws
