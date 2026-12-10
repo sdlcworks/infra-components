@@ -4,7 +4,7 @@ import { hasErrno } from "../channel/lane.ts";
 import { DEFAULT_ACTIVITY_POLL_SECONDS } from "../config.ts";
 import type { Signal } from "../protocol.ts";
 
-export const AGENT_EXECUTABLES = new Set(["claude", "grok", "codex"]);
+export const AGENT_EXECUTABLES = new Set(["claude", "opencode", "codex"]);
 export const ACTIVE_CPU_RATIO = 0.02;
 const MINIMUM_ACTIVE_JIFFIES = 2;
 const CLOCK_TICKS_PER_SECOND = 100;

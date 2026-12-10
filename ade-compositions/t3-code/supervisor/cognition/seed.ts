@@ -1,7 +1,7 @@
 import { hasKeys } from "../protocol.ts";
 
 export const PROVIDED_INSTANCE_LABEL_PREFIX = "SDLC-provided";
-export const PROVIDER_HARNESS = { xai: "grok", anthropic_api: "claude" } as const;
+export const PROVIDER_HARNESS = { openrouter: "opencode" } as const;
 export type ProviderKey = keyof typeof PROVIDER_HARNESS;
 export type FacetSet = { facets: Array<{ provider: ProviderKey; api_key: string }> };
 export type ProviderInstance = { providerKey: string; instanceId: string; status: "configured" | "failed"; detail: string | null };
@@ -32,7 +32,7 @@ export function parseFacet(text: string): FacetSet {
   for (const entry of value.facets) {
     if (!hasKeys(entry, ["provider", "api_key"])) throw new FacetError("facet-malformed");
     const { provider, api_key } = entry;
-    if (provider !== "xai" && provider !== "anthropic_api") throw new FacetError("facet-provider-unsupported");
+    if (provider !== "openrouter") throw new FacetError("facet-provider-unsupported");
     if (typeof api_key !== "string" || !api_key.trim()) throw new FacetError("facet-key-absent:" + provider);
     if (seen.has(provider)) throw new FacetError("facet-provider-duplicate:" + provider);
     seen.add(provider);

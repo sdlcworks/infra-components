@@ -15,6 +15,7 @@ const programFiles = [
   "claude-pin.json",
   "flake.lock",
   "flake.nix",
+  "opencode-pin.json",
   "supervisor/activity/harness.ts",
   "supervisor/activity/idleness.ts",
   "supervisor/activity/terminal.ts",

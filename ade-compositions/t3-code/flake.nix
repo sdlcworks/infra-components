@@ -8,6 +8,7 @@
       forSystems = nixpkgs.lib.genAttrs systems;
       pin = builtins.fromJSON (builtins.readFile ./t3-pin.json);
       claudePin = builtins.fromJSON (builtins.readFile ./claude-pin.json);
+      opencodePin = builtins.fromJSON (builtins.readFile ./opencode-pin.json);
       wrappers = forSystems (system:
         let
           pkgs = nixpkgs.legacyPackages.${system};
@@ -17,6 +18,12 @@
           };
           t3Archive = pkgs.fetchurl { inherit (pin.assets.${system}) url sha256; };
           claudeBinary = pkgs.fetchurl { inherit (claudePin.assets.${system}) url sha256; };
+          opencodeArchive = pkgs.fetchurl { inherit (opencodePin.assets.${system}) url sha256; };
+          opencodeBinary = pkgs.runCommand "opencode-${opencodePin.version}" { } ''
+            mkdir -p $out
+            tar -xzOf ${opencodeArchive} opencode > $out/opencode
+            chmod 0755 $out/opencode
+          '';
         in
         pkgs.writeShellApplication {
           name = "ade-supervisor";
@@ -25,6 +32,8 @@
             export SUPERVISOR_BIN_T3_ARCHIVE=${t3Archive}
             export SUPERVISOR_BIN_CLAUDE_BINARY=${claudeBinary}
             export SUPERVISOR_CLAUDE_VERSION=${pkgs.lib.escapeShellArg claudePin.version}
+            export SUPERVISOR_BIN_OPENCODE_BINARY=${opencodeBinary}/opencode
+            export SUPERVISOR_OPENCODE_VERSION=${pkgs.lib.escapeShellArg opencodePin.version}
             export SUPERVISOR_T3_VERSION=${pkgs.lib.escapeShellArg pin.version}
             export SUPERVISOR_BIN_GIT=${pkgs.git}/bin/git
             export SUPERVISOR_BIN_AWS=${pkgs.awscli2}/bin/aws

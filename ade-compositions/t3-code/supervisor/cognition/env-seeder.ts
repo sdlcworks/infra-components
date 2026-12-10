@@ -4,8 +4,7 @@ import { runAsUser, runUserScript, type DevboxUser, type Runner } from "../t3/se
 import { PROVIDER_HARNESS, type FacetSet, type ProviderInstance, type ProviderInstanceSeeder, type ProviderKey } from "./seed.ts";
 
 export const PROVIDER_ENVIRONMENT: Record<ProviderKey, string> = {
-  xai: "XAI_API_KEY",
-  anthropic_api: "ANTHROPIC_API_KEY",
+  openrouter: "OPENROUTER_API_KEY",
 };
 
 const WRITE_PROVIDER_ENV = `

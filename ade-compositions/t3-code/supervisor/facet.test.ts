@@ -26,25 +26,25 @@ const qaGoFixture = {
     {
       "version": 1,
       "commandId": "go-e2-facet",
-      "ephemeralPublicKey": "MCowBQYDK2VuAyEAVJIIVTbSQ7BEwCLFlz6Zk1i5YdnqLx1ARlyCmb/YxH4=",
-      "nonce": "nBgCH571T9tyJykK",
-      "ciphertext": "5eNqs/jZfWCzcYd1eSOUbhDIhQIy0uVClA7RGvWC8yw9uPpcy1CQQcVaUM9/R3N8eR9sdKB3/7Boy5Y0Yw4WPquH5oC41s0HjFhe99U6XbSDO1Yv0o+hw5+gf7K1lAQBONDkxdw1RHdzGO2p",
-      "tag": "EStO2IR5xC8AMcuuanMDrw=="
+      "ephemeralPublicKey": "MCowBQYDK2VuAyEAvCF4FU6siEHUaqVgJaN9mBWi+gr/PvbGQqBqtUGrcio=",
+      "nonce": "PrRUwjJw0pq4DYA4",
+      "ciphertext": "UZpMOqdOgsNTxh1q7rhQ/wSYLEf6cm94R0BGY+YNOhUt2mPUL3k6Qe/t9+d1k3MWlJ/lPg7KFBZt1EFgS1bNp5kH",
+      "tag": "aPgHZXGk0/W4MnBXnjOpKg=="
     },
     {
       "version": 1,
       "commandId": "go-e2-facet",
-      "ephemeralPublicKey": "MCowBQYDK2VuAyEAaOo5MAE9hXE2OtVTpOQ3wiCj3JycUuqmzLo7ZR8dKBA=",
-      "nonce": "U5b4w1jNgONNyJtV",
-      "ciphertext": "v1BFDaJlxIC5eOozWwRVIiN2OlJuxBjyWsNuuwl5AtqTKuLXHl/WpeKBiTcYSNrG9SPtfA==",
-      "tag": "530uA/eb7ZuxjZrK5Ptb6Q=="
+      "ephemeralPublicKey": "MCowBQYDK2VuAyEAdcQNbFJZPsYO3gbmmUKPDK41brYuDNi+Du2Uao/XO20=",
+      "nonce": "X0kOGQRMYj3jqLnw",
+      "ciphertext": "QKkTzOkSSm4KzXgZ0VUio5sWoY0+NCHKB5+M1EOa9Cm8lLG3L6xVPbXzM2ysx4p2LxEgsT7635OfyypgW1t0WyG+",
+      "tag": "rb2UALNlj4yBhxFymLnDIw=="
     }
   ]
 };
 
 const expected = [
-  { facets: [{ provider: "anthropic_api", api_key: "test-anthropic" }, { provider: "xai", api_key: "test-xai" }] },
-  { facets: [{ provider: "xai", api_key: "test-xai" }] },
+  { facets: [{ provider: "openrouter", api_key: "test-openrouter" }] },
+  { facets: [{ provider: "openrouter", api_key: "test-openrouter" }] },
 ];
 const key = (encoded: string) => createPrivateKey({ key: Buffer.from(encoded, "base64"), format: "der", type: "pkcs8" });
 const environmentKey = {
@@ -71,10 +71,10 @@ test("the QA providedcustody cross-fixture opens both Go envelopes and refuses a
 
 test("facet parsing refuses unknown or duplicate providers, empty keys and unknown fields", () => {
   assert.deepEqual(parseFacet('{"facets":[]}'), { facets: [] });
-  assert.throws(() => parseFacet('{"facets":[{"provider":"other","api_key":"sensitive"}]}'), /facet-provider-unsupported/);
-  assert.throws(() => parseFacet('{"facets":[{"provider":"xai","api_key":" "}]}'), /facet-key-absent:xai/);
-  assert.throws(() => parseFacet('{"facets":[{"provider":"xai","api_key":"x","extra":"ordinary"}]}'), /facet-malformed/);
-  assert.throws(() => parseFacet('{"facets":[{"provider":"xai","api_key":"x"},{"provider":"xai","api_key":"y"}]}'), /facet-provider-duplicate:xai/);
+  assert.throws(() => parseFacet('{"facets":[{"provider":"anthropic_api","api_key":"sensitive"}]}'), /facet-provider-unsupported/);
+  assert.throws(() => parseFacet('{"facets":[{"provider":"openrouter","api_key":" "}]}'), /facet-key-absent:openrouter/);
+  assert.throws(() => parseFacet('{"facets":[{"provider":"openrouter","api_key":"x","extra":"ordinary"}]}'), /facet-malformed/);
+  assert.throws(() => parseFacet('{"facets":[{"provider":"openrouter","api_key":"x"},{"provider":"openrouter","api_key":"y"}]}'), /facet-provider-duplicate:openrouter/);
 });
 
 test("the boot window refuses a conflicting span key and admits fresh keys in new spans", async t => {
@@ -162,7 +162,7 @@ test("a supervisor boots and consumes a sealed facet without putting material in
   const final = writes.at(-1)!;
   assert.equal(final.cognition.observability, "unavailable");
   assert.deepEqual(final.cognition.instances.map(({ providerKey, status, detail }) => [providerKey, status, detail]), [
-    ["anthropic_api", "failed", "seeding-surface-undiscovered"], ["xai", "failed", "seeding-surface-undiscovered"],
+    ["openrouter", "failed", "seeding-surface-undiscovered"],
   ]);
   assert.equal(final.acknowledgements.find(ack => ack.commandId === envelope.commandId)?.detail, "facet-configuration-refused");
   assert.equal(final.acknowledgements.at(-1)?.commandId, "cancel");
@@ -172,7 +172,7 @@ test("a supervisor boots and consumes a sealed facet without putting material in
     const path = join(root, name);
     if ((await stat(path)).isFile()) filesystemText.push(await readFile(path, "utf8"));
   }
-  for (const sentinel of ["test-xai", "test-anthropic"]) {
+  for (const sentinel of ["test-openrouter"]) {
     assert(!JSON.stringify(writes).includes(sentinel));
     assert(commandArgs.every(args => args.every(arg => !arg.includes(sentinel))));
     assert(filesystemText.every(file => !file.includes(sentinel)));

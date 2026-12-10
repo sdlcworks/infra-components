@@ -33,6 +33,8 @@ export type SupervisorConfig = {
   binT3Archive: string;
   claudeVersion?: string;
   binClaudeBinary?: string;
+  opencodeVersion?: string;
+  binOpencodeBinary?: string;
   binAws: string;
   binGit: string;
   binRunuser: string;
@@ -98,6 +100,10 @@ export function loadConfig(env: Record<string, string | undefined>, readFile: (p
   if (claudeVersion !== undefined && !/^[A-Za-z0-9][A-Za-z0-9.+_-]{0,127}$/.test(claudeVersion)) {
     throw new ConfigError("config-claude-version-invalid");
   }
+  const opencodeVersion = env.SUPERVISOR_OPENCODE_VERSION;
+  if (opencodeVersion !== undefined && !/^[A-Za-z0-9][A-Za-z0-9.+_-]{0,127}$/.test(opencodeVersion)) {
+    throw new ConfigError("config-opencode-version-invalid");
+  }
   const t3Version = env.SUPERVISOR_T3_VERSION;
   if (!t3Version || !/^[A-Za-z0-9][A-Za-z0-9.+_-]{0,127}$/.test(t3Version)) {
     throw new ConfigError("config-invalid:SUPERVISOR_T3_VERSION");
@@ -121,6 +127,10 @@ export function loadConfig(env: Record<string, string | undefined>, readFile: (p
     ...(claudeVersion === undefined ? {} : {
       claudeVersion,
       binClaudeBinary: absolute(env.SUPERVISOR_BIN_CLAUDE_BINARY, "SUPERVISOR_BIN_CLAUDE_BINARY"),
+    }),
+    ...(opencodeVersion === undefined ? {} : {
+      opencodeVersion,
+      binOpencodeBinary: absolute(env.SUPERVISOR_BIN_OPENCODE_BINARY, "SUPERVISOR_BIN_OPENCODE_BINARY"),
     }),
     binAws: absolute(env.SUPERVISOR_BIN_AWS, "SUPERVISOR_BIN_AWS"),
     binGit: absolute(env.SUPERVISOR_BIN_GIT ?? "/usr/bin/git", "SUPERVISOR_BIN_GIT"),

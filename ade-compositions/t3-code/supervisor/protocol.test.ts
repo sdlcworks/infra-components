@@ -22,7 +22,7 @@ test("SC-1 lifecycle commands accept only their declared fields and values", () 
     { version, commandId, kind: "resume" },
     { version, commandId, kind: "cancel", graceMilliseconds: 5000 },
     { version, commandId, kind: "pairing-mint", recipientPublicKey: publicKey, ttlSeconds: 60, label: "device" },
-    { version, commandId, kind: "retire-provider-instance", providerKey: "xai" },
+    { version, commandId, kind: "retire-provider-instance", providerKey: "openrouter" },
     { version, commandId, kind: "provided-cognition-facet", sealed },
     { version, commandId, kind: "member-code-host-facet", sealed },
     { version, commandId, kind: "retire-code-host-facet", principalId: "principal" },

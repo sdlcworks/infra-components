@@ -156,6 +156,11 @@ export async function ensureInstalled(config: SupervisorConfig, user: DevboxUser
       join(user.home, ".local/bin"), "claude", config.claudeVersion, config.binClaudeBinary,
     ], 110_000);
   }
+  if (config.binOpencodeBinary && config.opencodeVersion) {
+    await runUserScript(config, user, deps.run, INSTALL_HARNESS, [
+      join(user.home, ".local/bin"), "opencode", config.opencodeVersion, config.binOpencodeBinary,
+    ], 110_000);
+  }
 }
 
 export function renderServiceEnv(existing: string, privateIpv4: string, port: number): string {

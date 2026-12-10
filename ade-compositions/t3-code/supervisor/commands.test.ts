@@ -79,14 +79,14 @@ test("retirement reflects an absent provided instance and cancel flushes after s
     return { instanceId: "provider-instance", retired: true };
   };
   const retired = await dispatch({
-    version: 1, kind: "retire-provider-instance", commandId: "retire-command", providerKey: "xai",
+    version: 1, kind: "retire-provider-instance", commandId: "retire-command", providerKey: "openrouter",
   }, "custodian", ctx);
   assert.equal(retired.outcome, "accepted");
   assert.equal(ctx.testimony.cognition.instances[0].status, "retired");
 
   const cancelled = await dispatch({ version: 1, kind: "cancel", graceMilliseconds: 1000, commandId: "cancel" }, "realization", ctx);
   assert.equal(cancelled.outcome, "accepted");
-  assert.deepEqual(calls, ["xai", "deadline", "paused", "stop-service", "sync", "write"]);
+  assert.deepEqual(calls, ["openrouter", "deadline", "paused", "stop-service", "sync", "write"]);
 
   calls.length = 0;
   ctx.stopService = async () => { throw new Error("stop failed"); };

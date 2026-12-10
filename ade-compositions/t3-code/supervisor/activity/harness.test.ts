@@ -89,7 +89,7 @@ test("a new agent process after a settled baseline is activity", async () => {
 });
 
 test("a sampling gap larger than three polls withholds judgment", async () => {
-  const dir = proc([{ pid: 20, parent: 1, command: "grok", jiffies: 10 }]);
+  const dir = proc([{ pid: 20, parent: 1, command: "opencode", jiffies: 10 }]);
   const watch = observer(dir);
   await watch.observe(0);
   assert.equal((await watch.observe(40_000)).reason, "agents-unsampled");
