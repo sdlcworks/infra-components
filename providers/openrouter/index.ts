@@ -1,4 +1,4 @@
-import { defineProvider } from "@sdlcworks/components";
+import { defineProvider } from "@sdlcworks/machine-components";
 import type { ProviderCapabilityMap } from "@sdlcworks/providers";
 import { z } from "zod";
 
