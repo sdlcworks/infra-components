@@ -18,7 +18,7 @@ import {
 } from "./sessions.ts";
 
 type Reply = {
-  status: number; body?: string; location?: string; cookie?: string; json?: boolean; allowOrigin?: string; preflight?: string;
+  status: number; body?: string; location?: string; cookie?: string; json?: boolean; allowOrigin?: string; preflight?: { method: string; headers: string };
 };
 type Decision = Reply | { session?: EdgeSession; target: PrivateTarget; forward: ForwardedRequest; conveyance: Reply };
 
@@ -41,8 +41,8 @@ function headers(reply: Reply): OutgoingHttpHeaders {
     ...(reply.cookie ? { "set-cookie": reply.cookie } : {}),
     ...(reply.allowOrigin ? { "access-control-allow-origin": reply.allowOrigin, vary: "Origin" } : {}),
     ...(reply.preflight ? {
-      "access-control-allow-methods": reply.preflight,
-      "access-control-allow-headers": "authorization, content-type",
+      "access-control-allow-methods": reply.preflight.method,
+      "access-control-allow-headers": reply.preflight.headers,
       "access-control-max-age": String(CREDENTIALED_PREFLIGHT_MAX_AGE_SECONDS),
     } : {}),
   };
@@ -116,11 +116,19 @@ function credentialed(req: IncomingMessage, path: string, query: URLSearchParams
   return (req.method === "POST" && path === ADE_TOKEN_PATH && !query.size) || bearing(req);
 }
 
-function preflightMethod(req: IncomingMessage, path: string): string | undefined {
+const HEADER_NAME_PATTERN = /^[!#$%&'*+.^_`|~0-9a-z-]{1,64}$/;
+const PREFLIGHT_HEADER_LIMIT = 32;
+const PREFLIGHT_BASE_HEADERS = ["authorization", "content-type"];
+
+function preflightMethod(req: IncomingMessage, path: string): { method: string; headers: string } | undefined {
   const method = singleHeader(req, "access-control-request-method");
   if (!method || !/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(method) || path === CALLBACK_RELAY_PATH) return;
-  const requested = (singleHeader(req, "access-control-request-headers") ?? "").toLowerCase().split(",").map((name) => name.trim());
-  if (requested.includes("authorization") || (path === ADE_TOKEN_PATH && method === "POST")) return method;
+  const requested = (singleHeader(req, "access-control-request-headers") ?? "").toLowerCase().split(",")
+    .map((name) => name.trim()).filter(Boolean);
+  if (!requested.includes("authorization") && !(path === ADE_TOKEN_PATH && method === "POST")) return;
+  if (requested.length > PREFLIGHT_HEADER_LIMIT || !requested.every((name) => HEADER_NAME_PATTERN.test(name))) return;
+  const extra = requested.filter((name) => !PREFLIGHT_BASE_HEADERS.includes(name));
+  return { method, headers: [...PREFLIGHT_BASE_HEADERS, ...new Set(extra)].join(", ") };
 }
 
 function targetFor(address: NonNullable<MachineRegistration["private"]>, path: string): PrivateTarget {

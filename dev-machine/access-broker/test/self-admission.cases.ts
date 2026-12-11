@@ -75,6 +75,15 @@ test("credentialed preflights on any path answer the console origin exactly", as
     assert.equal(reply.headers["access-control-allow-headers"], "authorization, content-type");
     assert.ok(Number(reply.headers["access-control-max-age"]) > 0);
   }
+  const traced = await broker.machine("/.well-known/t3/environment", { method: "OPTIONS", headers: {
+    origin: CONSOLE, "access-control-request-method": "GET", "access-control-request-headers": "authorization,b3,traceparent",
+  } });
+  assert.equal(traced.status, 204);
+  assert.equal(traced.headers["access-control-allow-headers"], "authorization, content-type, b3, traceparent");
+  const malformed = await broker.machine("/api/projects", { method: "OPTIONS", headers: {
+    origin: CONSOLE, "access-control-request-method": "GET", "access-control-request-headers": "authorization, bad header",
+  } });
+  assert.notEqual(malformed.status, 204);
   const foreign = await broker.machine("/api/projects", { method: "OPTIONS", headers: {
     origin: "https://elsewhere.test", "access-control-request-method": "GET", "access-control-request-headers": "authorization",
   } });
