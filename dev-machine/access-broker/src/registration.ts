@@ -6,7 +6,8 @@ import { discover, platformRequest, type Discovered } from "./discovery.ts";
 import { authorizeUrl, exchangeCode, OAuthRefused, PlatformUnavailable, refresh, REFRESH_GRANT_TYPE, type TokenSet } from "./oauth.ts";
 import { randomToken } from "./pkce.ts";
 
-export type ClientRecord = { clientId: string; redirectUri: string; registeredAt: string };
+export type OAuthClient = { clientId: string; redirectUri: string };
+export type ClientRecord = OAuthClient & { registeredAt: string };
 export type ClientStore = {
   read(): Promise<ClientRecord | undefined>;
   write(record: ClientRecord): Promise<void>;
@@ -54,8 +55,9 @@ export async function ensureClient(
   store: ClientStore,
   fetch = globalThis.fetch,
   rejectedClientId?: string,
-): Promise<ClientRecord> {
+): Promise<OAuthClient> {
   const redirectUri = config.apexOrigin + BROKER_CALLBACK_PATH;
+  if (config.clientId) return { clientId: config.clientId, redirectUri };
   const previous = await store.read();
   if (previous?.redirectUri === redirectUri && previous.clientId !== rejectedClientId) return previous;
 
@@ -87,10 +89,10 @@ export class PlatformOAuth {
   private readonly config: BrokerConfig;
   private readonly fetch: typeof globalThis.fetch;
   private discovered: Discovered;
-  private client: ClientRecord;
+  private client: OAuthClient;
   private recovery?: Promise<void>;
 
-  private constructor(config: BrokerConfig, fetch: typeof globalThis.fetch, discovered: Discovered, client: ClientRecord) {
+  private constructor(config: BrokerConfig, fetch: typeof globalThis.fetch, discovered: Discovered, client: OAuthClient) {
     this.config = config;
     this.fetch = fetch;
     this.discovered = discovered;

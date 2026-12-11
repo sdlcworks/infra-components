@@ -42,7 +42,44 @@ test("dynamic registration sends only public client metadata and reuses the reco
     scope: "platform",
   }]);
   const record: unknown = JSON.parse(await readFile(join(config.stateDir, "client.json"), "utf8"));
-  assert.deepEqual(record, { clientId: first.clientId, redirectUri: first.redirectUri, registeredAt: first.registeredAt });
+  assert.deepEqual(record, first);
+});
+
+test("a configured first-party client id is used as is, without registering or persisting", async (t) => {
+  const platform = await platformFixture(t);
+  const registered = loadConfig(platformEnv(platform));
+  const discovered = await discover(registered.platformOrigin);
+  const previous = await ensureClient(registered, discovered, fileClientStore(registered.stateDir));
+  const recorded = await readFile(join(registered.stateDir, "client.json"), "utf8");
+  const config = loadConfig(platformEnv(platform, { BROKER_CLIENT_ID: "sdlc-machine-broker" }));
+  assert.deepEqual(await ensureClient(config, discovered, fileClientStore(config.stateDir)), {
+    clientId: "sdlc-machine-broker", redirectUri: "https://broker.example.test/_broker/callback",
+  });
+  assert.deepEqual(
+    await ensureClient(config, discovered, fileClientStore(config.stateDir), undefined, "sdlc-machine-broker"),
+    { clientId: "sdlc-machine-broker", redirectUri: previous.redirectUri },
+  );
+  assert.equal(platform.registrations.length, 1);
+  assert.equal(await readFile(join(config.stateDir, "client.json"), "utf8"), recorded);
+});
+
+test("a first-party broker signs in and recovers as its configured client without ever registering", async (t) => {
+  const platform = await platformFixture(t);
+  const oauth = await PlatformOAuth.start(loadConfig(platformEnv(platform, { BROKER_CLIENT_ID: "sdlc-machine-broker" })));
+  const authorization = oauth.authorize("transaction", "challenge");
+  assert.equal(authorization.clientId, "sdlc-machine-broker");
+  const url = new URL(authorization.url);
+  assert.equal(url.searchParams.get("client_id"), "sdlc-machine-broker");
+  assert.equal(url.searchParams.get("redirect_uri"), "https://broker.example.test/_broker/callback");
+  await oauth.exchange(authorization.clientId, "approved-code", "verifier");
+  assert.equal(platform.forms[0].get("client_id"), "sdlc-machine-broker");
+  assert.equal(platform.forms[0].get("redirect_uri"), "https://broker.example.test/_broker/callback");
+  platform.behavior.exchangeStatus = 401;
+  platform.behavior.oauthError = "invalid_client";
+  await assert.rejects(oauth.exchange(authorization.clientId, "one-use-code", "verifier"), OAuthRefused);
+  assert.equal(oauth.authorize("another-transaction", "challenge").clientId, "sdlc-machine-broker");
+  assert.deepEqual(platform.registrations, []);
+  await assert.rejects(readFile(join(platform.stateDir, "client.json")), { code: "ENOENT" });
 });
 
 test("a changed callback origin registers a new OAuth client", async (t) => {
