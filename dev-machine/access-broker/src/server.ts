@@ -29,6 +29,7 @@ const EXPIRED: Reply = { status: 400, body: "This sign-in link has expired. Retu
 const WRONG_MEMBER: Reply = { status: 403, body: "This machine belongs to another member." };
 const UNAVAILABLE: Reply = { status: 503, body: "The platform sign-in service is unavailable. Return to your machine and try again." };
 const UNAUTHORIZED: Reply = { status: 401 };
+const FOREIGN_ORIGIN: Reply = { status: 403 };
 
 function redirect(location: string, cookie?: string): Reply {
   return { status: 302, location: location.includes("#") ? location : location + "#", cookie };
@@ -248,7 +249,7 @@ export function createPublicServer(
       const handoff = ticket ? handoffs.consume(ticket, label, now()) : undefined;
       const session = sessions.get(handoff?.sessionId, label);
       if (registered.standing === "retired" && !admitsPrincipal(registered, session?.principalId)) return NOT_FOUND;
-      return session && handoff ? redirect(handoff.returnPath, sessionCookie(session.id)) : EXPIRED;
+      return session && handoff ? redirect(handoff.returnPath, sessionCookie(session.id, config.frameAncestor !== undefined)) : EXPIRED;
     }
 
     if (!preview && !upgrade && req.method === "OPTIONS" && SELF_ADMITTED_POSTS.includes(destination.path)) {
@@ -262,7 +263,7 @@ export function createPublicServer(
       return {
         target: targetFor(registered.private, destination.path),
         forward: {
-          host: origin.host, protocol: origin.protocol, isCredential: () => false,
+          host: origin.host, protocol: origin.protocol, isCredential: () => false, frameAncestor: config.frameAncestor,
           ...(upgrade ? {} : { allowOrigin: config.consoleOrigin }),
         },
         conveyance: unavailable,
@@ -289,6 +290,11 @@ export function createPublicServer(
       return signIn(label, destination.raw);
     }
     if (!admitsPrincipal(registration, session.principalId)) return WRONG_MEMBER;
+    if (config.frameAncestor && (upgrade || (req.method !== "GET" && req.method !== "HEAD"))) {
+      const given = req.headersDistinct.origin;
+      const allowed = [config.frameAncestor, `https://${origin.host}`, ...(upgrade ? [`https://${machineName}${suffix}`] : [])];
+      if (given && (given.length !== 1 || !allowed.includes(given[0]!))) return FOREIGN_ORIGIN;
+    }
 
     const conveyance = redirect(config.consoleMachineUrl.replaceAll("{machineName}", machineName));
     if (registration.standing !== "running" || !registration.private) return conveyance;
@@ -301,7 +307,7 @@ export function createPublicServer(
         ? { host: registration.private.host, port: preview.port }
         : targetFor(registration.private, destination.path),
       forward: {
-        host: origin.host, protocol: origin.protocol,
+        host: origin.host, protocol: origin.protocol, frameAncestor: config.frameAncestor,
         isCredential: (value) => value === session.id || value === session.handoffTicket
           || value === session.accessToken || value === session.refreshToken || previousCredentials?.includes(value) === true,
       },

@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { createServer, type IncomingHttpHeaders, type OutgoingHttpHeaders } from "node:http";
 import { createConnection, type Socket } from "node:net";
 import type { TestContext } from "node:test";
-import { loadConfig } from "../src/config.ts";
+import { loadConfig, type BrokerConfig } from "../src/config.ts";
 import { MachineRegistry, type MachineRegistration } from "../src/machines.ts";
 import { PlatformOAuth } from "../src/registration.ts";
 import { createPublicServer } from "../src/server.ts";
@@ -16,10 +16,14 @@ export const PAIRING = "fake-ade-pairing-only";
 
 type RecordedRequest = { path: string; headers: IncomingHttpHeaders; rawHeaders: string[] };
 
-export async function brokerFixture(t: TestContext, overrides: NodeJS.ProcessEnv = {}) {
+export const FRAMED_POLICY = "default-src 'self'; frame-ancestors 'none'; script-src 'self' 'unsafe-inline'";
+
+export async function brokerFixture(
+  t: TestContext, overrides: NodeJS.ProcessEnv = {}, adjust: (config: BrokerConfig) => BrokerConfig = (config) => config,
+) {
   let now = 0;
   const platform = await platformFixture(t);
-  const config = loadConfig(platformEnv(platform, overrides));
+  const config = adjust(loadConfig(platformEnv(platform, overrides)));
   const oauth = await PlatformOAuth.start(config);
   const machines = new MachineRegistry();
   const adeRequests: RecordedRequest[] = [];
@@ -36,6 +40,8 @@ export async function brokerFixture(t: TestContext, overrides: NodeJS.ProcessEnv
     res.setHeader("connection", "x-hop-response");
     res.setHeader("x-hop-response", "remove");
     res.setHeader("set-cookie", ["__Host-machine-edge=untrusted; Path=/", "pairing=unchanged; Path=/"]);
+    if (req.url === "/framed") res.setHeader("content-security-policy", FRAMED_POLICY);
+    if (req.url === "/framed" || req.url === "/legacy-framed") res.setHeader("x-frame-options", "DENY");
     req.setEncoding("utf8");
     let body = "";
     req.on("data", (chunk: string) => { body += chunk; });
@@ -106,7 +112,8 @@ export async function brokerFixture(t: TestContext, overrides: NodeJS.ProcessEnv
     assert.equal(result.status, 302);
     assert.equal(result.headers.location, "/#");
     const setCookie = result.headers["set-cookie"]?.[0];
-    assert.match(setCookie ?? "", /^__Host-machine-edge=[A-Za-z0-9_-]{43}; Path=\/; Secure; HttpOnly; SameSite=Lax$/);
+    const sameSite = config.frameAncestor === undefined ? "Lax" : "None";
+    assert.match(setCookie ?? "", new RegExp(`^__Host-machine-edge=[A-Za-z0-9_-]{43}; Path=/; Secure; HttpOnly; SameSite=${sameSite}$`));
     const cookie = setCookie!.split(";")[0];
     return {
       cookie,
@@ -125,7 +132,8 @@ export async function brokerFixture(t: TestContext, overrides: NodeJS.ProcessEnv
 
 export async function openUpgrade(
   t: TestContext, port: number,
-  { cookie, extra = [], head = "", path = "/events" }: { cookie?: string; extra?: string[]; head?: string; path?: string } = {},
+  { cookie, extra = [], head = "", path = "/events", machineName = "alpha" }:
+    { cookie?: string; extra?: string[]; head?: string; path?: string; machineName?: string } = {},
 ) {
   const socket = createConnection(port, "127.0.0.1");
   t.after(() => { socket.destroy(); });
@@ -135,7 +143,7 @@ export async function openUpgrade(
   socket.on("data", (data: string) => { buffer += data; });
   socket.write([
     `GET ${path} HTTP/1.1`,
-    `Host: alpha.${MACHINE_DOMAIN}`,
+    `Host: ${machineName}.${MACHINE_DOMAIN}`,
     "Connection: Upgrade, x-hop-request",
     "Upgrade: websocket",
     "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
