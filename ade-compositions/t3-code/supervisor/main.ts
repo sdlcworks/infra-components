@@ -69,9 +69,19 @@ export async function runSupervisor(config: SupervisorConfig, deps: SupervisorDe
   let lastReportedAt = -Infinity;
   let nextSample = -Infinity;
   let nextEstablish = -Infinity;
+  let sampling: Promise<void> | undefined;
+  let sampleEpoch = 0;
+  let running = true;
+  let publishing: Promise<void> = Promise.resolve();
   const ESTABLISH_RETRY_MILLISECONDS = 30_000;
 
-  const publish = async (force = true): Promise<void> => {
+  const publish = (force = true): Promise<void> => {
+    const write = publishing.then(() => publishNow(force));
+    publishing = write.catch(() => {});
+    return write;
+  };
+
+  const publishNow = async (force: boolean): Promise<void> => {
     const time = now();
     testimony.expireCodeHost(time);
     const signature = testimony.signature();
@@ -103,6 +113,7 @@ export async function runSupervisor(config: SupervisorConfig, deps: SupervisorDe
         idleness.setReady(true);
       }
     } catch (error) {
+      sampleEpoch++;
       testimony.readiness = { ...testimony.readiness, state: "degraded", listen: null };
       idleness.setReady(false);
       testimony.clearActivity();
@@ -119,7 +130,7 @@ export async function runSupervisor(config: SupervisorConfig, deps: SupervisorDe
       return previous;
     },
     sync: deps.sync, writeTestimony: publish,
-    resume: async () => { await establish(); nextSample = -Infinity; },
+    resume: async () => { sampleEpoch++; await establish(); nextSample = -Infinity; },
     startCancel(graceMilliseconds) {
       if (!cancelling) deps.startCancel(graceMilliseconds);
       cancelling = true;
@@ -142,16 +153,28 @@ export async function runSupervisor(config: SupervisorConfig, deps: SupervisorDe
   };
 
   const sample = async (address: string): Promise<void> => {
+    const epoch = sampleEpoch;
     const observationTime = now();
     const [orchestration, terminal, harness] = await Promise.all([
       deps.readOrchestration(address, observationTime), deps.observeTerminal(observationTime), deps.observeHarness(observationTime),
     ]);
-    testimony.activity = { orchestration, terminal, harness, ...idleness.observe(observationTime, orchestration, terminal, harness) };
-    testimony.restElection = idleness.election(observationTime);
     const instanceIds = testimony.cognition.instances.filter(instance => instance.status === "configured").map(instance => instance.instanceId);
     const usage = await deps.consumption.read(instanceIds).catch(() => ({ observability: "unavailable" as const, byInstance: {} }));
+    if (!running || cancelling || paused || epoch !== sampleEpoch || host !== address || testimony.readiness.state !== "ready") return;
+    testimony.activity = { orchestration, terminal, harness, ...idleness.observe(observationTime, orchestration, terminal, harness) };
+    testimony.restElection = idleness.election(observationTime);
     testimony.recordConsumption(usage, observationTime);
     nextSample = observationTime + config.activityPollSeconds * 1000;
+    await publish(false).catch(() => deps.report("testimony-unavailable"));
+  };
+
+  const startSample = (address: string): void => {
+    sampling = sample(address)
+      .catch(() => {
+        deps.report("activity-unavailable");
+        nextSample = now() + config.activityPollSeconds * 1000;
+      })
+      .finally(() => { sampling = undefined; });
   };
 
   try {
@@ -198,8 +221,8 @@ export async function runSupervisor(config: SupervisorConfig, deps: SupervisorDe
         }
         nextEstablish = now() + ESTABLISH_RETRY_MILLISECONDS;
       }
-      if (!paused && host !== null && testimony.readiness.state === "ready" && now() >= nextSample) {
-        await sample(host);
+      if (!sampling && !paused && host !== null && testimony.readiness.state === "ready" && now() >= nextSample) {
+        startSample(host);
       }
       try {
         await publish(false);
@@ -211,6 +234,7 @@ export async function runSupervisor(config: SupervisorConfig, deps: SupervisorDe
 
     await publishWithRetry();
   } finally {
+    running = false;
     await closeRelay?.();
   }
 }

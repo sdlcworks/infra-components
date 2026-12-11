@@ -16,7 +16,7 @@ import { CommandConsumer, dispatch, type CommandContext } from "./commands.ts";
 import { TestimonyState } from "./testimony.ts";
 import { GitCredentialStore, parseCodeHostFacet } from "./code-host/credentials.ts";
 import { bindEnvironmentKey, FACET_BOX_CONTEXT, generateEnvironmentKey, openEnvelope } from "./pairing/seal.ts";
-import { FACET_COMMAND_KIND, parseCommand, parseTestimony, type SupervisorTestimony } from "./protocol.ts";
+import { FACET_COMMAND_KIND, parseCommand, parseTestimony, type Signal, type SupervisorTestimony } from "./protocol.ts";
 import { configureAndStart, ensureInstalled, stopService, type Runner } from "./t3/service.ts";
 
 const qaGoFixture = {
@@ -176,6 +176,92 @@ test("a supervisor boots and consumes a sealed facet without putting material in
     assert(commandArgs.every(args => args.every(arg => !arg.includes(sentinel))));
     assert(filesystemText.every(file => !file.includes(sentinel)));
   }
+});
+
+test("a pairing acknowledgement is published at once while a slow activity sample runs beside command intake", async t => {
+  const root = await mkdtemp(join(tmpdir(), "intake-test-"));
+  t.after(() => rm(root, { force: true, recursive: true }));
+  const config = loadConfig({
+    SDLC_TASK_INPUT_PATH: "/fixture/input.json",
+    SUPERVISOR_T3_VERSION: "1.2.3",
+    SUPERVISOR_BIN_T3_ARCHIVE: "/fixture/t3.tar.gz",
+    SUPERVISOR_BIN_RUNUSER: "/fixture/runuser",
+    SUPERVISOR_BIN_SYSTEMCTL: "/fixture/systemctl",
+    SUPERVISOR_BIN_LOGINCTL: "/fixture/loginctl",
+    SUPERVISOR_BIN_TAR: "/fixture/tar",
+    SUPERVISOR_BIN_SYNC: "/fixture/sync",
+  }, () => '{"machine_key":"machine","rest_horizon_seconds":60}');
+  const writeCommand = async (lane: "realization" | "custodian", sequence: number, command: object) => {
+    const path = join(root, commandKey(lane, sequence));
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, JSON.stringify(command), { flag: "wx" });
+  };
+  const recipient = generateKeyPairSync("x25519").publicKey.export({ format: "der", type: "spki" }).toString("base64");
+  const filesystem = createFilesystemChannel(root);
+  const writes: Array<{ tick: number; testimony: SupervisorTestimony }> = [];
+  let ticks = 0;
+  let pairingReadAt: number | undefined;
+  let release: ((signal: Signal) => void) | undefined;
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const idle: Signal = { state: "inactive", reason: "fixture-idle", lastActivityAt: null };
+  const channel = {
+    ...filesystem,
+    async readCommands(after: Parameters<typeof filesystem.readCommands>[0]) {
+      const deliveries = await filesystem.readCommands(after);
+      if (deliveries.some(delivery => delivery.command?.commandId === "pair")) pairingReadAt = ticks;
+      return deliveries;
+    },
+    async writeTestimony(testimony: SupervisorTestimony) {
+      writes.push({ tick: ticks, testimony: parseTestimony(testimony, writes.at(-1)?.testimony.sequence) });
+      await filesystem.writeTestimony(testimony);
+      if (release && testimony.acknowledgements.some(ack => ack.commandId === "pair")) {
+        assert.equal(inFlight, 1);
+        release({ state: "active", reason: "fixture-work", lastActivityAt: new Date(Date.parse("2026-12-11T12:00:00Z")).toISOString() });
+        release = undefined;
+      }
+      if (testimony.activity.orchestration.state === "active" && !writes.slice(0, -1).some(write => write.testimony.activity.orchestration.state === "active")) {
+        await writeCommand("realization", 2, { version: 1, commandId: "cancel", kind: "cancel", graceMilliseconds: 1000 });
+      }
+    },
+  };
+  let now = Date.parse("2026-12-11T12:00:00.000Z");
+  let orchestrationReads = 0;
+  await runSupervisor(config, {
+    bootId: "fixture-boot", environmentKey, channel,
+    seeder: new UndiscoveredSeeder(), consumption: new UnavailableConsumption(),
+    install: async () => {},
+    address: async () => "10.0.1.23",
+    serve: async () => {},
+    stopService: async () => {},
+    startRelay: async () => async () => {},
+    async readOrchestration() {
+      orchestrationReads++;
+      maxInFlight = Math.max(maxInFlight, ++inFlight);
+      try {
+        if (orchestrationReads > 1) return idle;
+        await writeCommand("realization", 1, { version: 1, commandId: "pair", kind: "pairing-mint", recipientPublicKey: recipient, ttlSeconds: 60, label: "device" });
+        return await new Promise<Signal>(resolve => { release = resolve; });
+      } finally {
+        inFlight--;
+      }
+    },
+    observeTerminal: async () => idle,
+    observeHarness: async () => idle,
+    mint: async () => Buffer.from("pairing-link"),
+    sync: async () => {},
+    startCancel: () => {},
+    now: () => now,
+    wait: async ms => { assert(++ticks < 10, "supervisor must settle the cancel"); now += ms; await new Promise(setImmediate); },
+    report: reason => assert.fail(reason),
+  });
+  const acknowledged = writes.find(write => write.testimony.acknowledgements.some(ack => ack.commandId === "pair"))!;
+  assert.equal(acknowledged.tick, pairingReadAt);
+  assert.equal(acknowledged.testimony.pairing[0]?.outcome, "minted");
+  assert.equal(acknowledged.testimony.activity.orchestration.state, "unknown");
+  assert(writes.some(write => write.testimony.activity.orchestration.state === "active"));
+  assert.equal(maxInFlight, 1);
+  assert.equal(writes.at(-1)!.testimony.acknowledgements.at(-1)?.commandId, "cancel");
 });
 
 test("code-host commands replace and withdraw only the targeted Git credential", async t => {
