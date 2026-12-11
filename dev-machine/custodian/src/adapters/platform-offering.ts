@@ -48,6 +48,8 @@ const presenceSchema = z.object({
 const pairingReceiptSchema = z.strictObject({});
 const codeHostFacetSchema = z.strictObject({ sealed: z.unknown(), expiresAt: timestamp });
 const CODE_HOST_FACET_ROUTE = "/code-host-facet";
+const cognitionFacetSchema = z.strictObject({ sealed: z.unknown() });
+const COGNITION_FACET_ROUTE = "/cognition-facet";
 const usageReceiptSchema = z.object({ fact_id: textField });
 const seatConveyanceSchema = z.strictObject({
   seats: z.array(z.strictObject({
@@ -75,7 +77,7 @@ const seatConveyanceSchema = z.strictObject({
 const seatObserveReceiptSchema = z.object({}).passthrough();
 
 export function platformOffering(http: PlatformHttp, scope: OfferingScope): Pick<PlatformPorts,
-  "acts" | "runAddresses" | "custody" | "presence" | "pairing" | "usage" | "codeHost" | "seats" | "seatObserver"> {
+  "acts" | "runAddresses" | "custody" | "presence" | "pairing" | "usage" | "codeHost" | "cognition" | "seats" | "seatObserver"> {
   const path = "/organizations/" + encodeURIComponent(scope.organizationId) +
     "/dev-environment/offerings/" + encodeURIComponent(scope.componentName);
 
@@ -110,6 +112,18 @@ export function platformOffering(http: PlatformHttp, scope: OfferingScope): Pick
         );
         try {
           return { sealed: parseEnvelope(sealed, request.commandId), expiresAt };
+        } catch {
+          throw new PortRefusal("platform-response-invalid");
+        }
+      },
+    },
+    cognition: {
+      async fetch({ conductionId, ...request }) {
+        const { sealed } = await http.intent(
+          path + "/conductions/" + encodeURIComponent(conductionId) + COGNITION_FACET_ROUTE, cognitionFacetSchema, request,
+        );
+        try {
+          return { sealed: parseEnvelope(sealed, request.commandId) };
         } catch {
           throw new PortRefusal("platform-response-invalid");
         }

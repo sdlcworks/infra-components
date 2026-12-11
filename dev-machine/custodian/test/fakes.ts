@@ -140,6 +140,7 @@ export function fakes(view = world()) {
     usage: { async attest(fact) { facts.push(fact); } },
     custody: { async retireSignals() { return view.retireSignals; } },
     codeHost: { async fetch() { throw new PortRefusal("connection-absent"); } },
+    cognition: { async fetch() { throw new PortRefusal("provided_cognition_not_elected"); } },
     seats: { async pending() { return view.seats ?? []; } },
     seatObserver: { async observe(_seatId, observation) { observations.push(observation); } },
     clock: { now: () => view.nowMs },

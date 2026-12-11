@@ -320,6 +320,25 @@ function appendCodeHost(
   }
 }
 
+export const COGNITION_ACK_WAIT_MS = 45_000;
+export const COGNITION_RECHECK_MS = 15 * 60_000;
+
+function appendCognition(actions: Action[], key: string, world: World, machine: MachineView, span: SpanView): void {
+  const { address, testimony } = machine;
+  if (span.state !== "executing" || !address || !testimony?.environmentPublicKey || machine.withdrawn ||
+      testimony.cognition.instances.length > 0) return;
+  const prior = world.state.cognition[span.taskId];
+  if (prior) {
+    const answered = !prior.refused && testimony.acknowledgements.some(ack => ack.commandId === prior.commandId);
+    const quiet = prior.refused || answered ? COGNITION_RECHECK_MS : COGNITION_ACK_WAIT_MS;
+    if (world.nowMs - prior.sentAt < quiet) return;
+  }
+  actions.push({
+    machineKey: key, kind: "ConveyCognition", taskId: span.taskId, address,
+    environmentPublicKey: testimony.environmentPublicKey, acknowledgements: testimony.acknowledgements,
+  });
+}
+
 export function commandReceiptKey(taskId: string, commandId: string): string {
   return JSON.stringify([taskId, commandId]);
 }
@@ -365,6 +384,7 @@ export function decide(world: World): Action[] {
     if (latest && identity) {
       appendPresence(actions, key, world, machine, identity, latest, machineActs);
       appendCodeHost(actions, key, machine, identity, latest);
+      appendCognition(actions, key, world, machine, latest);
     } else if (identity) {
       appendUnsummoned(actions, key, world, machine, identity);
     }

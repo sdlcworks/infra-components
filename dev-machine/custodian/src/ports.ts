@@ -58,6 +58,9 @@ export interface CodeHostFacetSource {
     observedExpiredAt?: string;
   }): Promise<{ sealed: SealedEnvelope; expiresAt: string }>;
 }
+export interface CognitionFacetSource {
+  fetch(input: { conductionId: string; environmentPublicKey: string; commandId: string }): Promise<{ sealed: SealedEnvelope }>;
+}
 export interface SeatConveyanceSource {
   pending(): Promise<SeatConveyance[]>;
 }
@@ -85,6 +88,7 @@ export type Ports = {
   usage: UsageAttestor;
   custody: CustodyWatcher;
   codeHost: CodeHostFacetSource;
+  cognition: CognitionFacetSource;
   seats: SeatConveyanceSource;
   seatObserver: SeatObserver;
   clock: Clock;

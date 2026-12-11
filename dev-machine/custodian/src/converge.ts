@@ -1,6 +1,7 @@
 import { parseEnvelope, SUPERVISOR_PROTOCOL_VERSION, type SealedEnvelope } from "../../../ade-compositions/t3-code/supervisor/protocol.ts";
 import { samePrivateAddress } from "../../access-broker/src/machines.ts";
 import { conveyCodeHost } from "./code-host.ts";
+import { conveyCognition } from "./cognition.ts";
 import { assertPortsWired } from "./adapters/unwired.ts";
 import { PAIRING_INLINE_POLL_MS, PAIRING_INLINE_WAIT_MS, PAIRING_TTL_SECONDS } from "./constants.ts";
 import { commandReceiptKey, decide, keyOf, latestSpan, machineForAct } from "./decide.ts";
@@ -291,6 +292,11 @@ async function execute(ports: Ports, world: World, save: SaveState, action: Acti
         const receipt = commandReceiptKey(action.taskId, action.principalId);
         await save({ codeHost: { ...state.codeHost, [receipt]: delivery } });
       }
+      return;
+    }
+    case "ConveyCognition": {
+      const delivery = await conveyCognition(ports, world.nowMs, action);
+      await save({ cognition: { ...state.cognition, [action.taskId]: delivery } });
       return;
     }
     case "ConveySeat":

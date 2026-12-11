@@ -97,6 +97,8 @@ export type CodeHostDelivery = {
   retired?: "withdrawn" | "expired";
 };
 
+export type CognitionDelivery = { commandId: string; sentAt: number; refused?: string };
+
 export type SeatSelectionRoot = {
   path: string; provider: "github"; owner: string; repository: string; trackedBranch: string; revision: string;
 };
@@ -136,6 +138,7 @@ export type CustodianState = {
   outcomes: Record<string, { outcome: Outcome; acknowledged: boolean }>;
   sentCommands: Record<string, true>;
   codeHost: Record<string, CodeHostDelivery>;
+  cognition: Record<string, CognitionDelivery>;
   upgrades: Record<string, { actId: string; predecessor: string; input: OpenAndDispatchInput }>;
   seats: Record<string, SeatRecord>;
 };
@@ -143,7 +146,7 @@ export type CustodianState = {
 export function emptyState(): CustodianState {
   return {
     attested: {}, pendingUsage: {}, pairing: {}, pairingCleanup: {}, lastAddress: {}, registrations: {}, machines: {}, retired: {},
-    presence: {}, outcomes: {}, sentCommands: {}, codeHost: {}, upgrades: {}, seats: {},
+    presence: {}, outcomes: {}, sentCommands: {}, codeHost: {}, cognition: {}, upgrades: {}, seats: {},
   };
 }
 
@@ -195,6 +198,10 @@ export type Action = { machineKey: string } & (
   | {
       kind: "ConveyCodeHost"; taskId: string; address: LaneAddress; principalId: string; holder: boolean;
       status: "solo" | "shared" | "departed"; environmentPublicKey: string; witness?: CodeHostWitness;
+      acknowledgements: SupervisorTestimony["acknowledgements"];
+    }
+  | {
+      kind: "ConveyCognition"; taskId: string; address: LaneAddress; environmentPublicKey: string;
       acknowledgements: SupervisorTestimony["acknowledgements"];
     }
   | { kind: "SendCommand"; address: LaneAddress; taskId: string; command: Command }
