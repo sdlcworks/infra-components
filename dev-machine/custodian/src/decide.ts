@@ -281,9 +281,9 @@ function appendPresence(
     pair.expiresAt !== null && Date.parse(pair.expiresAt) > world.nowMs);
   const prior = machine.spans.find(span => span.spanIndex === latest.spanIndex - 1);
   const last = world.state.presence[key];
-  const spanAlreadyRan = last?.conductionId === latest.taskId && (last.standing === "running" || last.standing === "resting");
-  const upgrading = Boolean(world.state.upgrades[key]) || (!spanAlreadyRan &&
-    Boolean(prior?.composition && latest.composition && prior.composition.releaseId !== latest.composition.releaseId));
+  const successor = Boolean(prior?.composition && latest.composition && prior.composition.releaseId !== latest.composition.releaseId);
+  const firstWake = last?.conductionId !== latest.taskId || last.wakingProgress === "upgrading";
+  const upgrading = Boolean(world.state.upgrades[key]) || (successor && firstWake);
   const presence: Presence = {
     conductionId: latest.taskId, machineName: name, machineKey: key, standing,
     brokerAddress: world.brokerAddress ?? (world.brokerMachineDomain ? `https://${name}.${world.brokerMachineDomain}` : ""),

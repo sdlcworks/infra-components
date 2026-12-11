@@ -71,4 +71,43 @@ test("an upgrade wake reports upgrading until the successor is ready", () => {
   view.state.presence[key] = decide(view).find(action => action.kind === "PublishPresence")!.presence;
   successor.state = "executing";
   assert.equal(presence()?.wakingProgress, "booting");
+  view.state.presence[key] = presence()!;
+  assert.equal(decide(view).some(action => action.kind === "PublishPresence"), false);
+  successor.state = "dispatched";
+  assert.equal(presence()?.wakingProgress, "provisioning");
+});
+
+test("a plain resume of an upgrade-born span never reads as upgrading across ticks", () => {
+  const predecessor = span("terminal", { composition: previous });
+  const successor = span("suspended", { taskId: "task-2", spanIndex: 2 });
+  const view = world({}, { spans: [predecessor, successor] });
+  const tick = () => {
+    const published = decide(view).find(action => action.kind === "PublishPresence")?.presence;
+    if (published) view.state.presence[key] = published;
+    return view.state.presence[key];
+  };
+  view.state.presence[key] = { ...tick(), standing: "running", wakingProgress: "ready" };
+  assert.equal(tick().standing, "resting");
+  successor.state = "executing";
+  for (let index = 0; index < 4; index += 1) assert.equal(tick().wakingProgress, "booting");
+  view.machines[key].testimony = testimony();
+  assert.equal(tick().wakingProgress, "ready");
+});
+
+test("the successor's first wake stays upgrading across ticks until ready", () => {
+  const predecessor = span("terminal", { composition: previous });
+  const successor = span("provisioning", { taskId: "task-2", spanIndex: 2 });
+  const view = world({}, { spans: [predecessor, successor] });
+  view.state.presence[key] = { ...decide(view).find(action => action.kind === "PublishPresence")!.presence, conductionId: "task-1" };
+  const tick = () => {
+    const published = decide(view).find(action => action.kind === "PublishPresence")?.presence;
+    if (published) view.state.presence[key] = published;
+    return view.state.presence[key];
+  };
+  assert.equal(tick().wakingProgress, "upgrading");
+  successor.state = "executing";
+  assert.equal(tick().wakingProgress, "upgrading");
+  assert.equal(tick().wakingProgress, "upgrading");
+  view.machines[key].testimony = testimony();
+  assert.equal(tick().wakingProgress, "ready");
 });
