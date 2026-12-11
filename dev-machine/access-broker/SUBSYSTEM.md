@@ -2,13 +2,12 @@
 name: machine-access-broker
 definition: >
   The authenticated edge between a member's paired devices and that member's
-  machine. It admits traffic only under the conjunction of a platform-
-  authenticated session and the machine's own pairing admission — except the
-  machine's own credential-establishment acts, each gated by a one-time or
-  short-lived admission that exists only downstream of that same conjunction,
-  which it forwards on their own credential alone so an admitted surface may
-  establish its session without re-presenting the edge's — and forwards
-  bytes to the machine's private ADE port; it holds no ADE semantics, no
+  machine. Its edge session admits the person's navigations only under the
+  conjunction of a platform-authenticated session and the machine's own
+  pairing admission, while credentialed acts — each presenting a credential
+  the machine issued only downstream of that same conjunction and verifies
+  itself — ride their own credential alone; it forwards both as bytes to the
+  machine's private ADE port, and it holds no ADE semantics, no
   pairing material at rest, and no power authority. It exists because a
   provided machine answers the anonymous world on no port, and because a
   credential-gated address is by declared law not a task-boundary public
