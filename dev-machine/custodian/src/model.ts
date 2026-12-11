@@ -92,6 +92,8 @@ export type CodeHostDelivery = {
   commandId: string;
   sentAt: number;
   expiresAt: string | null;
+  checkedAt?: number;
+  status?: "solo" | "shared" | "departed";
   retired?: "withdrawn" | "expired";
 };
 

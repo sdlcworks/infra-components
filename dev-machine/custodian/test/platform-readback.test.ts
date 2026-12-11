@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { generateEnvironmentKey } from "../../../ade-compositions/t3-code/supervisor/pairing/seal.ts";
 import { platformOffering } from "../src/adapters/platform-offering.ts";
+import { CODE_HOST_STANDING_PROBE_MS } from "../src/code-host.ts";
 import { converge } from "../src/converge.ts";
 import { sha256hex } from "../src/names.ts";
 import { fakes, key, now, span, testimony, world } from "./fakes.ts";
@@ -128,7 +129,7 @@ test("relays sealed credentials unchanged, supersedes on renewal and retires on 
   const address = "/organizations/customer-1/dev-environment/offerings/dev%20machine/conductions/task-1/code-host-facet";
   const firstId = sha256hex(JSON.stringify(["code-host", "task-1", "principal", now, null]));
   const secondId = sha256hex(JSON.stringify(["code-host", "task-1", "principal", now + 1000, firstId]));
-  const thirdId = sha256hex(JSON.stringify(["code-host", "task-1", "principal", now + 2000, secondId]));
+  const thirdId = sha256hex(JSON.stringify(["code-host", "task-1", "principal", now + 1000 + CODE_HOST_STANDING_PROBE_MS, secondId]));
   const expiresAt = new Date(now + 1000).toISOString();
   const renewedUntil = new Date(now + 3_600_000).toISOString();
   const envelope = (commandId: string) => ({
@@ -165,11 +166,16 @@ test("relays sealed credentials unchanged, supersedes on renewal and retires on 
   });
   await tick();
   assert.deepEqual(fixture.commands[1], { ...fixture.commands[0], commandId: secondId, sealed: renewed });
-  view.nowMs += 1000;
   machine.testimony = testimony({
     environmentPublicKey: environment.publicKey,
     codeHost: [{ principalId: "principal", status: "configured", commandId: secondId, expiresAt: renewedUntil }],
   });
+  for (let minute = 1; minute <= 4; minute += 1) {
+    view.nowMs += 60_000;
+    await tick();
+  }
+  assert.equal(fixture.commands.length, 2);
+  view.nowMs = now + 1000 + CODE_HOST_STANDING_PROBE_MS;
   await tick();
   assert.deepEqual(fixture.commands[2], {
     version: 1, commandId: thirdId, kind: "retire-code-host-facet", principalId: "principal",

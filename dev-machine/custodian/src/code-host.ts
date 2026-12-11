@@ -7,6 +7,8 @@ import { sha256hex } from "./names.ts";
 import { PortRefusal, type Ports } from "./ports.ts";
 
 const ACK_WAIT_MS = 45_000;
+export const CODE_HOST_REFRESH_HORIZON_MS = 15 * 60_000;
+export const CODE_HOST_STANDING_PROBE_MS = 5 * 60_000;
 
 export async function conveyCodeHost(
   ports: Pick<Ports, "codeHost" | "lane">, deliveries: Record<string, CodeHostDelivery>, now: number,
@@ -16,26 +18,32 @@ export async function conveyCodeHost(
   const prior = deliveries[commandReceiptKey(taskId, principalId)];
   const lastCommand = prior?.commandId ?? witness?.commandId ?? null;
   const commandId = sha256hex(JSON.stringify(["code-host", taskId, principalId, now, lastCommand]));
-  const waiting = prior && witness?.commandId !== prior.commandId &&
-    !acknowledgements.some(ack => ack.commandId === prior.commandId) && now - prior.sentAt < ACK_WAIT_MS;
+  const answered = prior !== undefined && (witness?.commandId === prior.commandId ||
+    acknowledgements.some(ack => ack.commandId === prior.commandId));
+  const waiting = prior !== undefined && !answered && now - prior.sentAt < ACK_WAIT_MS;
   let retired: CodeHostDelivery["retired"];
   if (status === "departed") {
     retired = "withdrawn";
   } else {
+    if (waiting && !prior.retired) return;
+    const delivered = prior !== undefined && !prior.retired && prior.status === status && (witness
+      ? witness.status === "configured" && witness.commandId === prior.commandId
+      : acknowledgements.some(ack => ack.commandId === prior.commandId && ack.outcome === "accepted"));
+    const expiresAt = witness?.expiresAt ?? prior?.expiresAt;
+    const standing = delivered && expiresAt != null && Date.parse(expiresAt) - now > CODE_HOST_REFRESH_HORIZON_MS;
+    if (standing && now - (prior.checkedAt ?? prior.sentAt) < CODE_HOST_STANDING_PROBE_MS) return;
     try {
-      const { sealed, expiresAt } = await ports.codeHost.fetch({
+      const { sealed, expiresAt: fetchedExpiry } = await ports.codeHost.fetch({
         conductionId: taskId, environmentPublicKey, commandId,
         ...(!holder && { principalId }),
         ...(witness?.status === "expired" && witness.expiresAt && { observedExpiredAt: witness.expiresAt }),
       });
-      const sameExpiry = (previous: string | null | undefined) => previous != null && Date.parse(previous) === Date.parse(expiresAt);
-      if ((waiting && sameExpiry(prior.expiresAt)) ||
-          (!prior?.retired && witness?.status === "configured" && sameExpiry(witness.expiresAt))) return;
+      if (standing) return { ...prior, checkedAt: now };
       await ports.lane.sendCommand(address, {
         version: SUPERVISOR_PROTOCOL_VERSION, kind: CODE_HOST_FACET_COMMAND_KIND, commandId, principalId, sealed,
         ...(status === "solo" && { defaultForMachineUser: true }),
       });
-      return { commandId, expiresAt, sentAt: now };
+      return { commandId, expiresAt: fetchedExpiry, sentAt: now, checkedAt: now, status };
     } catch (error) {
       if (!(error instanceof PortRefusal)) throw error;
       if (error.kind === "connection-absent" || error.kind === "allocation-absent") retired = "withdrawn";
