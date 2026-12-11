@@ -14,19 +14,7 @@ export type ForwardedRequest = {
   protocol: "http" | "https";
   isCredential: (value: string) => boolean;
   allowOrigin?: string;
-  frameAncestor?: string;
 };
-
-function frameAncestors(policies: string[], ancestor: string): string[] | undefined {
-  let found = false;
-  const rewritten = policies.map((value) => value.split(",").map((policy) => policy.split(";").map((directive) => {
-    const name = /^\s*frame-ancestors(?=\s|$)/i.exec(directive);
-    if (!name) return directive;
-    found = true;
-    return `${name[0]} ${ancestor}`;
-  }).join(";")).join(","));
-  if (found) return rewritten;
-}
 
 function endToEnd(headers: IncomingHttpHeaders): OutgoingHttpHeaders {
   const excluded = new Set([...HOP_HEADERS, ...(headers.connection ?? "").toLowerCase().split(",").map((name) => name.trim())]);
@@ -86,13 +74,6 @@ export function forwardHttp(
     if (forward.allowOrigin) {
       headers["access-control-allow-origin"] = forward.allowOrigin;
       headers.vary = "Origin";
-    }
-    const policies = response.headersDistinct["content-security-policy"];
-    const framed = forward.frameAncestor && headers["content-security-policy"] !== undefined && policies
-      ? frameAncestors(policies, forward.frameAncestor) : undefined;
-    if (framed) {
-      headers["content-security-policy"] = framed;
-      delete headers["x-frame-options"];
     }
     res.writeHead(response.statusCode ?? 502, headers);
     response.pipe(res);

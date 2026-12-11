@@ -234,8 +234,8 @@ export class EdgeSessions {
   }
 }
 
-export function sessionCookie(id: string, framed = false): string {
-  return `${EDGE_SESSION_COOKIE}=${id}; Path=/; Secure; HttpOnly; SameSite=${framed ? "None" : "Lax"}`;
+export function sessionCookie(id: string): string {
+  return `${EDGE_SESSION_COOKIE}=${id}; Path=/; Secure; HttpOnly; SameSite=Lax`;
 }
 
 export function sessionIdFromCookie(cookie: string | undefined): string | undefined {

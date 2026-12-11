@@ -20,7 +20,6 @@ export type BrokerConfig = {
   isTrustedFront: (address: string | undefined) => boolean;
   consoleMachineUrl: string;
   consoleOrigin: string;
-  frameAncestor?: string;
 };
 
 export function isLoopback(url: URL): boolean {
@@ -81,7 +80,6 @@ export function loadConfig(env: NodeJS.ProcessEnv): BrokerConfig {
     if (parsed !== listenPort) return parsed;
   });
   const consoleMachineUrl = required("BROKER_CONSOLE_MACHINE_URL", consoleTemplate);
-  const consoleOrigin = new URL(consoleMachineUrl.replaceAll("{machineName}", "machine")).origin;
   return {
     apexOrigin: required("BROKER_APEX_ORIGIN", (value) => origin(value, false)),
     machineDomain: required("BROKER_MACHINE_DOMAIN", (value) => {
@@ -98,7 +96,6 @@ export function loadConfig(env: NodeJS.ProcessEnv): BrokerConfig {
     adminToken: required("BROKER_ADMIN_TOKEN", (value) => BEARER_TOKEN_PATTERN.test(value) ? value : undefined),
     isTrustedFront: required("BROKER_TRUSTED_FRONT_CIDRS", frontTrust),
     consoleMachineUrl,
-    consoleOrigin,
-    frameAncestor: consoleOrigin,
+    consoleOrigin: new URL(consoleMachineUrl.replaceAll("{machineName}", "machine")).origin,
   };
 }
