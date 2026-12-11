@@ -80,12 +80,13 @@ function projectSpan(conduction: Conduction, key: string, index: number): SpanVi
   const status = conduction.run_status;
   const terminalClass = terminalClasses[status as keyof typeof terminalClasses] ?? null;
   const resume = conduction.demands.filter(demand => demand.kind === "resume" && demand.settlement === "running").at(-1);
+  const resuming = status === "paused" && conduction.demands.some(demand => demand.kind === "resume" && !demand.settled_at);
   const pin = conduction.composition;
   return {
     reservationKey: reservationKey(key, index),
     taskId: conduction.conduction_id,
     spanIndex: index,
-    state: terminalClass ? "terminal" : activeStates[status as keyof typeof activeStates],
+    state: terminalClass ? "terminal" : resuming ? "dispatched" : activeStates[status as keyof typeof activeStates],
     terminalClass,
     horizonRemainingSeconds: null,
     composition: pin ? {

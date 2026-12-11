@@ -75,8 +75,9 @@ function selectedRelease(world: World, machine: MachineView, policy: Policy): Co
 }
 
 function appendLifecycle(
-  actions: Action[], key: string, world: World, machine: MachineView, acts: MemberAct[], latest: SpanView | undefined,
-): void {
+  actions: Action[], acks: Action[], key: string, world: World, machine: MachineView, acts: MemberAct[],
+  latest: SpanView | undefined,
+): boolean {
   const allocation = machine.allocation;
   const identity = allocation ?? machine.identity ?? acts[0];
   const withdrawn = machine.withdrawn ?? (identity !== undefined && world.withdrawnPrincipals.includes(identity.principalId));
@@ -85,8 +86,9 @@ function appendLifecycle(
   const policy = allocation && readPolicy(allocation.configuration);
   const pendingUpgrade = world.state.upgrades[key];
   const ack = (act: MemberAct, outcome: Outcome): void => {
-    actions.push({ machineKey: key, kind: "AckAct", actId: act.actId, outcome });
+    acks.push({ machineKey: key, kind: "AckAct", actId: act.actId, outcome });
   };
+  let summons = false;
   const discardPairing = (actId: string): void => {
     if (Object.hasOwn(world.state.pairing, actId)) actions.push({ machineKey: key, kind: "DiscardPairing", actId });
   };
@@ -164,7 +166,8 @@ function appendLifecycle(
       }
       if (pendingUpgrade && world.upgradeEnabled && !summoned) {
         if (pendingUpgrade.actId !== act.actId) continue;
-        if (latest?.reservationKey !== pendingUpgrade.input.reservationKey) {
+        const successorAbsent = latest?.reservationKey !== pendingUpgrade.input.reservationKey;
+        if (successorAbsent) {
           if (latest?.state !== "terminal") {
             actions.push({
               machineKey: key, kind: "Retire", taskId: pendingUpgrade.predecessor,
@@ -175,9 +178,10 @@ function appendLifecycle(
             machineKey: key, kind: "OpenAndDispatch", input: pendingUpgrade.input,
             act, allocation, upgradeFrom: pendingUpgrade.predecessor,
           });
+          summons = true;
         }
         summoned = true;
-        ack(act, served);
+        if (!successorAbsent) ack(act, served);
         continue;
       }
       if (summoned || (latest && latest.state !== "terminal" && !interrupted(latest))) {
@@ -188,6 +192,7 @@ function appendLifecycle(
         ack(act, refused(policy.refused));
         continue;
       }
+      let opens = false;
       if (!latest || latest.state === "terminal") {
         if (explicitUpgrade) {
           ack(act, refused("machine-not-parked"));
@@ -199,6 +204,7 @@ function appendLifecycle(
           continue;
         }
         actions.push({ machineKey: key, kind: "OpenAndDispatch", input: opening(key, latest, policy, composition), act, allocation });
+        opens = true;
       } else {
         if (explicitUpgrade && !latest.composition) {
           ack(act, refused("composition-release-unavailable"));
@@ -212,6 +218,7 @@ function appendLifecycle(
             { machineKey: key, kind: "Retire", taskId: latest.taskId, cause: "upgrade", act, successor: input },
             { machineKey: key, kind: "OpenAndDispatch", input, act, allocation, upgradeFrom: latest.taskId },
           );
+          opens = true;
         } else if (explicitUpgrade) {
           ack(act, served);
           continue;
@@ -225,8 +232,9 @@ function appendLifecycle(
           });
         }
       }
+      summons = true;
       summoned = true;
-      ack(act, served);
+      if (!opens) ack(act, served);
     }
   }
 
@@ -234,6 +242,7 @@ function appendLifecycle(
     const remembered = Object.hasOwn(world.state.outcomes, act.actId) ? world.state.outcomes[act.actId] : undefined;
     if (remembered && !remembered.acknowledged) ack(act, remembered.outcome);
   }
+  return summons;
 }
 
 function appendUnsummoned(actions: Action[], key: string, world: World, machine: MachineView, identity: MachineIdentity): void {
@@ -252,11 +261,14 @@ function appendUnsummoned(actions: Action[], key: string, world: World, machine:
 
 function appendPresence(
   actions: Action[], key: string, world: World, machine: MachineView, identity: MachineIdentity, latest: SpanView, acts: MemberAct[],
+  summoned: boolean,
 ): void {
+  if (summoned && latest.state === "terminal") return;
+  const projected = summoned && interrupted(latest);
   const testimony = machine.testimony;
   const ready = latest.state === "executing" && testimony?.readiness.state === "ready";
   const standing: Standing = latest.state === "terminal" ? "retired" :
-    interrupted(latest) ? "resting" : ready ? "running" : "waking";
+    interrupted(latest) && !projected ? "resting" : ready ? "running" : "waking";
   const name = machineName(key);
   const address = testimony?.readiness.listen ?? machine.lastAddress ?? world.state.lastAddress[key];
   const retirement = world.state.retired[key];
@@ -293,7 +305,7 @@ function appendPresence(
   };
   if (!last || last.conductionId !== presence.conductionId || last.standing !== presence.standing ||
       last.pairingStanding !== presence.pairingStanding || last.wakingProgress !== presence.wakingProgress || last.brokerAddress !== presence.brokerAddress) {
-    actions.push({ machineKey: key, kind: "PublishPresence", presence });
+    actions.push({ machineKey: key, kind: "PublishPresence", presence, ...(projected && { projected }) });
   }
 }
 
@@ -379,10 +391,12 @@ export function decide(world: World): Action[] {
       testimonyAgeSeconds: null, lastAddress: null,
     };
     const latest = latestSpan(machine.spans);
-    appendLifecycle(actions, key, world, machine, machineActs, latest);
+    const acks: Action[] = [];
+    const summoned = appendLifecycle(actions, acks, key, world, machine, machineActs, latest);
     const identity = machine.allocation ?? machine.identity ?? world.state.machines[key] ?? machineActs[0];
+    if (latest && identity) appendPresence(actions, key, world, machine, identity, latest, machineActs, summoned);
+    actions.push(...acks);
     if (latest && identity) {
-      appendPresence(actions, key, world, machine, identity, latest, machineActs);
       appendCodeHost(actions, key, machine, identity, latest);
       appendCognition(actions, key, world, machine, latest);
     } else if (identity) {

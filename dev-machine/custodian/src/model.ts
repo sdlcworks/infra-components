@@ -193,7 +193,7 @@ export type Action = { machineKey: string } & (
   | { kind: "ObserveRetired"; epoch: string; since: number }
   | { kind: "Register"; registration: Omit<MachineRegistration, "epoch"> }
   | { kind: "RemoveRegistration"; machineName: string }
-  | { kind: "PublishPresence"; presence: Presence }
+  | { kind: "PublishPresence"; presence: Presence; projected?: true }
   | { kind: "RecordUsage"; key: string; sample: AttestedSample; fact?: CognitionUsageFact }
   | {
       kind: "ConveyCodeHost"; taskId: string; address: LaneAddress; principalId: string; holder: boolean;

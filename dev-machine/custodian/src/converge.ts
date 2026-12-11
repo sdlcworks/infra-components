@@ -352,7 +352,7 @@ export async function converge(ports: Ports, world: World, report: Report = () =
 
   const blocked = new Set<string>();
   for (const action of decide(world)) {
-    const lifecycle = LIFECYCLE_ACTIONS.has(action.kind);
+    const lifecycle = LIFECYCLE_ACTIONS.has(action.kind) || action.kind === "PublishPresence" && action.projected === true;
     if (lifecycle && blocked.has(action.machineKey)) continue;
     try {
       await execute(ports, world, save, action, report);

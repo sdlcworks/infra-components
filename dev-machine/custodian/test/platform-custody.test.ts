@@ -160,6 +160,18 @@ test("reads a legacy span without a recorded composition pin", async t => {
   assert.equal(span.composition, null);
 });
 
+test("a paused span with an unsettled resume demand reads as in transition, not at rest", async t => {
+  const pending = { id: "resume-open", request_id: "start-1", kind: "resume", created_at: at };
+  const settled = { ...pending, settled_at: at, settlement: "running" };
+  const origin = await fakePlatform(t, [
+    read({ machine_reservation: scopedReservation }, conduction("span-1", "paused", { demands: [pending] })),
+    read({ machine_reservation: scopedReservation }, conduction("span-1", "paused", { demands: [settled] })),
+  ]);
+  const { tasks } = portsFor(origin);
+  assert.deepEqual((await tasks.listSpans(key, identity)).map(span => span.state), ["dispatched"]);
+  assert.deepEqual((await tasks.listSpans(key, identity)).map(span => span.state), ["suspended"]);
+});
+
 test("records pause, witnessed resume and named cancellation through conduction demands", async t => {
   const priorResume = {
     id: "resume-last", request_id: "last-wake", kind: "resume", created_at: at, settled_at: at, settlement: "running",
