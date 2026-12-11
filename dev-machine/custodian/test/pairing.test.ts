@@ -84,3 +84,41 @@ test("a parked or unready machine refuses pairing without minting", async () => 
     assert.deepEqual(fixture.commands, []);
   }
 });
+
+test("delivers a pairing in the same tick once the supervisor mints it", async () => {
+  const request = act("pairing", "pair-inline");
+  const view = world({ acts: [request] }, { spans: [span("executing")], testimony: testimony(), testimonyAgeSeconds: 0 });
+  const fixture = fakes(view);
+  let sleeps = 0;
+  fixture.ports.clock = {
+    now: () => view.nowMs,
+    sleep: async milliseconds => {
+      sleeps += 1;
+      view.nowMs += milliseconds;
+      const command = fixture.commands[0];
+      if (sleeps === 3) {
+        fixture.pairing.set(command.commandId, sealPairing(sentinel, command.recipientPublicKey, command.commandId));
+        view.machines[key].testimony = testimony({ pairing: [{
+          commandId: command.commandId, outcome: "minted", at, expiresAt: new Date(now + 1_800_000).toISOString(), detail: null,
+        }] });
+      }
+    },
+  };
+  await converge(fixture.ports, view, assert.fail);
+  assert.equal(sleeps, 3);
+  assert.equal(fixture.delivered.length, 1);
+  assert.deepEqual(fixture.acknowledgements, [{ actId: request.actId, outcome: { kind: "served" } }]);
+});
+
+test("an unminted pairing waits a bounded time in the tick and resumes next tick", async () => {
+  const request = act("pairing", "pair-slow");
+  const view = world({ acts: [request] }, { spans: [span("executing")], testimony: testimony(), testimonyAgeSeconds: 0 });
+  const fixture = fakes(view);
+  let waited = 0;
+  fixture.ports.clock = { now: () => view.nowMs, sleep: async milliseconds => { waited += milliseconds; view.nowMs += milliseconds; } };
+  await converge(fixture.ports, view, assert.fail);
+  assert.ok(waited >= 20_000 && waited <= 21_000);
+  assert.equal(fixture.commands.length, 1);
+  assert.equal(fixture.delivered.length, 0);
+  assert.deepEqual(fixture.acknowledgements, []);
+});

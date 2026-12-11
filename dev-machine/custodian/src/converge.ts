@@ -2,7 +2,7 @@ import { parseEnvelope, SUPERVISOR_PROTOCOL_VERSION, type SealedEnvelope } from 
 import { samePrivateAddress } from "../../access-broker/src/machines.ts";
 import { conveyCodeHost } from "./code-host.ts";
 import { assertPortsWired } from "./adapters/unwired.ts";
-import { PAIRING_TTL_SECONDS } from "./constants.ts";
+import { PAIRING_INLINE_POLL_MS, PAIRING_INLINE_WAIT_MS, PAIRING_TTL_SECONDS } from "./constants.ts";
 import { commandReceiptKey, decide, keyOf, latestSpan, machineForAct } from "./decide.ts";
 import type {
   Action, Allocation, CustodianState, MachineIdentity, MachineView, Outcome, SeatConveyance, SpanView, World,
@@ -120,10 +120,19 @@ async function pairing(
       ttlSeconds: PAIRING_TTL_SECONDS, label: "sdlc-" + actId.slice(0, 8),
     });
     await save({ pairing: { ...state.pairing, [actId]: { ...demand, sent: true } } });
-    return;
   }
 
-  const result = world.machines[action.machineKey]?.testimony?.pairing.find(pair => pair.commandId === demand.commandId);
+  const mintId = demand.commandId;
+  let result = world.machines[action.machineKey]?.testimony?.pairing.find(pair => pair.commandId === mintId);
+  const sleep = ports.clock.sleep;
+  if (!result && sleep) {
+    const deadline = ports.clock.now() + PAIRING_INLINE_WAIT_MS;
+    while (!result && ports.clock.now() < deadline) {
+      await sleep(PAIRING_INLINE_POLL_MS);
+      const testimony = await ports.lane.readTestimony(address).catch(() => null);
+      result = testimony?.pairing.find(pair => pair.commandId === mintId);
+    }
+  }
   if (!result) return;
   if (result.outcome === "refused") {
     await save({ pairing: without(state.pairing, actId) });

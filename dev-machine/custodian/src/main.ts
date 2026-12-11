@@ -58,7 +58,7 @@ export async function main(
   const shared = {
     lane: new S3LaneClient(undefined, console.error),
     broker: new BrokerHttpRegistrar(adminUrl, adminToken),
-    clock: { now: Date.now },
+    clock: { now: Date.now, sleep: (milliseconds: number) => setTimeout(milliseconds) },
   };
   const options = { upgradeEnabled: env.UPGRADE_ENABLED === "true", brokerMachineDomain: env.BROKER_MACHINE_DOMAIN };
   if (platform) {

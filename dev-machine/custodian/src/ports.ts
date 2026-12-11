@@ -66,6 +66,7 @@ export interface SeatObserver {
 }
 export interface Clock {
   now(): number;
+  sleep?(milliseconds: number): Promise<void>;
 }
 export interface StateStore {
   read(): Promise<CustodianState>;
