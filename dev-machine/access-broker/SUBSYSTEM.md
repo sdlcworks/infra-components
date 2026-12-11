@@ -8,8 +8,10 @@ definition: >
   short-lived admission that exists only downstream of that same conjunction,
   which it forwards on their own credential alone so an admitted surface may
   establish its session without re-presenting the edge's — and forwards
-  bytes to the machine's private ADE port; it holds no ADE semantics, no
-  pairing material at rest, and no power authority. It exists because a
+  bytes to the machine's private ADE port, whose answering surface the
+  console surface alone may host framed, under the same admission; it holds
+  no ADE semantics, no pairing material at rest, and no power authority. It
+  exists because a
   provided machine answers the anonymous world on no port, and because a
   credential-gated address is by declared law not a task-boundary public
   ingress — so admission brokering must live in the middle layer.
