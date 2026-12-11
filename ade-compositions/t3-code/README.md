@@ -31,7 +31,7 @@ so the test runs only as root; it restores any policy it found.
 ## Check the managed runtime policy against the pinned T3 release
 
 The supervisor writes `/etc/t3code/policy.json` before serving T3: every thread is
-capped at Auto, Auto is the locked default, only Claude and Codex drivers run,
+capped at Auto, Auto is the locked default, only the Claude, Codex and OpenCode drivers run,
 T3 Connect and self-update are off. The pinned checker validates the staged file
 before it is placed, and T3 restarts once per policy change. Run as root on a
 disposable host:

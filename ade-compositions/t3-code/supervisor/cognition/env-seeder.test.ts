@@ -49,6 +49,26 @@ test("apply writes provider keys beside foreign lines and reports configured ins
   assert.ok(!written.includes("old"));
   assert.deepEqual(instances, [{ providerKey: "openrouter", instanceId: "provided-openrouter", status: "configured", detail: null }]);
   assert.deepEqual(restarts, [["restart"]]);
+  const settings = JSON.parse(readFileSync(join(home, ".t3/userdata/settings.json"), "utf8"));
+  assert.deepEqual(settings.providerInstances, {
+    "provided-openrouter": { driver: "opencode", displayName: "SDLC-provided", enabled: true },
+  });
+  assert.ok(!JSON.stringify(settings).includes("sk-fresh"));
+});
+
+test("apply keeps the member's own settings and instances beside the provided instance", async () => {
+  const home = mkdtempSync(join(tmpdir(), "seeder-"));
+  const settingsPath = join(home, ".t3/userdata/settings.json");
+  execFileSync(process.execPath, ["-e", `
+    const fs=require("node:fs"); const {dirname}=require("node:path");
+    fs.mkdirSync(dirname(${JSON.stringify(settingsPath)}),{recursive:true});
+    fs.writeFileSync(${JSON.stringify(settingsPath)}, JSON.stringify({ theme: "dark", providerInstances: { mine: { driver: "claudeAgent" } } }));
+  `]);
+  const { seeder } = harness(home, true);
+  await seeder.apply({ facets: [{ provider: "openrouter", api_key: "sk" }] });
+  const settings = JSON.parse(readFileSync(settingsPath, "utf8"));
+  assert.equal(settings.theme, "dark");
+  assert.deepEqual(Object.keys(settings.providerInstances).sort(), ["mine", "provided-openrouter"]);
 });
 
 test("apply reports a missing harness without failing the write", async () => {
@@ -69,5 +89,7 @@ test("retire removes the provider line and restarts", async () => {
   assert.deepEqual(outcome, { instanceId: "provided-openrouter", retired: true });
   const written = readFileSync(join(home, ".t3/service.env"), "utf8");
   assert.ok(!written.includes("OPENROUTER_API_KEY"));
+  const settings = JSON.parse(readFileSync(join(home, ".t3/userdata/settings.json"), "utf8"));
+  assert.deepEqual(settings.providerInstances, {});
   assert.equal(restarts.length, 2);
 });

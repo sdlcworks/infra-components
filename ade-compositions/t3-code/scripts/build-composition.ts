@@ -10,7 +10,7 @@ import { gzipSync } from "node:zlib";
 
 const compositionRoot = fileURLToPath(new URL("../", import.meta.url));
 const name = "t3-code";
-const revision = 15;
+const revision = 16;
 const entryPoint = "supervisor/main.ts";
 const packageManifest = "composition-manifest.json";
 const boundMeaning = ".sdlc-task-meaning.json";

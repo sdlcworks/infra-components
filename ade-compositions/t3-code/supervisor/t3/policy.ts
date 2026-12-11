@@ -10,7 +10,7 @@ export const POLICY_ORGANIZATION = "SDLC Works";
 export const RUNTIME_MODES = ["approval-required", "auto-accept-edits", "auto", "full-access"] as const;
 export type RuntimeMode = typeof RUNTIME_MODES[number];
 export const RUNTIME_CEILING: RuntimeMode = "auto";
-export const ALLOWED_DRIVERS = ["claudeAgent", "codex"] as const;
+export const ALLOWED_DRIVERS = ["claudeAgent", "codex", "opencode"] as const;
 const SERVED_MARKER = "t3-policy-served";
 
 export function isRuntimeMode(value: unknown): value is RuntimeMode {

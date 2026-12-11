@@ -17,9 +17,9 @@ test("the policy caps every thread at Auto, locks Auto as the default and names 
     schemaVersion: 1,
     organization: "SDLC Works",
     settings: { defaultRuntimeMode: { value: "auto", locked: true } },
-    limits: { maxRuntimeMode: "auto", connect: false, providers: { allowedDrivers: ["claudeAgent", "codex"] }, updates: { mode: "off" } },
+    limits: { maxRuntimeMode: "auto", connect: false, providers: { allowedDrivers: ["claudeAgent", "codex", "opencode"] }, updates: { mode: "off" } },
   });
-  assert.deepEqual([...ALLOWED_DRIVERS], ["claudeAgent", "codex"]);
+  assert.deepEqual([...ALLOWED_DRIVERS], ["claudeAgent", "codex", "opencode"]);
   assert(!Object.hasOwn(policy.limits, "clients"));
   assert(!Object.hasOwn(policy.limits.providers, "instances"));
   assert.equal(renderPolicy(), renderPolicy());
