@@ -36,6 +36,7 @@ export async function brokerFixture(t: TestContext, overrides: NodeJS.ProcessEnv
     res.setHeader("connection", "x-hop-response");
     res.setHeader("x-hop-response", "remove");
     res.setHeader("set-cookie", ["__Host-machine-edge=untrusted; Path=/", "pairing=unchanged; Path=/"]);
+    if (req.url === "/api/wildcard") res.setHeader("access-control-allow-origin", "*");
     req.setEncoding("utf8");
     let body = "";
     req.on("data", (chunk: string) => { body += chunk; });
