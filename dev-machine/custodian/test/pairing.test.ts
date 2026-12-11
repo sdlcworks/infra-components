@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { openEnvelope, PAIRING_BOX_CONTEXT, sealPairing } from "../../../ade-compositions/t3-code/supervisor/pairing/seal.ts";
 import { FileStateStore } from "../src/adapters/file-state.ts";
-import { PAIRING_WAIT_SECONDS } from "../src/constants.ts";
+import { PAIRING_INLINE_WAIT_MS, PAIRING_WAIT_SECONDS } from "../src/constants.ts";
 import { converge } from "../src/converge.ts";
 import { sha256hex } from "../src/names.ts";
 import { act, at, fakes, key, now, pairingRecipient, span, testimony, world } from "./fakes.ts";
@@ -117,7 +117,7 @@ test("an unminted pairing waits a bounded time in the tick and resumes next tick
   let waited = 0;
   fixture.ports.clock = { now: () => view.nowMs, sleep: async milliseconds => { waited += milliseconds; view.nowMs += milliseconds; } };
   await converge(fixture.ports, view, assert.fail);
-  assert.ok(waited >= 20_000 && waited <= 21_000);
+  assert.ok(waited >= PAIRING_INLINE_WAIT_MS && waited <= PAIRING_INLINE_WAIT_MS + 1000);
   assert.equal(fixture.commands.length, 1);
   assert.equal(fixture.delivered.length, 0);
   assert.deepEqual(fixture.acknowledgements, []);
