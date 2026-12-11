@@ -1,3 +1,4 @@
+import { ListObjectsV2Command } from "@aws-sdk/client-s3";
 import { taskProviderRefusal, type EnvironmentStatusReport } from "@sdlcworks/machine-components/task";
 import { z } from "zod";
 import {
@@ -14,6 +15,7 @@ export const SUPERVISOR_TESTIMONY_KEY = "supervisor/testimony.json";
 export const SUPERVISOR_COMMAND_KEY_PREFIX = "supervisor/commands/realization";
 export const REALIZATION_LANE = "realization";
 export const SUPERVISOR_PROTOCOL_VERSION = 1;
+export const REALIZATION_SLOT_SCAN_BOUND = 32;
 
 type Acknowledgement = EnvironmentStatusReport["commandAcknowledgements"][number];
 type RealizationCommand = { commandId: string } & (
@@ -35,6 +37,8 @@ const testimonySchema = z.object({
 });
 type SupervisorAcknowledgement = z.infer<typeof testimonySchema>["acknowledgements"][number];
 
+const slotKey = (sequence: number) => `${SUPERVISOR_COMMAND_KEY_PREFIX}/${String(sequence).padStart(20, "0")}.json`;
+
 const location = (carriage: AwsRunCarriageState) => ({
   bucket: carriage.bucket,
   runPrefix: carriage.runPrefix,
@@ -47,7 +51,7 @@ export async function writeRealizationCommand(
   command: RealizationCommand,
   sequence: number,
 ): Promise<void> {
-  const relativeKey = `${SUPERVISOR_COMMAND_KEY_PREFIX}/${String(sequence).padStart(20, "0")}.json`;
+  const relativeKey = slotKey(sequence);
   const bytes = new TextEncoder().encode(canonical({ version: SUPERVISOR_PROTOCOL_VERSION, ...command }));
   await putAwsObjectImmutable(s3, location(carriage), relativeKey, bytes, stateAssociation(carriage));
 }
@@ -64,7 +68,7 @@ export async function readRealizationCommand(
   carriage: AwsRunCarriageState,
   sequence: number,
 ): Promise<{ commandId: string; kind: "pause" | "resume" | "cancel" } | null> {
-  const relativeKey = `${SUPERVISOR_COMMAND_KEY_PREFIX}/${String(sequence).padStart(20, "0")}.json`;
+  const relativeKey = slotKey(sequence);
   const bytes = await getAwsObjectOptional(s3, location(carriage), relativeKey);
   if (bytes === null) return null;
   try {
@@ -73,6 +77,41 @@ export async function readRealizationCommand(
   } catch {
     throw taskProviderRefusal("ec2-supervisor-command-malformed", { sequence });
   }
+}
+
+export type RealizationSlot = { sequence: number; occupant: { commandId: string; kind: "pause" | "resume" | "cancel" } | null };
+
+export async function listRealizationSlots(
+  s3: S3Sender,
+  carriage: AwsRunCarriageState,
+  afterSequence: number,
+): Promise<RealizationSlot[]> {
+  const prefix = `${carriage.runPrefix}/${SUPERVISOR_COMMAND_KEY_PREFIX}/`;
+  const listed = await s3.send(new ListObjectsV2Command({
+    Bucket: carriage.bucket,
+    Prefix: prefix,
+    StartAfter: `${carriage.runPrefix}/${slotKey(afterSequence)}`,
+    MaxKeys: REALIZATION_SLOT_SCAN_BOUND + 1,
+  }));
+  const sequences = (listed.Contents ?? []).flatMap((item) => {
+    const match = /^(\d{20})\.json$/.exec(typeof item.Key === "string" && item.Key.startsWith(prefix) ? item.Key.slice(prefix.length) : "");
+    const sequence = Number(match?.[1]);
+    return match && Number.isSafeInteger(sequence) && sequence > afterSequence ? [sequence] : [];
+  }).sort((a, b) => a - b);
+  if (listed.IsTruncated || sequences.length > REALIZATION_SLOT_SCAN_BOUND)
+    throw taskProviderRefusal("ec2-supervisor-command-slots-unbounded", { afterSequence, bound: REALIZATION_SLOT_SCAN_BOUND });
+  const slots: RealizationSlot[] = [];
+  for (const sequence of sequences) {
+    let occupant: RealizationSlot["occupant"];
+    try {
+      occupant = await readRealizationCommand(s3, carriage, sequence);
+    } catch (error) {
+      if ((error as { name?: unknown }).name !== "ec2-supervisor-command-malformed") throw error;
+      occupant = null;
+    }
+    slots.push({ sequence, occupant });
+  }
+  return slots;
 }
 
 export async function readSupervisorTestimonyAcks(

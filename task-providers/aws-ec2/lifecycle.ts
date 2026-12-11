@@ -22,7 +22,7 @@ import {
   sha256,
   writeAwsCommandImmutable,
 } from "../aws-common";
-import { readRealizationCommand, readSupervisorTestimonyAcks, realizationAcknowledgements, writeRealizationCommand } from "./supervisor-lane";
+import { listRealizationSlots, readSupervisorTestimonyAcks, realizationAcknowledgements, writeRealizationCommand } from "./supervisor-lane";
 import type { AwsEc2Dependencies } from "./index";
 import type { AwsEc2AllocationState, AwsEc2Configuration, AwsEc2Credentials, AwsEc2RunState } from "./schemas";
 
@@ -125,29 +125,48 @@ async function environment(dependencies: AwsEc2Dependencies, context: Context) {
   return readAwsEnvironmentStatus(dependencies.s3, runState.carriage, supervisor);
 }
 
+const refusalNamed = (error: unknown, name: string) =>
+  typeof error === "object" && error !== null && (error as { name?: unknown }).name === name;
+
+async function placeRealizationCommand(
+  dependencies: AwsEc2Dependencies,
+  carriage: AwsEc2RunState["carriage"],
+  counter: number,
+  command: Parameters<typeof writeRealizationCommand>[2],
+): Promise<{ sequence: number; commandId: string }> {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const slots = await listRealizationSlots(dependencies.s3, carriage, counter);
+    const own = slots.find((slot) => slot.occupant?.commandId === command.commandId);
+    if (own) return { sequence: own.sequence, commandId: command.commandId };
+    const last = slots[slots.length - 1];
+    if (last?.occupant?.kind === command.kind) return { sequence: last.sequence, commandId: last.occupant.commandId };
+    const sequence = (last?.sequence ?? counter) + 1;
+    try {
+      await writeRealizationCommand(dependencies.s3, carriage, command, sequence);
+      return { sequence, commandId: command.commandId };
+    } catch (error) {
+      if (!refusalNamed(error, "aws-object-content-conflict")) throw error;
+    }
+  }
+  throw taskProviderRefusal("ec2-supervisor-command-slot-contended", { counter, kind: command.kind });
+}
+
 async function announce(
   dependencies: AwsEc2Dependencies,
   context: Context,
   kind: "pause" | "resume",
   timeout: number,
 ) {
-  const runState = { ...context.runState!, supervisorCommandSequence: context.runState!.supervisorCommandSequence + 1 };
-  let commandId = sha256(`${kind}\0${context.actIdentity}`);
+  const commandId = sha256(`${kind}\0${context.actIdentity}`);
   const command = kind === "pause" ? { commandId, kind, graceMilliseconds: timeout } : { commandId, kind };
-  try {
-    await writeRealizationCommand(dependencies.s3, runState.carriage, command, runState.supervisorCommandSequence);
-  } catch (error) {
-    if (typeof error !== "object" || error === null || (error as { name?: unknown }).name !== "aws-object-content-conflict") throw error;
-    const occupant = await readRealizationCommand(dependencies.s3, runState.carriage, runState.supervisorCommandSequence);
-    if (occupant === null || occupant.kind !== kind) throw error;
-    commandId = occupant.commandId;
-  }
+  const placed = await placeRealizationCommand(dependencies, context.runState!.carriage, context.runState!.supervisorCommandSequence, command);
+  const runState = { ...context.runState!, supervisorCommandSequence: placed.sequence };
   const deadline = dependencies.now().getTime() + timeout;
   let acknowledgements: Acknowledgement[];
   let acknowledgement: Acknowledgement | undefined;
   for (;;) {
     acknowledgements = await supervisorAcknowledgements(dependencies, runState);
-    acknowledgement = acknowledgements.find((ack) => ack.commandId === commandId && ack.command === kind);
+    acknowledgement = acknowledgements.find((ack) => ack.commandId === placed.commandId && ack.command === kind);
     const remaining = deadline - dependencies.now().getTime();
     if (acknowledgement || remaining <= 0) break;
     await dependencies.sleep(Math.min(remaining, context.configuration.lifecycle.providerPollMilliseconds));
