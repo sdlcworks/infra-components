@@ -181,8 +181,9 @@ export async function runSupervisor(config: SupervisorConfig, deps: SupervisorDe
         const deliveries = await channel.readCommands(inbox.afterSequence);
         for (const delivery of deliveries) {
           if (signal?.aborted) break;
-          await inbox.consume(delivery, ctx);
+          const ack = await inbox.consume(delivery, ctx);
           if (cancelling) break;
+          if (ack) await publish().catch(() => deps.report("testimony-unavailable"));
         }
       } catch {
         deps.report("commands-unavailable");
