@@ -267,7 +267,7 @@ export async function stopService(config: SupervisorConfig, user: DevboxUser, ru
   await runAsUser(config, user, run, config.binSystemctl, ["--user", "stop", "t3code.service"], 30_000);
 }
 
-async function metadata(field: string, request: typeof fetch): Promise<string> {
+export async function metadata(field: string, request: typeof fetch): Promise<string> {
   const root = IMDS_ORIGIN + "/latest";
   const tokenResponse = await request(root + "/api/token", {
     method: "PUT",

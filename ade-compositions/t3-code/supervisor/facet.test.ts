@@ -94,7 +94,6 @@ test("a supervisor boots and consumes a sealed facet without putting material in
     SDLC_TASK_INPUT_PATH: "/fixture/input.json",
     SUPERVISOR_T3_VERSION: "1.2.3",
     SUPERVISOR_BIN_T3_ARCHIVE: "/fixture/t3.tar.gz",
-    SUPERVISOR_BIN_AWS: "/fixture/aws",
     SUPERVISOR_BIN_RUNUSER: "/fixture/runuser",
     SUPERVISOR_BIN_SYSTEMCTL: "/fixture/systemctl",
     SUPERVISOR_BIN_LOGINCTL: "/fixture/loginctl",

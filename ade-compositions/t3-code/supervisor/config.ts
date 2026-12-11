@@ -35,7 +35,6 @@ export type SupervisorConfig = {
   binClaudeBinary?: string;
   opencodeVersion?: string;
   binOpencodeBinary?: string;
-  binAws: string;
   binGit: string;
   binRunuser: string;
   binSystemctl: string;
@@ -132,7 +131,6 @@ export function loadConfig(env: Record<string, string | undefined>, readFile: (p
       opencodeVersion,
       binOpencodeBinary: absolute(env.SUPERVISOR_BIN_OPENCODE_BINARY, "SUPERVISOR_BIN_OPENCODE_BINARY"),
     }),
-    binAws: absolute(env.SUPERVISOR_BIN_AWS, "SUPERVISOR_BIN_AWS"),
     binGit: absolute(env.SUPERVISOR_BIN_GIT ?? "/usr/bin/git", "SUPERVISOR_BIN_GIT"),
     binRunuser: absolute(env.SUPERVISOR_BIN_RUNUSER, "SUPERVISOR_BIN_RUNUSER"),
     binSystemctl: absolute(env.SUPERVISOR_BIN_SYSTEMCTL, "SUPERVISOR_BIN_SYSTEMCTL"),

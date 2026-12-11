@@ -38,9 +38,13 @@ export function commandFiles(names: string[], afterSequence: number): Array<{ na
   }).sort((a, b) => a.sequence - b.sequence);
 }
 
+export const MAX_COMMAND_BYTES = Math.ceil(MAX_SEALED_BYTES / 3) * 4 + 4096;
+
 export async function readCommand(path: string, lane: Lane, sequence: number): Promise<CommandDelivery> {
-  const maximumCommandBytes = Math.ceil(MAX_SEALED_BYTES / 3) * 4 + 4096;
-  const body = (await stat(path)).size <= maximumCommandBytes ? await readFile(path, "utf8") : "";
+  return commandDelivery((await stat(path)).size <= MAX_COMMAND_BYTES ? await readFile(path, "utf8") : "", lane, sequence);
+}
+
+export function commandDelivery(body: string, lane: Lane, sequence: number): CommandDelivery {
   let value: unknown;
   try {
     value = JSON.parse(body);

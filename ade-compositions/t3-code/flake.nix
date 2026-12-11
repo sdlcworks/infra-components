@@ -27,7 +27,7 @@
         in
         pkgs.writeShellApplication {
           name = "ade-supervisor";
-          runtimeInputs = if pin.designated then [ pkgs.nodejs_22 pkgs.awscli2 pkgs.gnutar pkgs.coreutils ] else [ ];
+          runtimeInputs = if pin.designated then [ pkgs.nodejs_22 pkgs.gnutar pkgs.coreutils ] else [ ];
           text = if pin.designated then ''
             export SUPERVISOR_BIN_T3_ARCHIVE=${t3Archive}
             export SUPERVISOR_BIN_CLAUDE_BINARY=${claudeBinary}
@@ -36,7 +36,6 @@
             export SUPERVISOR_OPENCODE_VERSION=${pkgs.lib.escapeShellArg opencodePin.version}
             export SUPERVISOR_T3_VERSION=${pkgs.lib.escapeShellArg pin.version}
             export SUPERVISOR_BIN_GIT=${pkgs.git}/bin/git
-            export SUPERVISOR_BIN_AWS=${pkgs.awscli2}/bin/aws
             export SUPERVISOR_BIN_TAR=${pkgs.gnutar}/bin/tar
             export SUPERVISOR_BIN_SYNC=${pkgs.coreutils}/bin/sync
             export SUPERVISOR_BIN_RUNUSER=/usr/sbin/runuser

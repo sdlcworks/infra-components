@@ -7,7 +7,6 @@ const env = {
   SDLC_TASK_INPUT_PATH: "/task/input.json",
   SUPERVISOR_T3_VERSION: "v1.2.3",
   SUPERVISOR_BIN_T3_ARCHIVE: "/nix/store/t3.tar.gz",
-  SUPERVISOR_BIN_AWS: "/bin/aws",
   SUPERVISOR_BIN_RUNUSER: "/bin/runuser",
   SUPERVISOR_BIN_SYSTEMCTL: "/bin/systemctl",
   SUPERVISOR_BIN_LOGINCTL: "/bin/loginctl",
@@ -49,5 +48,4 @@ test("configuration refuses invalid fields and cleartext facets before reaching 
   assert.throws(() => load({ PROVIDED_COGNITION_FACET: "sentinel-key" }), {
     message: "config-confidential-input-must-be-sealed",
   });
-  assert.throws(() => loadConfig({ ...env, SUPERVISOR_BIN_AWS: undefined }, () => JSON.stringify(input)), /SUPERVISOR_BIN_AWS/);
 });
