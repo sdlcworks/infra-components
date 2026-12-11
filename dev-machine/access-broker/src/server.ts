@@ -2,7 +2,8 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { createServer, STATUS_CODES, type IncomingMessage, type OutgoingHttpHeaders, type Server } from "node:http";
 import type { BrokerConfig } from "./config.ts";
 import {
-  ADE_PAIR_PATH, ADMISSION_INTENT_PATTERN, ADMISSION_OPERATIONS, BROKER_ADMISSION_PATH, BROKER_ADMIT_PATH,
+  ADE_PAIR_PATH, ADE_SOCKET_PATH, ADE_SOCKET_TICKET_PARAM, ADE_SOCKET_TICKET_PATH, ADE_TOKEN_PATH,
+  SELF_ADMITTED_PREFLIGHT_MAX_AGE_SECONDS, ADMISSION_INTENT_PATTERN, ADMISSION_OPERATIONS, BROKER_ADMISSION_PATH, BROKER_ADMIT_PATH,
   BROKER_CALLBACK_PATH, BROKER_HANDOFF_PATH, CALLBACK_RELAY_PATH, CONSOLE_ADMISSION_FRAGMENT,
   CONSOLE_PAIRING_RESTART_FRAGMENT, MACHINE_NAME_PATTERN, MAX_ADMISSION_REQUEST_BYTES, OAUTH_STATE_BYTES,
 } from "./constants.ts";
@@ -16,8 +17,12 @@ import {
   AdmissionCodes, EdgeSessions, HandoffTickets, OAuthTransactions, sessionCookie, sessionIdFromCookie, type EdgeSession,
 } from "./sessions.ts";
 
-type Reply = { status: number; body?: string; location?: string; cookie?: string; json?: boolean; allowOrigin?: string };
-type Decision = Reply | { session: EdgeSession; target: PrivateTarget; forward: ForwardedRequest; conveyance: Reply };
+type Reply = {
+  status: number; body?: string; location?: string; cookie?: string; json?: boolean; allowOrigin?: string; preflight?: boolean;
+};
+type Decision = Reply | { session?: EdgeSession; target: PrivateTarget; forward: ForwardedRequest; conveyance: Reply };
+
+const SELF_ADMITTED_POSTS = [ADE_TOKEN_PATH, ADE_SOCKET_TICKET_PATH];
 
 const NOT_FOUND: Reply = { status: 404, body: "This machine is unavailable." };
 const EXPIRED: Reply = { status: 400, body: "This sign-in link has expired. Return to your machine and try again." };
@@ -37,6 +42,11 @@ function headers(reply: Reply): OutgoingHttpHeaders {
     ...(reply.location ? { location: reply.location } : {}),
     ...(reply.cookie ? { "set-cookie": reply.cookie } : {}),
     ...(reply.allowOrigin ? { "access-control-allow-origin": reply.allowOrigin, vary: "Origin" } : {}),
+    ...(reply.preflight ? {
+      "access-control-allow-methods": "POST",
+      "access-control-allow-headers": "authorization, content-type",
+      "access-control-max-age": String(SELF_ADMITTED_PREFLIGHT_MAX_AGE_SECONDS),
+    } : {}),
   };
 }
 
@@ -91,6 +101,14 @@ function requestPath(req: IncomingMessage): { path: string; query: URLSearchPara
 function uniqueParam(query: URLSearchParams, name: string): string | undefined {
   const values = query.getAll(name);
   if (values.length === 1 && values[0]) return values[0];
+}
+
+function selfAdmitted(method: string | undefined, path: string, query: URLSearchParams, upgrade: boolean): boolean {
+  if (upgrade) {
+    const tickets = query.getAll(ADE_SOCKET_TICKET_PARAM);
+    return method === "GET" && path === ADE_SOCKET_PATH && tickets.length === 1 && Boolean(tickets[0]);
+  }
+  return method === "POST" && SELF_ADMITTED_POSTS.includes(path) && !query.size;
 }
 
 function targetFor(address: NonNullable<MachineRegistration["private"]>, path: string): PrivateTarget {
@@ -233,6 +251,24 @@ export function createPublicServer(
       return session && handoff ? redirect(handoff.returnPath, sessionCookie(session.id)) : EXPIRED;
     }
 
+    if (!preview && !upgrade && req.method === "OPTIONS" && SELF_ADMITTED_POSTS.includes(destination.path)) {
+      if (singleHeader(req, "origin") !== config.consoleOrigin || registered.standing === "retired") return { status: 403 };
+      return { status: 204, allowOrigin: config.consoleOrigin, preflight: true };
+    }
+    if (!preview && selfAdmitted(req.method, destination.path, destination.query, upgrade)) {
+      if (registered.standing === "retired") return NOT_FOUND;
+      const unavailable: Reply = { status: 503, allowOrigin: upgrade ? undefined : config.consoleOrigin };
+      if (registered.standing !== "running" || !registered.private) return unavailable;
+      return {
+        target: targetFor(registered.private, destination.path),
+        forward: {
+          host: origin.host, protocol: origin.protocol, isCredential: () => false,
+          ...(upgrade ? {} : { allowOrigin: config.consoleOrigin }),
+        },
+        conveyance: unavailable,
+      };
+    }
+
     const session = sessions.get(sessionIdFromCookie(req.headers.cookie), label);
     if (registered.standing === "retired" && !admitsPrincipal(registered, session?.principalId)) {
       return NOT_FOUND;
@@ -302,8 +338,7 @@ export function createPublicServer(
       if ("status" in result) reply(result);
       else if (req.method !== "GET" || singleHeader(req, "upgrade")?.toLowerCase() !== "websocket") reply({ status: 400 });
       else {
-        const unwatch = sessions.watch(result.session, () => socket.destroy());
-        socket.once("close", unwatch);
+        if (result.session) socket.once("close", sessions.watch(result.session, () => socket.destroy()));
         if (!socket.destroyed) {
           forwardUpgrade(req, socket, head, result.target, result.forward, () => reply(result.conveyance));
         }

@@ -13,6 +13,7 @@ export type ForwardedRequest = {
   host: string;
   protocol: "http" | "https";
   isCredential: (value: string) => boolean;
+  allowOrigin?: string;
 };
 
 function endToEnd(headers: IncomingHttpHeaders): OutgoingHttpHeaders {
@@ -69,6 +70,10 @@ export function forwardHttp(
     const headers = endToEnd(response.headers);
     if (Array.isArray(headers["set-cookie"])) {
       headers["set-cookie"] = headers["set-cookie"].filter((cookie) => cookieName(cookie) !== EDGE_SESSION_COOKIE);
+    }
+    if (forward.allowOrigin) {
+      headers["access-control-allow-origin"] = forward.allowOrigin;
+      headers.vary = "Origin";
     }
     res.writeHead(response.statusCode ?? 502, headers);
     response.pipe(res);

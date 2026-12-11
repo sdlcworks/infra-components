@@ -124,7 +124,8 @@ export async function brokerFixture(t: TestContext, overrides: NodeJS.ProcessEnv
 }
 
 export async function openUpgrade(
-  t: TestContext, port: number, { cookie, extra = [], head = "" }: { cookie?: string; extra?: string[]; head?: string } = {},
+  t: TestContext, port: number,
+  { cookie, extra = [], head = "", path = "/events" }: { cookie?: string; extra?: string[]; head?: string; path?: string } = {},
 ) {
   const socket = createConnection(port, "127.0.0.1");
   t.after(() => { socket.destroy(); });
@@ -133,7 +134,7 @@ export async function openUpgrade(
   socket.setEncoding("utf8");
   socket.on("data", (data: string) => { buffer += data; });
   socket.write([
-    "GET /events HTTP/1.1",
+    `GET ${path} HTTP/1.1`,
     `Host: alpha.${MACHINE_DOMAIN}`,
     "Connection: Upgrade, x-hop-request",
     "Upgrade: websocket",
