@@ -6,7 +6,7 @@ import { gunzipSync } from "node:zlib";
 import { canonicalize, digest } from "./canonical";
 import { KubernetesApiClient } from "./client";
 import { buildDelivery } from "./delivery";
-import { labelDigest, ownedBy, protectedMetadata } from "./labels";
+import { kubernetesRunIdDigest, labelDigest, ownedBy, protectedMetadata } from "./labels";
 import { cancelSettleMilliseconds, createCancel, createLaunch, createObserve, createRetire } from "./lifecycle";
 import { objectNames } from "./names";
 import { changedPointers, renderPod } from "./resources";
@@ -313,6 +313,32 @@ export function registerKubernetesClaims(api: KubernetesClaimApi): void {
     const residue = Array.from(fixture.store.values()).filter((object) => ["Secret", "ServiceAccount", "Role", "RoleBinding"].includes(object.kind));
     expect(residue.length === 0, `residue:${residue.map((object) => object.metadata.name).join(",")}`);
   }));
+
+  api.test("transient refusal of a twin launch keeps what the converging twin adopted", "admission", async () => {
+    const transient = { code: 500, body: { apiVersion: "v1", kind: "Status", reason: "InternalError", message: "etcdserver: request timed out" } };
+    let phase: "twin" | "converging" | "solo" | "done" = "twin"; let twinContext: KubernetesContext | null = null; let survivor: Promise<any> | null = null;
+    await withFixture({ intercept: async (method, path) => {
+      if (method !== "POST" || !path.endsWith("/roles") || phase === "done" || phase === "converging") return null;
+      if (phase === "twin") { phase = "converging"; survivor = createLaunch(claimDependencies())({ ...twinContext!, actIdentity: "run-twin-launch-a" }); await survivor; phase = "solo"; return transient; }
+      phase = "done"; return transient;
+    } }, async (fixture) => {
+      twinContext = await launchContext(fixture, "run-twin");
+      const refused = await createLaunch(claimDependencies())({ ...twinContext, actIdentity: "run-twin-launch-b" });
+      const converged = await survivor!;
+      expect(refused.outcome.kind === "refusal" && refused.outcome.name === "kubernetes-server-error", `refused:${JSON.stringify(refused.outcome)}`);
+      expect(converged.outcome.kind === "witnessed", `converged:${JSON.stringify(converged.outcome)}`);
+      const state = converged.runState!;
+      const kept = [state.pod, ...state.deliverySecrets, state.carriageSecret, ...state.statusSecrets, state.commandSecret, state.serviceAccount, state.role, state.roleBinding];
+      const uids = new Set(Array.from(fixture.store.values()).map((object) => object.metadata.uid));
+      const missing = kept.filter((item) => !uids.has(item.uid)).map((item) => item.name);
+      expect(missing.length === 0, `survivor-objects-removed:${missing.join(",")}`);
+      const solo = await createLaunch(claimDependencies())(await launchContext(fixture, "run-solo"));
+      expect(solo.outcome.kind === "refusal" && solo.outcome.name === "kubernetes-server-error" && ((solo.outcome.detail as any).rolledBack ?? []).length > 0, `solo:${JSON.stringify(solo.outcome)}`);
+      const soloDigest = labelDigest(kubernetesRunIdDigest("run-solo"));
+      const residue = Array.from(fixture.store.values()).filter((object) => object.metadata.labels?.["sdlc.dev/task-run-id-digest"] === soloDigest);
+      expect(residue.length === 0, `solo-residue:${residue.map((object) => object.metadata.name).join(",")}`);
+    });
+  });
 
   api.test("label digest is a deterministic 63-char prefix", "labels", () => {
     expect(labelDigest("a".repeat(64)) === "a".repeat(63) && labelDigest("ab".repeat(32)) === labelDigest("ab".repeat(32)), "prefix");

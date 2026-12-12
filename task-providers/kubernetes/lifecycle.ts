@@ -19,6 +19,7 @@ const failure = (error: unknown, fallback: string): TaskProviderOutcome => error
 const b64 = (value: string) => Buffer.from(value).toString("base64");
 
 export const desiredDigestKey = "sdlc.dev/desired-digest";
+export const adoptedByKey = "sdlc.dev/adopted-by";
 export function kubernetesObjectIdentityDigest(desired: unknown): string { return digest(desired); }
 export function withDesiredDigest<T extends { metadata: any }>(object: T): T {
   const subject = clone(object) as any; const annotations = { ...(subject.metadata.annotations ?? {}) }; delete annotations[desiredDigestKey];
@@ -26,13 +27,13 @@ export function withDesiredDigest<T extends { metadata: any }>(object: T): T {
   return { ...subject, metadata: { ...subject.metadata, annotations: { ...annotations, [desiredDigestKey]: kubernetesObjectIdentityDigest(subject) } } };
 }
 
-type Created = { path: string; name: string; uid: string };
-async function ensureObject(client: KubernetesApiClient, collectionPath: string, desired: any, owned: ProtectedMetadata, created: Created[]): Promise<KubernetesObjectIdentity> {
+type Created = { path: string; name: string; uid: string; resourceVersion: string };
+async function ensureObject(client: KubernetesApiClient, collectionPath: string, desired: any, owned: ProtectedMetadata, created: Created[], actIdentity: string): Promise<KubernetesObjectIdentity> {
   const desiredDigest: string = desired.metadata.annotations[desiredDigestKey];
   const identity = (object: any): KubernetesObjectIdentity => ({ apiVersion: object.apiVersion ?? desired.apiVersion, kind: object.kind ?? desired.kind, name: object.metadata.name, uid: object.metadata.uid, digest: desiredDigest });
   try {
     const response = await client.request<any>({ method: "POST", path: collectionPath, query: {}, body: desired, contentType: "application/json", expectedStatusCodes: [201] });
-    created.push({ path: `${collectionPath}/${encodeURIComponent(desired.metadata.name)}`, name: desired.metadata.name, uid: response.body.metadata.uid });
+    created.push({ path: `${collectionPath}/${encodeURIComponent(desired.metadata.name)}`, name: desired.metadata.name, uid: response.body.metadata.uid, resourceVersion: response.body.metadata.resourceVersion });
     return identity(response.body);
   } catch (error) {
     if (!(error instanceof KubernetesClientError)) throw error;
@@ -42,13 +43,14 @@ async function ensureObject(client: KubernetesApiClient, collectionPath: string,
   }
   const found = (await client.request<any>({ method: "GET", path: `${collectionPath}/${encodeURIComponent(desired.metadata.name)}`, query: {}, body: null, contentType: null, expectedStatusCodes: [200] })).body;
   if (!ownedBy(found, owned) || found?.metadata?.annotations?.[desiredDigestKey] !== desiredDigest) throw new Error("kubernetes-existing-object-conflict");
+  await client.request({ method: "PATCH", path: `${collectionPath}/${encodeURIComponent(desired.metadata.name)}`, query: {}, body: { metadata: { uid: found.metadata.uid, annotations: { [adoptedByKey]: actIdentity } } }, contentType: "application/merge-patch+json", expectedStatusCodes: [200] });
   return identity(found);
 }
 
 async function rollBack(client: KubernetesApiClient, created: Created[]): Promise<string[]> {
   const rolledBack: string[] = [];
   for (const item of [...created].reverse()) {
-    try { await client.request({ method: "DELETE", path: item.path, query: {}, body: { apiVersion: "v1", kind: "DeleteOptions", preconditions: { uid: item.uid } }, contentType: "application/json", expectedStatusCodes: [200, 202, 404] }); rolledBack.push(item.name); } catch {}
+    try { await client.request({ method: "DELETE", path: item.path, query: {}, body: { apiVersion: "v1", kind: "DeleteOptions", preconditions: { uid: item.uid, resourceVersion: item.resourceVersion } }, contentType: "application/json", expectedStatusCodes: [200, 202, 404] }); rolledBack.push(item.name); } catch {}
   }
   return rolledBack;
 }
@@ -78,18 +80,18 @@ export function createLaunch(dependencies: KubernetesDependencies): KubernetesHa
       const roleBinding = withDesiredDigest({ apiVersion: "rbac.authorization.k8s.io/v1", kind: "RoleBinding", metadata: metadata(names.roleBinding, "role-binding"), subjects: [{ kind: "ServiceAccount", name: names.serviceAccount, namespace }], roleRef: { apiGroup: "rbac.authorization.k8s.io", kind: "Role", name: names.role } });
       const pod = withDesiredDigest(renderPod({ configuration: context.configuration, demand, runId: context.runId, configurationDigest, archiveSha256: program.archiveSha256, treeSha256: program.treeSha256, deliveryNames: deliveryObjects.map((item) => item.metadata.name), carriageSecretName: names.carriageSecret }));
       const secrets = apiPath(namespace, "secrets");
-      const deliverySecrets: KubernetesObjectIdentity[] = []; for (const item of deliveryObjects) deliverySecrets.push(await ensureObject(client, secrets, item, owned("delivery"), created));
-      const carriageSecret = await ensureObject(client, secrets, carriageObject, owned("carriage"), created);
-      const statusSecrets: KubernetesObjectIdentity[] = []; for (const item of statusObjects) statusSecrets.push(await ensureObject(client, secrets, item, owned("status"), created));
-      const commandSecret = await ensureObject(client, secrets, command, owned("command"), created);
-      const serviceAccountIdentity = await ensureObject(client, apiPath(namespace, "serviceaccounts"), serviceAccount, owned("service-account"), created);
-      const roleIdentity = await ensureObject(client, rbacPath(namespace, "roles"), role, owned("role"), created);
-      const roleBindingIdentity = await ensureObject(client, rbacPath(namespace, "rolebindings"), roleBinding, owned("role-binding"), created);
+      const deliverySecrets: KubernetesObjectIdentity[] = []; for (const item of deliveryObjects) deliverySecrets.push(await ensureObject(client, secrets, item, owned("delivery"), created, context.actIdentity));
+      const carriageSecret = await ensureObject(client, secrets, carriageObject, owned("carriage"), created, context.actIdentity);
+      const statusSecrets: KubernetesObjectIdentity[] = []; for (const item of statusObjects) statusSecrets.push(await ensureObject(client, secrets, item, owned("status"), created, context.actIdentity));
+      const commandSecret = await ensureObject(client, secrets, command, owned("command"), created, context.actIdentity);
+      const serviceAccountIdentity = await ensureObject(client, apiPath(namespace, "serviceaccounts"), serviceAccount, owned("service-account"), created, context.actIdentity);
+      const roleIdentity = await ensureObject(client, rbacPath(namespace, "roles"), role, owned("role"), created, context.actIdentity);
+      const roleBindingIdentity = await ensureObject(client, rbacPath(namespace, "rolebindings"), roleBinding, owned("role-binding"), created, context.actIdentity);
       let admitted: any = null;
       try { admitted = (await client.request<any>({ method: "POST", path: apiPath(namespace, "pods"), query: { dryRun: "All", fieldManager: context.configuration.api.fieldManager }, body: pod, contentType: "application/json", expectedStatusCodes: [201] })).body; }
       catch (error) { if (!(error instanceof KubernetesClientError) || error.result.kind !== "refusal" || error.result.name !== "kubernetes-conflict") throw error; }
       if (admitted !== null) { const changes = changedPointers(pod, admitted); if (changes.length) return await refuse(taskProviderRefusal("kubernetes-admission-mutated-pod", { changedPointers: changes })); }
-      const podIdentity = await ensureObject(client, apiPath(namespace, "pods"), pod, owned("pod"), created);
+      const podIdentity = await ensureObject(client, apiPath(namespace, "pods"), pod, owned("pod"), created, context.actIdentity);
       const witnessed = await client.request<any>({ method: "GET", path: apiPath(namespace, "pods", names.pod), query: {}, body: null, contentType: null, expectedStatusCodes: [200] });
       const runState: KubernetesRunState = { version: 1, runId: context.runId, configurationDigest, namespace, pod: { ...podIdentity, resourceVersion: witnessed.body.metadata.resourceVersion }, deliverySecrets, statusSecrets, carriageSecret, commandSecret, serviceAccount: serviceAccountIdentity, role: roleIdentity, roleBinding: roleBindingIdentity, runnerContainerName: context.configuration.runnerContainerName, lastStatusSequence: 0, lastCommandSequence: 0 };
       return { ...account, runState, providerTestimony: podTestimony(witnessed.body, dependencies.now().toISOString(), podIdentity.uid), environmentStatus: emptyEnvironmentStatus(), outcome: { kind: "witnessed" } };
@@ -117,10 +119,11 @@ async function appendCancel(client: KubernetesApiClient, context: KubernetesCont
     const secret = (await client.request<any>({ method: "GET", path, query: {}, body: null, contentType: null, expectedStatusCodes: [200] })).body;
     if (secret.metadata.uid !== state.commandSecret.uid) throw new Error("kubernetes-command-object-conflict");
     const lines = Buffer.from(secret.data?.payload ?? "", "base64").toString("utf8").split("\n").filter(Boolean); const commands = commandLines(lines.join("\n"));
-    if (commands.some((item) => item.kind === "cancel")) return lines.length;
-    const sequence = commands.reduce((highest, item) => Math.max(highest, item.sequence), 0) + 1;
+    const highest = commands.reduce((value, item) => Math.max(value, item.sequence), 0);
+    if (commands.some((item) => item.kind === "cancel")) return highest;
+    const sequence = highest + 1;
     const payload = [...lines, runnerCancelLine(state.runId, sequence, context.configuration.deletion.commandGraceMilliseconds)].join("\n");
-    try { await client.request({ method: "PATCH", path, query: {}, body: { metadata: { resourceVersion: secret.metadata.resourceVersion }, data: { payload: b64(payload) } }, contentType: "application/merge-patch+json", expectedStatusCodes: [200] }); return lines.length + 1; }
+    try { await client.request({ method: "PATCH", path, query: {}, body: { metadata: { resourceVersion: secret.metadata.resourceVersion }, data: { payload: b64(payload) } }, contentType: "application/merge-patch+json", expectedStatusCodes: [200] }); return sequence; }
     catch (error) { if (attempt > 0 || !(error instanceof KubernetesClientError) || error.result.kind !== "refusal" || error.result.name !== "kubernetes-conflict") throw error; }
   }
 }
@@ -131,12 +134,12 @@ export function createCancel(dependencies: KubernetesDependencies): KubernetesHa
     try {
       if (!context.runState) return { ...account, outcome: taskProviderRefusal("kubernetes-run-state-required", null) };
       const client = dependencies.createClient(context.credentials, context.configuration); const state = context.runState;
-      const commandCount = await appendCancel(client, context, state);
+      const lastCommandSequence = await appendCancel(client, context, state);
       const settleBy = dependencies.now().getTime() + cancelSettleMilliseconds(context.configuration);
       let observed = await observeState(context, dependencies);
       while (!observed.environmentStatus.entryExited && dependencies.now().getTime() < settleBy) { await dependencies.sleep(context.configuration.api.providerPollMilliseconds); observed = await observeState({ ...context, runState: observed.state, environmentStatus: observed.environmentStatus }, dependencies); }
       await client.request({ method: "DELETE", path: apiPath(state.namespace, "pods", state.pod.name), query: {}, body: { apiVersion: "v1", kind: "DeleteOptions", gracePeriodSeconds: context.configuration.deletion.gracePeriodSeconds, propagationPolicy: context.configuration.deletion.propagationPolicy, preconditions: { uid: state.pod.uid } }, contentType: "application/json", expectedStatusCodes: [200, 202, 404] });
-      const final = await observeState({ ...context, runState: { ...observed.state, lastCommandSequence: commandCount }, environmentStatus: observed.environmentStatus }, dependencies);
+      const final = await observeState({ ...context, runState: { ...observed.state, lastCommandSequence }, environmentStatus: observed.environmentStatus }, dependencies);
       return { ...account, runState: final.state, environmentStatus: final.environmentStatus, providerTestimony: final.providerTestimony, outcome: { kind: "witnessed" } };
     } catch (error) { return { ...account, outcome: failure(error, "kubernetes-cancel-failed") }; }
   };

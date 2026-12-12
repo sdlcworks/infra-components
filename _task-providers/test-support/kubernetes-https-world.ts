@@ -207,10 +207,11 @@ export async function startKubernetesHttpsWorld(world: ScenarioWorld): Promise<{
         return;
       }
       if (request.method === "PATCH") {
-        if (resource.kind !== "Secret" || !object(body)) { status(response, 405, "MethodNotAllowed", "only Secret merge patch is supported"); return; }
-        if (!stored) { status(response, 404, "NotFound", `Secret ${resource.name} not found`); return; }
+        if (!object(body)) { status(response, 400, "BadRequest", "merge patch requires an object"); return; }
+        if (!stored) { status(response, 404, "NotFound", `${resource.kind} ${resource.name} not found`); return; }
         const expected = metadata(body)?.resourceVersion;
-        if (typeof expected !== "string" || expected !== metadata(stored)?.resourceVersion) { status(response, 409, "Conflict", "resourceVersion precondition failed"); return; }
+        const expectedUid = metadata(body)?.uid;
+        if ((expected !== undefined && expected !== metadata(stored)?.resourceVersion) || (expectedUid !== undefined && expectedUid !== metadata(stored)?.uid)) { status(response, 409, "Conflict", "patch precondition failed"); return; }
         const updated = mergePatch(stored, body);
         metadata(updated)!.resourceVersion = String(serial++);
         store.set(resourceKey, updated);
@@ -221,7 +222,8 @@ export async function startKubernetesHttpsWorld(world: ScenarioWorld): Promise<{
       if (request.method === "DELETE") {
         if (!stored) { status(response, 404, "NotFound", `${resource.kind} ${resource.name} not found`); return; }
         const uid = object(body) && object(body.preconditions) ? body.preconditions.uid : null;
-        if (typeof uid !== "string" || uid !== metadata(stored)?.uid) { status(response, 409, "Conflict", "UID precondition failed"); return; }
+        const resourceVersion = object(body) && object(body.preconditions) ? body.preconditions.resourceVersion : undefined;
+        if (typeof uid !== "string" || uid !== metadata(stored)?.uid || (resourceVersion !== undefined && resourceVersion !== metadata(stored)?.resourceVersion)) { status(response, 409, "Conflict", "delete precondition failed"); return; }
         store.delete(resourceKey);
         exposeStore();
         send(response, 200, { apiVersion: "v1", kind: "Status", status: "Success", details: { name: resource.name, kind: resource.kind, uid } });
