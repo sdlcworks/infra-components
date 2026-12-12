@@ -163,6 +163,43 @@ export async function ensureInstalled(config: SupervisorConfig, user: DevboxUser
   }
 }
 
+export const BROWSER_HOST_PACKAGES: ReadonlyArray<ReadonlyArray<string>> = [
+  ["libnss3"], ["libglib2.0-0t64", "libglib2.0-0"], ["libatk1.0-0t64", "libatk1.0-0"],
+  ["libatk-bridge2.0-0t64", "libatk-bridge2.0-0"], ["libatspi2.0-0t64", "libatspi2.0-0"], ["libdbus-1-3"],
+  ["libx11-6"], ["libxcb1"], ["libxcomposite1"], ["libxdamage1"], ["libxext6"], ["libxfixes3"], ["libxrandr2"],
+  ["libxkbcommon0"], ["libgbm1"], ["libasound2t64", "libasound2"], ["libexpat1"], ["fontconfig"], ["fonts-liberation"],
+];
+
+const INSTALL_BROWSER_HOST = `
+const { execFileSync } = require("node:child_process");
+const groups = JSON.parse(process.argv[1]);
+const env = { PATH: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", DEBIAN_FRONTEND: "noninteractive" };
+const probe = (file, args, text) => {
+  try { return execFileSync(file, args, { env, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).includes(text); } catch { return false; }
+};
+const needed = groups.filter(names => !names.some(name => probe("dpkg-query", ["-W", "-f=\${Status}", name], "install ok installed")));
+if (needed.length) {
+  execFileSync("apt-get", ["update"], { env, stdio: "ignore", timeout: 300000 });
+  const names = needed.map(group => group.find(name => probe("apt-cache", ["show", name], "Package:")) ?? group[0]);
+  execFileSync("apt-get", ["install", "-y", "--no-install-recommends", ...names], { env, stdio: "ignore", timeout: 600000 });
+}
+`;
+
+export async function prepareBrowserHost(
+  config: Pick<SupervisorConfig, "t3Version">, user: DevboxUser, run: Runner, attempts = 3, pause = 30_000,
+): Promise<void> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      await run(process.execPath, ["--input-type=commonjs", "-e", INSTALL_BROWSER_HOST, "--", JSON.stringify(BROWSER_HOST_PACKAGES)], 900_000);
+      break;
+    } catch (error) {
+      if (attempt >= attempts) throw error;
+      await delay(pause);
+    }
+  }
+  await run(join(versionsDir(user), config.t3Version, "t3"), ["browser", "setup", "--base-dir", join(user.home, ".t3")], 300_000);
+}
+
 export function renderServiceEnv(existing: string, privateIpv4: string, port: number): string {
   const lines = existing ? existing.replace(/\r?\n$/, "").split(/\r?\n/) : [];
   const foreign = lines.filter(line => !/^\s*(T3CODE_HOST|T3CODE_PORT|T3CODE_TELEMETRY_ENABLED)\s*=/.test(line));

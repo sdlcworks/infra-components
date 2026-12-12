@@ -23,7 +23,7 @@ import { SeatKeeper } from "./seat/keeper.ts";
 import { readOrchestration } from "./t3/orchestration.ts";
 import { deployPolicy, policyServed, recordPolicyServed } from "./t3/policy.ts";
 import {
-  configureAndStart, ensureInstalled, findUser, healthy, privateAddress, region, runAsUser,
+  configureAndStart, ensureInstalled, findUser, healthy, prepareBrowserHost, privateAddress, region, runAsUser,
   runExecutable, runExecutableBytes, runT3, runUserScript, seedFoundingThread, startFoundingThread, stopService,
 } from "./t3/service.ts";
 import { TestimonyState } from "./testimony.ts";
@@ -258,6 +258,7 @@ async function main(): Promise<void> {
     });
   };
   const report = (reason: string): void => { process.stderr.write("ade-supervisor " + reason + "\n"); };
+  let browserHost: Promise<void> | undefined;
   try {
     let awsRegion: string | undefined;
     while (!awsRegion && !termination.signal.aborted) {
@@ -300,7 +301,10 @@ async function main(): Promise<void> {
             socket: url => new WebSocket(url),
           },
         }),
-        install: () => ensureInstalled(config, user, { run: runExecutable }),
+        async install() {
+          await ensureInstalled(config, user, { run: runExecutable });
+          browserHost ??= prepareBrowserHost(config, user, runExecutable).catch(() => report("browser-host-unprepared"));
+        },
         address: () => privateAddress(fetch),
         async serve(host) {
           const policy = await deployPolicy({

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { SupervisorConfig } from "./config.ts";
-import { configureAndStart, ensureInstalled, privateAddress, region, renderServiceEnv, runExecutable, seedFoundingThread, startFoundingThread } from "./t3/service.ts";
+import { BROWSER_HOST_PACKAGES, configureAndStart, ensureInstalled, prepareBrowserHost, privateAddress, region, renderServiceEnv, runExecutable, seedFoundingThread, startFoundingThread } from "./t3/service.ts";
 
 const config = {
   adePort: 7979, t3Version: "1.2.3", binLoginctl: "/fake/loginctl", binRunuser: "/fake/runuser",
@@ -132,4 +132,49 @@ test("IMDSv2 obtains a token for each metadata read and rejects non-IPv4 address
     "/latest/api/token", "/latest/meta-data/local-ipv4", "/latest/api/token", "/latest/meta-data/placement/region",
   ]);
   await assert.rejects(privateAddress(async () => new Response("::1")));
+});
+
+test("the browser host is prepared as root with its libraries, then T3's own setup", async () => {
+  const calls: string[][] = [];
+  let failures = 1;
+  await prepareBrowserHost(config, user, async (file, args) => {
+    calls.push([file, ...args]);
+    if (file === process.execPath && failures-- > 0) throw new Error("dpkg-locked");
+    return "";
+  }, 3, 0);
+  assert.equal(calls.length, 3);
+  assert.equal(calls[0]![0], process.execPath);
+  assert.deepEqual(JSON.parse(calls[1]!.at(-1)!), BROWSER_HOST_PACKAGES);
+  assert.ok(!calls.some(call => call.includes("/fake/runuser")));
+  assert.deepEqual(calls[2], ["/home/devbox/.local/share/sdlc/t3/versions/1.2.3/t3", "browser", "setup", "--base-dir", "/home/devbox/.t3"]);
+});
+
+test("the browser host installer only installs what is missing, choosing the names apt offers", async () => {
+  const root = await mkdtemp(join(tmpdir(), "browser-host-"));
+  try {
+    const { writeFile, chmod, readFile } = await import("node:fs/promises");
+    const log = join(root, "log");
+    for (const [name, body] of Object.entries({
+      "dpkg-query": `echo "$@" >> ${log}; case "$3" in libnss3|fontconfig) printf "install ok installed";; esac`,
+      "apt-cache": `echo apt-cache "$@" >> ${log}; case "$2" in *t64) exit 100;; esac; echo "Package: $2"`,
+      "apt-get": `echo apt-get "$@" >> ${log}`,
+    })) {
+      await writeFile(join(root, name), "#!/bin/sh\n" + body + "\n");
+      await chmod(join(root, name), 0o755);
+    }
+    const { execFileSync } = await import("node:child_process");
+    let script = "";
+    await prepareBrowserHost(config, user, async (file, args) => {
+      if (file === process.execPath) script = args[2]!;
+      return "";
+    });
+    execFileSync(process.execPath, ["--input-type=commonjs", "-e", script.replace('PATH: "/usr/local/sbin', `PATH: "${root}:/usr/local/sbin`), "--", JSON.stringify(BROWSER_HOST_PACKAGES)]);
+    const lines = (await readFile(log, "utf8")).trim().split("\n");
+    const install = lines.find(line => line.startsWith("apt-get install"))!;
+    assert.ok(lines.includes("apt-get update"));
+    assert.ok(!install.includes(" libnss3") && !install.includes(" fontconfig"));
+    assert.ok(install.includes(" libglib2.0-0 ") && install.includes(" libasound2 ") && install.endsWith(" fonts-liberation"));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
