@@ -103,6 +103,27 @@ test("a socket carrying a ticket upgrades without an edge session", { timeout: 5
   assert.equal(broker.upgrades[0].path, "/ws?wsTicket=ticket-1&orchestrationProtocol=2");
 });
 
+test("the engine's ticketed hubs reach the machine without an edge session", { timeout: 5000 }, async (t) => {
+  const broker = await brokerFixture(t);
+  const stream = "/api/preview-stream/ws?threadId=t&tabId=b&wsTicket=ticket-2";
+  const client = await openUpgrade(t, broker.port, { path: stream });
+  assert.match(await client.readUntil("\r\n\r\n"), /^HTTP\/1\.1 101 Switching Protocols\r\n/);
+  assert.equal(broker.upgrades[0].path, stream);
+  const download = await broker.machine("/api/preview-stream/download?threadId=t&wsTicket=ticket-3", { cookie: `pairing=${PAIRING}` });
+  assert.equal(download.status, 200);
+  assert.equal(broker.adeRequests.at(-1)?.path, "/api/preview-stream/download?threadId=t&wsTicket=ticket-3");
+});
+
+test("a ticket outside the engine's hubs keeps the edge session law", { timeout: 5000 }, async (t) => {
+  const broker = await brokerFixture(t);
+  for (const path of ["/api/other/ws?wsTicket=a", "/api/preview-stream/ws?wsTicket=a&wsTicket=b", "/api/preview-stream/ws?wsTicket="]) {
+    const client = await openUpgrade(t, broker.port, { path });
+    assert.match(await client.readUntil("\r\n\r\n"), /^HTTP\/1\.1 401 Unauthorized\r\n/, path);
+  }
+  assert.equal((await broker.machine("/api/other/thing?wsTicket=a")).status, 302);
+  assert.equal(broker.upgrades.length, 0);
+});
+
 test("a socket without exactly one ticket keeps the edge session law", { timeout: 5000 }, async (t) => {
   const broker = await brokerFixture(t);
   for (const path of ["/ws", "/ws?wsTicket=", "/ws?wsTicket=a&wsTicket=b", "/events?wsTicket=a"]) {

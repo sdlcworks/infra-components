@@ -2,7 +2,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { createServer, STATUS_CODES, type IncomingMessage, type OutgoingHttpHeaders, type Server } from "node:http";
 import type { BrokerConfig } from "./config.ts";
 import {
-  ADE_PAIR_PATH, ADE_SOCKET_PATH, ADE_SOCKET_TICKET_PARAM, ADE_TOKEN_PATH, BEARER_TOKEN_PATTERN,
+  ADE_PAIR_PATH, ADE_SOCKET_PATH, ADE_SOCKET_TICKET_PARAM, ADE_TICKETED_HUB_PREFIXES, ADE_TOKEN_PATH, BEARER_TOKEN_PATTERN,
   CREDENTIALED_PREFLIGHT_MAX_AGE_SECONDS, ADMISSION_INTENT_PATTERN, ADMISSION_OPERATIONS, BROKER_ADMISSION_PATH, BROKER_ADMIT_PATH,
   BROKER_CALLBACK_PATH, BROKER_HANDOFF_PATH, BROKER_PREVIEW_ADMISSION_PATH, CALLBACK_RELAY_PATH, CONSOLE_ADMISSION_FRAGMENT,
   CONSOLE_PAIRING_RESTART_FRAGMENT, MACHINE_NAME_PATTERN, MAX_ADMISSION_REQUEST_BYTES, OAUTH_STATE_BYTES,
@@ -114,13 +114,20 @@ function bearing(req: IncomingMessage): boolean {
   return bearerToken(req) !== undefined;
 }
 
+function ticketed(path: string, query: URLSearchParams): boolean {
+  const tickets = query.getAll(ADE_SOCKET_TICKET_PARAM);
+  return tickets.length === 1 && Boolean(tickets[0]) && ADE_TICKETED_HUB_PREFIXES.some((prefix) => path.startsWith(prefix));
+}
+
 function credentialed(req: IncomingMessage, path: string, query: URLSearchParams, upgrade: boolean): boolean {
   if (upgrade) {
     const tickets = query.getAll(ADE_SOCKET_TICKET_PARAM);
-    return req.method === "GET" && path === ADE_SOCKET_PATH && tickets.length === 1 && Boolean(tickets[0]);
+    return req.method === "GET"
+      && ((path === ADE_SOCKET_PATH && tickets.length === 1 && Boolean(tickets[0])) || ticketed(path, query));
   }
   if (path === CALLBACK_RELAY_PATH) return false;
-  return (req.method === "POST" && path === ADE_TOKEN_PATH && !query.size) || bearing(req);
+  return (req.method === "POST" && path === ADE_TOKEN_PATH && !query.size) || bearing(req)
+    || ((req.method === "GET" || req.method === "POST") && ticketed(path, query));
 }
 
 const HEADER_NAME_PATTERN = /^[!#$%&'*+.^_`|~0-9a-z-]{1,64}$/;

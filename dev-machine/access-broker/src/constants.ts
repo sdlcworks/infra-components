@@ -24,6 +24,7 @@ export const MAX_ADMISSION_REQUEST_BYTES = 1024;
 export const ADE_PAIR_PATH = "/pair";
 export const ADE_TOKEN_PATH = "/oauth/token";
 export const ADE_SOCKET_PATH = "/ws";
+export const ADE_TICKETED_HUB_PREFIXES = ["/api/preview-stream/", "/api/device-hub/"] as const;
 export const ADE_SOCKET_TICKET_PARAM = "wsTicket";
 export const CREDENTIALED_PREFLIGHT_MAX_AGE_SECONDS = 600;
 export const CONSOLE_ADMISSION_FRAGMENT = "machine-admission";
