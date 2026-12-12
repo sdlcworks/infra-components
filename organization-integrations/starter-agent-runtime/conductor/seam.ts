@@ -17,7 +17,16 @@ export const ACT_SURFACE_LACKS_ATTENTION = "act-surface-lacks-attention";
 export const EMBODIMENT_CREDENTIAL_ABSENT = "embodiment-credential-absent";
 const RENEWAL_MARGIN_MS = 60_000;
 const MESSAGE_ACCEPTED = "conversation.message-accepted";
-const AGENT_OCCURRENCES = "agent.*";
+const AGENT_OCCURRENCES = [
+  "agent.admitted",
+  "agent.claimed",
+  "agent.unwitnessed",
+  "agent.concluded",
+  "agent.faulted",
+  "agent.revoked",
+  "agent.conclusion-demanded",
+  "agent.custody-withdrawn",
+] as const;
 
 type Witness = "heartbeat" | "concluded" | "faulted";
 type Held = { access: string; expiresAt: number };
@@ -254,14 +263,12 @@ export const attentionFilterName = (agentId: string) => `starter-agent-${agentId
 export function attentionCriteria(envelope: ExecutionEnvelope) {
   return {
     clauses: [
-      { pattern: MESSAGE_ACCEPTED, subjects: [{ reference: "project", in: [envelope.project_id] }] },
-      { pattern: AGENT_OCCURRENCES, subjects: [{ reference: "agent", in: [envelope.agent_id] }] },
+      { pattern: MESSAGE_ACCEPTED, subjects: [{ reference: "project" as const, in: [envelope.project_id] }] },
+      ...AGENT_OCCURRENCES.map((pattern) => ({
+        pattern,
+        subjects: [{ reference: "agent" as const, in: [envelope.agent_id] }],
+      })),
     ],
-  } as {
-    clauses: [
-      { pattern: "conversation.message-accepted"; subjects: [{ reference: "project"; in: [string] }] },
-      { pattern: "agent.*"; subjects: [{ reference: "agent"; in: [string] }] },
-    ];
   };
 }
 

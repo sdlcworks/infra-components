@@ -81,8 +81,24 @@ describe("seam acts and embodiment", () => {
     expect(world.accessChains.get(attach.bearer!)).toBe("embodiment");
     const envelope = ExecutionEnvelope.parse(envelopeFor("x"));
     expect(declare.body).toEqual({ name: "starter-agent-a1", criteria: attentionCriteria(envelope) });
-    expect(attentionCriteria(envelope).clauses[0].subjects[0].in).toEqual([PROJECT_ID]);
-    expect(attentionCriteria(envelope).clauses[1].subjects[0].in).toEqual([AGENT_ID]);
+    const criteria = attentionCriteria(envelope);
+    expect(criteria.clauses[0].subjects[0].in).toEqual([PROJECT_ID]);
+    expect(criteria.clauses).toHaveLength(9);
+    const agentClauses = criteria.clauses.slice(1);
+    expect(agentClauses.map((clause) => clause.pattern).sort()).toEqual(
+      [
+        "agent.admitted",
+        "agent.claimed",
+        "agent.conclusion-demanded",
+        "agent.concluded",
+        "agent.custody-withdrawn",
+        "agent.faulted",
+        "agent.revoked",
+        "agent.unwitnessed",
+      ].sort(),
+    );
+    for (const clause of criteria.clauses) expect(clause.pattern).not.toContain("*");
+    for (const clause of agentClauses) expect(clause.subjects[0]).toEqual({ reference: "agent", in: [AGENT_ID] });
     expect(attach.body).toEqual({ filter: "starter-agent-a1", identity: HELD_IDENTITY_ID });
     const order = fake.requests.map((request) => request);
     expect(order.indexOf(declare)).toBeLessThan(order.indexOf(attach));
