@@ -4,3 +4,5 @@ actors:
   - process-substrate
   - task-environment
   - code-host
+  - platform-intent-surface
+  - cognition-world

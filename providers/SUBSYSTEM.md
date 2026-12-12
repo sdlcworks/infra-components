@@ -54,6 +54,14 @@ definition: >
   material, a world declaring no capability, a world declaring no
   convergence-actor construction, and a world declaring no
   acquisition dialect are all valid declarations.
+  So is the worldless declaration: a relationship whose credential
+  requirement is empty, whose initialization judges nothing and
+  constructs an empty context, and whose world affords nothing — it
+  exists because the estate's law that every realization acts only
+  through a declaration-bound relationship must hold even for a member
+  whose meaning needs no external world, the starter agent-runtime among
+  them, so worldlessness is declared once here and never special-cased
+  inside a member.
   Capability identity is declaration-scoped; no capability vocabulary exists
   outside the declarations.
 inputs:

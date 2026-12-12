@@ -1,0 +1,35 @@
+export type AnthropicCall = { url: string; headers: Record<string, string>; body: Record<string, unknown> };
+
+export function anthropicMessage(text: string, opts: { model?: string; stop_reason?: string; usage?: { input_tokens: number; output_tokens: number } } = {}) {
+  return new Response(JSON.stringify({
+    id: "msg_1",
+    type: "message",
+    role: "assistant",
+    model: opts.model ?? "claude-opus-5-5",
+    content: [{ type: "text", text }],
+    stop_reason: opts.stop_reason ?? "end_turn",
+    stop_sequence: null,
+    usage: opts.usage ?? { input_tokens: 1, output_tokens: 1 },
+  }), { status: 200, headers: { "content-type": "application/json" } });
+}
+
+export function anthropicError(status: number, type: string) {
+  return new Response(JSON.stringify({ type: "error", error: { type, message: type } }), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+export function mockAnthropic(respond: (call: AnthropicCall) => Response) {
+  const calls: AnthropicCall[] = [];
+  const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const headers: Record<string, string> = {};
+    new Headers(init?.headers).forEach((value, key) => {
+      headers[key] = value;
+    });
+    const call = { url: String(input), headers, body: JSON.parse(String(init?.body ?? "{}")) };
+    calls.push(call);
+    return respond(call);
+  }) as typeof fetch;
+  return { calls, fetcher };
+}
