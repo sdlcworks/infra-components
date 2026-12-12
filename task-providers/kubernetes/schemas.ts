@@ -5,7 +5,7 @@ const digest = z.string().regex(/^[0-9a-f]{64}$/);
 const nonempty = z.string().min(1);
 export const DnsLabelSchema = z.string().regex(/^[a-z0-9](?:[a-z0-9.-]{0,61}[a-z0-9])?$/);
 export const KubernetesQuantitySchema = z.string().regex(/^(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:m|[EPTGMK]i?|[numk])?$/);
-export const AbsolutePathSchema = z.string().regex(/^\/(?!.*(?:\/\.|\/\/|\/\.\.(?:\/|$))).+$/);
+export const AbsolutePathSchema = z.string().regex(/^(?:\/[^/.][^/]*)+\/?$/);
 export const HttpsUrlSchema = z.string().url().superRefine((value, context) => {
   const url = new URL(value);
   if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash || url.pathname !== "/")
