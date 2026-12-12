@@ -133,11 +133,11 @@ const derivedInputs: Record<string, string[]> = {
 
 type LeafDerivation = { inputs: string[]; load: () => Promise<(...args: any[]) => unknown>; stringResult: boolean };
 const leafDerivations: Record<string, LeafDerivation> = {
-  "kubernetes-delivery-sha256": { inputs: ["bytes"], load: async () => (await import("../kubernetes/delivery")).kubernetesDeliverySha256, stringResult: true },
-  "kubernetes-delivery-payload": { inputs: ["bytes"], load: async () => (await import("../kubernetes/delivery")).kubernetesDeliveryPayload, stringResult: true },
-  "kubernetes-object-identity-digest": { inputs: ["desired"], load: async () => (await import("../kubernetes/lifecycle")).kubernetesObjectIdentityDigest, stringResult: true },
-  "kubernetes-run-suffix": { inputs: ["runId", "configurationDigest"], load: async () => (await import("../kubernetes/names")).kubernetesRunSuffix, stringResult: true },
-  "kubernetes-run-id-digest": { inputs: ["runId"], load: async () => (await import("../kubernetes/resources")).kubernetesRunIdDigest, stringResult: true },
+  "kubernetes-delivery-sha256": { inputs: ["bytes"], load: async () => (await import("../../task-providers/kubernetes/delivery")).kubernetesDeliverySha256, stringResult: true },
+  "kubernetes-delivery-payload": { inputs: ["bytes"], load: async () => (await import("../../task-providers/kubernetes/delivery")).kubernetesDeliveryPayload, stringResult: true },
+  "kubernetes-object-identity-digest": { inputs: ["desired"], load: async () => (await import("../../task-providers/kubernetes/lifecycle")).kubernetesObjectIdentityDigest, stringResult: true },
+  "kubernetes-run-suffix": { inputs: ["runId", "configurationDigest"], load: async () => (await import("../../task-providers/kubernetes/names")).kubernetesRunSuffix, stringResult: true },
+  "kubernetes-run-id-digest": { inputs: ["runId"], load: async () => (await import("../../task-providers/kubernetes/resources")).kubernetesRunIdDigest, stringResult: true },
 };
 
 const awsLeafModules: Record<"aws-lambda" | "aws-codebuild" | "aws-ec2", Array<Record<string, unknown>>> = {

@@ -1,7 +1,7 @@
 import { canonicalize, bytesDigest } from "./canonical";
 import { carriageSource } from "./carriage";
 import type { KubernetesContext, KubernetesDependencies } from "./index";
-import { taskProgramDelivery } from "../task-program";
+import { taskProgramDelivery } from "../../_task-providers/task-program";
 
 export type DeliveryBlob = { name: string; bytes: Uint8Array; sha256: string };
 export function kubernetesDeliverySha256(bytes: Uint8Array): string { return bytesDigest(bytes); }

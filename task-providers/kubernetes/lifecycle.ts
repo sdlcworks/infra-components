@@ -2,7 +2,7 @@ import { taskProviderRefusal, type TaskEnactmentAccount } from "@sdlcworks/compo
 import { KubernetesClientError } from "./client";
 import { digest } from "./canonical";
 import { buildDelivery, kubernetesDeliveryPayload } from "./delivery";
-import { taskProgramDelivery } from "../task-program";
+import { taskProgramDelivery } from "../../_task-providers/task-program";
 import type { KubernetesContext, KubernetesDependencies, KubernetesHandler } from "./index";
 import { objectNames } from "./names";
 import { changedPointers, protectedLabels, renderPod } from "./resources";

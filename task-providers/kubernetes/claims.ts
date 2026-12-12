@@ -6,7 +6,7 @@ import { podTestimony } from "./status";
 import { validKubernetesDemand, validKubernetesRelationship } from "./fixture";
 import { createKubernetesProvider } from "./index";
 import type { TaskProviderAct } from "@sdlcworks/components/task";
-import type { ProviderScenarioDescriptor, ScenarioBinding, ScenarioDemand } from "../scenario";
+import type { ProviderScenarioDescriptor, ScenarioBinding, ScenarioDemand } from "../../_task-providers/scenario";
 
 const scenarioCredentials = { serverUrl: scenarioBinding("world", "kubernetes-https-root"), certificateAuthorityPem: scenarioBinding("world", "kubernetes-ca-pem"), tlsServerName: "localhost", authentication: { mode: "bearer-token", token: "scenario-bearer-token" } } as const;
 const scenarioTaskContent = { entry: "#scenario", files: { "flake.nix": `{ outputs = { self }: { apps.scenario = { type = "app"; program = "${"${self}"}/scenario.sh"; }; }; };\n`, "flake.lock": `{"nodes":{"root":{"inputs":{}}},"root":"root","version":7}\n`, "scenario.sh": "#!/bin/sh\nprintf '%s\\n' '{\"scenario\":\"kubernetes\"}'\n" }, archiveSha256: "05fb8648d46f637e6171ff43d8e3c55766831a7a6a12a8ee7ef32758675a5465", treeSha256: "f03f3ad3f2ffb6cc763dae7d58886b231b46813a916b6f8dcab38b740137d3fe" } as const;
