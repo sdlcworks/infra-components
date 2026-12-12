@@ -9,11 +9,24 @@ function sha256(value: Uint8Array | string): string {
   return createHash("sha256").update(value).digest("hex");
 }
 
-function canonical(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
-  if (value !== null && typeof value === "object")
-    return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonical((value as Record<string, unknown>)[key])}`).join(",")}}`;
-  return JSON.stringify(value);
+const directoryMode = 0o755;
+const executableMode = 0o755;
+const fileMode = 0o644;
+const executableMarker = "#!";
+
+export type RunnerManifestEntry = { path: string; type: "directory" | "file"; mode: number; content_sha256: string | null; link_target: string | null };
+
+function goString(value: string): string {
+  return JSON.stringify(value).replace(/[<>&\u2028\u2029]/g, (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+
+export function runnerManifestJson(entries: RunnerManifestEntry[]): string {
+  const nullable = (value: string | null) => value === null ? "null" : goString(value);
+  return `{"version":1,"entries":[${entries.map((entry) => `{"path":${goString(entry.path)},"type":${goString(entry.type)},"mode":${entry.mode},"content_sha256":${nullable(entry.content_sha256)},"link_target":${nullable(entry.link_target)}}`).join(",")}]}`;
+}
+
+function fileModeOf(bytes: Uint8Array): number {
+  return Buffer.from(bytes).subarray(0, executableMarker.length).toString("latin1") === executableMarker ? executableMode : fileMode;
 }
 
 function safePath(value: string): string {
@@ -22,7 +35,7 @@ function safePath(value: string): string {
   return value;
 }
 
-function tarEntry(name: string, bytes: Uint8Array | null): Buffer[] {
+function tarEntry(name: string, bytes: Uint8Array | null, mode: number): Buffer[] {
   const directory = bytes === null;
   let headerName = directory ? `${name}/` : name;
   let prefix = "";
@@ -36,7 +49,7 @@ function tarEntry(name: string, bytes: Uint8Array | null): Buffer[] {
   const header = Buffer.alloc(blockSize);
   const octal = (value: number, offset: number, length: number) => header.write(value.toString(8).padStart(length - 1, "0") + "\0", offset, length, "ascii");
   header.write(headerName, 0);
-  octal(directory ? 0o755 : 0o644, 100, 8);
+  octal(mode, 100, 8);
   octal(0, 108, 8); octal(0, 116, 8); octal(data.length, 124, 12); octal(0, 136, 12);
   header.fill(32, 148, 156);
   header.write(directory ? "5" : "0", 156);
@@ -59,16 +72,16 @@ export function taskProgramDelivery(definition: TaskDefinitionRuntime): { archiv
   }
   directories.add(".sdlc");
   const entries = [
-    ...[...directories].map((path) => ({ path, type: "directory" as const, mode: 493, content_sha256: null, link_target: null })),
-    ...[...files].map(([path, bytes]) => ({ path, type: "file" as const, mode: 420, content_sha256: sha256(bytes), link_target: null })),
+    ...[...directories].map((path): RunnerManifestEntry => ({ path, type: "directory", mode: directoryMode, content_sha256: null, link_target: null })),
+    ...[...files].map(([path, bytes]): RunnerManifestEntry => ({ path, type: "file", mode: fileModeOf(bytes), content_sha256: sha256(bytes), link_target: null })),
   ].sort((left, right) => Buffer.compare(Buffer.from(left.path), Buffer.from(right.path)));
-  const manifest = Buffer.from(canonical({ version: 1, entries }));
+  const manifest = Buffer.from(runnerManifestJson(entries));
   files.set(manifestPath, manifest);
-  const members: Array<readonly [string, Uint8Array | null]> = [
-    ...[...directories].map((name) => [name, null] as const),
-    ...[...files].map(([name, bytes]) => [name, bytes] as const),
+  const members: Array<readonly [string, Uint8Array | null, number]> = [
+    ...[...directories].map((name) => [name, null, directoryMode] as const),
+    ...[...files].map(([name, bytes]) => [name, bytes, name === manifestPath ? fileMode : fileModeOf(bytes)] as const),
   ];
   members.sort(([left], [right]) => left.localeCompare(right));
-  const archive = gzipSync(Buffer.concat([...members.flatMap(([name, bytes]) => tarEntry(name, bytes)), Buffer.alloc(blockSize * 2)]), { level: 9 });
+  const archive = gzipSync(Buffer.concat([...members.flatMap(([name, bytes, mode]) => tarEntry(name, bytes, mode)), Buffer.alloc(blockSize * 2)]), { level: 9 });
   return { archive, archiveSha256: sha256(archive), treeSha256: sha256(manifest) };
 }
