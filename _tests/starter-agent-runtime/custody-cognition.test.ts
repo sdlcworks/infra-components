@@ -118,7 +118,31 @@ describe("custody disclosure and cognition", () => {
       .toEqual({ outcome: "refused-by-model" });
   });
 
+  test("openrouter cognition speaks the messages shape at the openrouter face with the mapped model", async () => {
+    const wire = mockAnthropic(() => anthropicMessage("ok", { model: "anthropic/claude-opus-5.5" }));
+    const face = cognitionFor("openrouter", { anthropicFetch: wire.fetcher })!;
+    const material = { provider_label: "openrouter", revision: "r1", credential: { OPENROUTER_API_KEY: "k" } };
+    const answer = await face.think(turn, capacityOf({}), material);
+    expect(answer.outcome).toBe("answered");
+    const call = wire.calls[0]!;
+    expect(call.url).toContain("openrouter.ai/api");
+    expect(call.url).toContain("/v1/messages");
+    expect(call.headers["x-api-key"] ?? call.headers["authorization"]).toContain("k");
+    expect(call.body.model).toBe("anthropic/claude-opus-5.5");
+    expect(call.body.max_tokens).toBeLessThanOrEqual(16000);
+    expect(call.body.thinking).toBeUndefined();
+    expect(call.body.output_config).toBeUndefined();
+    expect(call.body.fallbacks).toBeUndefined();
+  });
+
+  test("openrouter credential refusal is read as credential-refused", async () => {
+    const wire = mockAnthropic(() => anthropicError(401, "authentication_error"));
+    const face = cognitionFor("openrouter", { anthropicFetch: wire.fetcher })!;
+    expect(await face.think(turn, capacityOf({}), { provider_label: "openrouter", revision: "r", credential: { OPENROUTER_API_KEY: "bad" } }))
+      .toEqual({ outcome: "credential-refused" });
+  });
+
   test("unknown provider label has no face", () => {
-    expect(cognitionFor("openrouter")).toBeNull();
+    expect(cognitionFor("nope")).toBeNull();
   });
 });
