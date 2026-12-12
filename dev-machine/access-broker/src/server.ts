@@ -4,11 +4,12 @@ import type { BrokerConfig } from "./config.ts";
 import {
   ADE_PAIR_PATH, ADE_SOCKET_PATH, ADE_SOCKET_TICKET_PARAM, ADE_TOKEN_PATH, BEARER_TOKEN_PATTERN,
   CREDENTIALED_PREFLIGHT_MAX_AGE_SECONDS, ADMISSION_INTENT_PATTERN, ADMISSION_OPERATIONS, BROKER_ADMISSION_PATH, BROKER_ADMIT_PATH,
-  BROKER_CALLBACK_PATH, BROKER_HANDOFF_PATH, CALLBACK_RELAY_PATH, CONSOLE_ADMISSION_FRAGMENT,
+  BROKER_CALLBACK_PATH, BROKER_HANDOFF_PATH, BROKER_PREVIEW_ADMISSION_PATH, CALLBACK_RELAY_PATH, CONSOLE_ADMISSION_FRAGMENT,
   CONSOLE_PAIRING_RESTART_FRAGMENT, MACHINE_NAME_PATTERN, MAX_ADMISSION_REQUEST_BYTES, OAUTH_STATE_BYTES,
+  PREVIEW_ADMISSION_TTL_SECONDS,
 } from "./constants.ts";
 import { admitsPrincipal, type MachineRegistry, type MachineRegistration } from "./machines.ts";
-import { PlatformUnavailable } from "./oauth.ts";
+import { GrantEnded, PlatformUnavailable } from "./oauth.ts";
 import { createPkce, randomToken } from "./pkce.ts";
 import { resolvePrincipal } from "./principal.ts";
 import { forwardHttp, forwardUpgrade, type ForwardedRequest, type PrivateTarget } from "./proxy.ts";
@@ -18,7 +19,8 @@ import {
 } from "./sessions.ts";
 
 type Reply = {
-  status: number; body?: string; location?: string; cookie?: string; json?: boolean; allowOrigin?: string; preflight?: { method: string; headers: string };
+  status: number; body?: string; location?: string; cookie?: string; json?: boolean; allowOrigin?: string;
+  allowCredentials?: true; preflight?: { method: string; headers: string };
 };
 type Decision = Reply | { session?: EdgeSession; target: PrivateTarget; forward: ForwardedRequest; conveyance: Reply };
 
@@ -40,6 +42,7 @@ function headers(reply: Reply): OutgoingHttpHeaders {
     ...(reply.location ? { location: reply.location } : {}),
     ...(reply.cookie ? { "set-cookie": reply.cookie } : {}),
     ...(reply.allowOrigin ? { "access-control-allow-origin": reply.allowOrigin, vary: "Origin" } : {}),
+    ...(reply.allowCredentials ? { "access-control-allow-credentials": "true" } : {}),
     ...(reply.preflight ? {
       "access-control-allow-methods": reply.preflight.method,
       "access-control-allow-headers": reply.preflight.headers,
@@ -101,10 +104,14 @@ function uniqueParam(query: URLSearchParams, name: string): string | undefined {
   if (values.length === 1 && values[0]) return values[0];
 }
 
-function bearing(req: IncomingMessage): boolean {
+function bearerToken(req: IncomingMessage): string | undefined {
   const values = req.headersDistinct.authorization;
   const token = values?.length === 1 ? /^Bearer +(\S+)$/i.exec(values[0]!)?.[1] : undefined;
-  return token !== undefined && BEARER_TOKEN_PATTERN.test(token);
+  return token !== undefined && BEARER_TOKEN_PATTERN.test(token) ? token : undefined;
+}
+
+function bearing(req: IncomingMessage): boolean {
+  return bearerToken(req) !== undefined;
 }
 
 function credentialed(req: IncomingMessage, path: string, query: URLSearchParams, upgrade: boolean): boolean {
@@ -238,6 +245,35 @@ export function createPublicServer(
     };
   }
 
+  async function admitPreview(
+    req: IncomingMessage, label: string, registration: MachineRegistration, upgrade: boolean,
+  ): Promise<Reply> {
+    const refused = (status: number): Reply => ({ status, allowOrigin: config.consoleOrigin, allowCredentials: true });
+    if (upgrade || singleHeader(req, "origin") !== config.consoleOrigin) return { status: 403 };
+    if (req.method === "OPTIONS") {
+      if (singleHeader(req, "access-control-request-method") !== "POST") return { status: 403 };
+      return { ...refused(204), preflight: { method: "POST", headers: "authorization" } };
+    }
+    if (req.method !== "POST") return refused(405);
+    if (registration.standing === "retired") return refused(404);
+    const token = bearerToken(req);
+    if (!token) return refused(401);
+    let principalId: string;
+    try {
+      ({ principalId } = await resolvePrincipal(config.platformOrigin, token));
+    } catch (error) {
+      return refused(error instanceof GrantEnded ? 401 : 503);
+    }
+    if (!admitsPrincipal(registration, principalId)) return refused(403);
+    const expiresAt = now() + PREVIEW_ADMISSION_TTL_SECONDS * 1000;
+    const current = sessions.get(sessionIdFromCookie(req.headers.cookie), label);
+    if (current?.principalId === principalId && await sessions.renewIfDue(current, now())) {
+      sessions.extend(current, expiresAt);
+      return refused(204);
+    }
+    return { ...refused(204), cookie: sessionCookie(sessions.admit(label, principalId, expiresAt).id) };
+  }
+
   async function decide(req: IncomingMessage, upgrade = false): Promise<Decision> {
     const origin = requestOrigin(config, req);
     const destination = requestPath(req);
@@ -256,6 +292,9 @@ export function createPublicServer(
     const registered = machines.get(machineName);
     if (!registered) return NOT_FOUND;
 
+    if (preview && destination.path === BROKER_PREVIEW_ADMISSION_PATH) {
+      return admitPreview(req, label, registered, upgrade);
+    }
     if (!preview && destination.path === BROKER_ADMIT_PATH) {
       return !upgrade && req.method === "GET" ? admit(req, label, destination.query) : NOT_FOUND;
     }
