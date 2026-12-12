@@ -68,7 +68,7 @@ export type KubernetesAllocationState = z.infer<typeof KubernetesAllocationState
 export const KubernetesRunStateSchema = z.strictObject({
   version: z.literal(1), runId: nonempty, configurationDigest: digest, namespace: nonempty,
   pod: KubernetesObjectIdentitySchema.extend({ resourceVersion: nonempty }), deliverySecrets: z.array(KubernetesObjectIdentitySchema), statusSecrets: z.array(KubernetesObjectIdentitySchema),
-  commandSecret: KubernetesObjectIdentitySchema, serviceAccount: KubernetesObjectIdentitySchema, role: KubernetesObjectIdentitySchema, roleBinding: KubernetesObjectIdentitySchema,
+  carriageSecret: KubernetesObjectIdentitySchema, commandSecret: KubernetesObjectIdentitySchema, serviceAccount: KubernetesObjectIdentitySchema, role: KubernetesObjectIdentitySchema, roleBinding: KubernetesObjectIdentitySchema,
   runnerContainerName: nonempty, lastStatusSequence: z.number().int().nonnegative(), lastCommandSequence: z.number().int().nonnegative(),
 });
 export type KubernetesRunState = z.infer<typeof KubernetesRunStateSchema>;

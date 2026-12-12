@@ -137,7 +137,7 @@ const leafDerivations: Record<string, LeafDerivation> = {
   "kubernetes-delivery-payload": { inputs: ["bytes"], load: async () => (await import("../../task-providers/kubernetes/delivery")).kubernetesDeliveryPayload, stringResult: true },
   "kubernetes-object-identity-digest": { inputs: ["desired"], load: async () => (await import("../../task-providers/kubernetes/lifecycle")).kubernetesObjectIdentityDigest, stringResult: true },
   "kubernetes-run-suffix": { inputs: ["runId", "configurationDigest"], load: async () => (await import("../../task-providers/kubernetes/names")).kubernetesRunSuffix, stringResult: true },
-  "kubernetes-run-id-digest": { inputs: ["runId"], load: async () => (await import("../../task-providers/kubernetes/resources")).kubernetesRunIdDigest, stringResult: true },
+  "kubernetes-run-id-digest": { inputs: ["runId"], load: async () => (await import("../../task-providers/kubernetes/labels")).kubernetesRunIdDigest, stringResult: true },
 };
 
 const awsLeafModules: Record<"aws-lambda" | "aws-codebuild" | "aws-ec2", Array<Record<string, unknown>>> = {

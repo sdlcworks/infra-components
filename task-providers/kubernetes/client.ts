@@ -7,6 +7,21 @@ export class KubernetesClientError extends Error {
   constructor(readonly result: TaskProviderRefusal | TaskProviderLostAnswer) { super(result.kind); }
 }
 
+const statusMessageLimit = 1024;
+const statusCauseLimit = 16;
+const statusCauseMessageLimit = 256;
+const rbacDenial = /cannot [a-z]+ (resource|path)/;
+
+function refusalName(code: number, message: string | null): string {
+  if (code === 401) return "kubernetes-unauthenticated";
+  if (code === 403) return message !== null && rbacDenial.test(message) ? "kubernetes-access-denied" : "kubernetes-admission-refused";
+  if (code === 404) return "kubernetes-not-found";
+  if (code === 409) return "kubernetes-conflict";
+  if (code === 422) return "kubernetes-invalid-object";
+  if (code === 429) return "kubernetes-throttled";
+  return code >= 500 ? "kubernetes-server-error" : "kubernetes-unexpected-response";
+}
+
 export class KubernetesApiClient {
   constructor(private credentials: KubernetesCredentials, private configuration: KubernetesConfiguration) {}
   request<T>(input: { method: "GET" | "POST" | "PATCH" | "DELETE"; path: string; query: Record<string, string>; body: unknown | null; contentType: string | null; expectedStatusCodes: number[] }): Promise<KubernetesResponse<T>> {
@@ -32,8 +47,9 @@ export class KubernetesApiClient {
           if (code >= 300 && code < 400) return reject(new KubernetesClientError(taskProviderRefusal("kubernetes-redirect-refused", { operation: input.method, statusCode: code })));
           if (!input.expectedStatusCodes.includes(code)) {
             const reason = typeof body?.reason === "string" ? body.reason : null;
-            const name = code === 401 || code === 403 ? "kubernetes-access-denied" : code === 404 ? "kubernetes-not-found" : code === 409 ? "kubernetes-conflict" : code === 429 ? "kubernetes-throttled" : code >= 500 ? "kubernetes-server-error" : "kubernetes-unexpected-response";
-            return reject(new KubernetesClientError(taskProviderRefusal(name, { operation: input.method, statusCode: code, reason })));
+            const message = typeof body?.message === "string" ? body.message.slice(0, statusMessageLimit) : null;
+            const causes = Array.isArray(body?.details?.causes) ? body.details.causes.slice(0, statusCauseLimit).map((cause: any) => ({ reason: typeof cause?.reason === "string" ? cause.reason : null, field: typeof cause?.field === "string" ? cause.field : null, message: typeof cause?.message === "string" ? cause.message.slice(0, statusCauseMessageLimit) : null })) : null;
+            return reject(new KubernetesClientError(taskProviderRefusal(refusalName(code, message), { operation: input.method, statusCode: code, reason, message, causes })));
           }
           const headers: Record<string, string> = {};
           for (const [key, value] of Object.entries(response.headers)) if (typeof value === "string") headers[key] = value;
