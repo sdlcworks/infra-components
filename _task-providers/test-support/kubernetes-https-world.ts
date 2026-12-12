@@ -14,6 +14,8 @@ type ScriptStep = ScenarioWorld["script"][number];
 type ResourceAddress = { group: string; version: string; kind: string; namespace: string; name: string };
 type ResourceRoute = Omit<ResourceAddress, "name"> & { name: string | null };
 
+const labelValuePattern = /^(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])?$/;
+const labelValueLimit = 63;
 const resources = new Map([
   ["pods", { group: "", version: "v1", kind: "Pod" }],
   ["secrets", { group: "", version: "v1", kind: "Secret" }],
@@ -171,6 +173,10 @@ export async function startKubernetesHttpsWorld(world: ScenarioWorld): Promise<{
         if (resource.name || !object(body)) { status(response, 400, "BadRequest", "collection create requires an object"); return; }
         const address = addressFor(body, resource);
         if (!address || address.group !== resource.group || address.version !== resource.version || address.kind !== resource.kind || address.namespace !== resource.namespace) { status(response, 400, "BadRequest", "object identity does not match request path"); return; }
+        const invalidLabel = Object.entries(object(metadata(body)?.labels) ? metadata(body)!.labels as JsonObject : {}).find(([, value]) => typeof value !== "string" || value.length > labelValueLimit || !labelValuePattern.test(value));
+        if (invalidLabel) { send(response, 422, { apiVersion: "v1", kind: "Status", status: "Failure", reason: "Invalid", message: `${address.kind} "${address.name}" is invalid: metadata.labels: Invalid value: ${invalidLabel[0]}: ${JSON.stringify(invalidLabel[1])}: must be no more than 63 characters`, details: { causes: [{ reason: "FieldValueInvalid", field: "metadata.labels" }] }, code: 422 }); return; }
+        const serviceAccount = address.kind === "Pod" && object(body.spec) ? body.spec.serviceAccountName : undefined;
+        if (typeof serviceAccount === "string" && !store.has(key({ group: "", version: "v1", kind: "ServiceAccount", namespace: address.namespace, name: serviceAccount }))) { status(response, 403, "Forbidden", `pods "${address.name}" is forbidden: error looking up service account ${address.namespace}/${serviceAccount}: serviceaccount "${serviceAccount}" not found`); return; }
         if (url.searchParams.get("dryRun") === "All") {
           const dry = structuredClone(body);
           const meta = metadata(dry)!;
