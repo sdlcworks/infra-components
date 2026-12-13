@@ -1,23 +1,27 @@
-import { z } from "zod";
+import { createRequire } from "node:module";
+import type { output } from "zod";
+
+const require = createRequire(new URL("../../.js/package.json", import.meta.url));
+const { z }: typeof import("zod") = require("zod");
 
 const name = z.string().min(1);
-const cognitionBinding = z.strictObject({
-  binding: name,
-  group: z.string().optional(),
+const seconds = z.int().positive();
+
+export const anchorSchema = z.strictObject({
+  project: name,
+  branch: name,
 });
 
 export const offeringConfigurationSchema = z.strictObject({
-  realization: z.string().regex(/^[^/]+\/[\s\S]+$/),
-  composition_package: z.string().regex(/^composition-package-[^:]+$/),
+  realization: name,
+  composition_package: name,
   composition_version_policy: z.enum(["current", "hold"]).default("current"),
-  anchor: z.strictObject({ project: name, branch: name }).optional(),
-  span_ceiling_seconds: z.int().positive(),
+  anchor: anchorSchema.optional(),
+  span_ceiling_seconds: seconds,
   recovery_grade: z.enum(["resumable", "disk-only"]).default("resumable"),
-  rest_horizon_seconds: z.int().nonnegative(),
-  dormancy_retention_seconds: z.int().nonnegative(),
-  cognition_bindings: z.array(cognitionBinding).refine(
-    (bindings) => new Set(bindings.map(({ binding }) => binding)).size === bindings.length,
-  ).default([]),
+  rest_horizon_seconds: seconds,
+  dormancy_retention_seconds: seconds,
+  cognition_bindings: z.array(z.strictObject({ binding: name, group: name.optional() })).default([]),
   founding_brief: z.string().min(1).max(4000).optional(),
 }).meta({
   required: ["realization", "composition_package", "span_ceiling_seconds", "rest_horizon_seconds", "dormancy_retention_seconds"],
@@ -26,5 +30,27 @@ export const offeringConfigurationSchema = z.strictObject({
 export const memberAllocationSchema = z.strictObject({
   cognition_standing: z.enum(["provided", "none"]).default("provided"),
   cognition_bindings: z.array(name).optional(),
-  worktopic_ref: z.string().optional(),
+  worktopic_ref: name.optional(),
 }).meta({ required: [] });
+
+export type Anchor = output<typeof anchorSchema>;
+export type OfferingConfiguration = output<typeof offeringConfigurationSchema>;
+export type MemberAllocation = output<typeof memberAllocationSchema>;
+
+export function parseMemberAllocation(input: unknown, offering: OfferingConfiguration): MemberAllocation {
+  const allocation = memberAllocationSchema.parse(input);
+  const roster = new Set(offering.cognition_bindings.map(({ binding }) => binding));
+  if (allocation.cognition_bindings?.some(binding => !roster.has(binding))) {
+    throw new Error("cognition-binding-outside-offering");
+  }
+  return allocation;
+}
+
+export function resolveCognitionBindings(
+  offering: OfferingConfiguration, providerLabels: ReadonlyMap<string, string>,
+): { binding: string; group: string }[] {
+  return offering.cognition_bindings.flatMap(({ binding, group }) => {
+    const provider = providerLabels.get(binding);
+    return provider === undefined ? [] : [{ binding, group: group ?? provider }];
+  });
+}

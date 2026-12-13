@@ -1,0 +1,10 @@
+{
+  "realization": "aws-ec2",
+  "composition_package": "composition-package-t3-code",
+  "composition_version_policy": "current",
+  "span_ceiling_seconds": 7200,
+  "recovery_grade": "resumable",
+  "rest_horizon_seconds": 900,
+  "dormancy_retention_seconds": 86400,
+  "cognition_bindings": []
+}
