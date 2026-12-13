@@ -87,6 +87,32 @@ test("SC-1 testimony enforces exact nested shapes, timestamp and sequence bounds
   }
 });
 
+test("SC-1 testimony carries an optional exact tooling witness and tolerates unknown future blocks", () => {
+  const signal = { state: "unknown", reason: "starting", lastActivityAt: null } as const;
+  const testimony: SupervisorTestimony = {
+    version: 1, sequence: 3, reportedAt: at, bootId: "boot-id",
+    readiness: { state: "starting", ade: { kind: "t3-code", version: "1.2.3" }, listen: null },
+    activity: { orchestration: signal, terminal: signal, whole: "unknown", idleSince: null },
+    restElection: null, pairing: [], cognition: { observability: "unavailable", instances: [] },
+    acknowledgements: [],
+  };
+  const tooling = { sdlcCli: "installed", session: "active", mcp: "installed", gitIdentity: "set" } as const;
+  assert.deepEqual(parseTestimony({ ...testimony, tooling }, 2), { ...testimony, tooling });
+  for (const malformed of [
+    {},
+    { ...tooling, sdlcCli: "ready" },
+    { ...tooling, session: true },
+    { ...tooling, mcp: null },
+    { ...tooling, gitIdentity: "configured" },
+    { ...tooling, extra: "field" },
+  ]) {
+    assert.throws(() => parseTestimony({ ...testimony, tooling: malformed }, 2), /testimony-malformed/);
+  }
+  const future = parseTestimony({ ...testimony, futureBlock: { anything: "goes" } }, 2) as Record<string, unknown>;
+  assert.deepEqual(future.futureBlock, { anything: "goes" });
+  assert.throws(() => parseTestimony({ ...testimony, futureBlock: { oversized: "x".repeat(513) } }, 2), /testimony-field-oversized/);
+});
+
 test("SC-1 reports the newest 64 acknowledgements with unique command IDs", () => {
   const acks: Acknowledgement[] = Array.from({ length: 66 }, (_, i) => ({
     commandId: String(i), lane: "custodian", kind: "resume", acknowledgedAt: at, outcome: "accepted", detail: null,

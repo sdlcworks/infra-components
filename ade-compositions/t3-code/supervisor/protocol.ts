@@ -71,6 +71,12 @@ export type ActivityState = "active" | "inactive" | "unknown";
 export type Signal = { state: ActivityState; reason: string; lastActivityAt: string | null };
 export type Tokens = { input: number; output: number; cache: number };
 export type RestElection = { electedAt: string; horizonSeconds: number; idleSince: string };
+export type ToolingWitness = {
+  sdlcCli: "absent" | "installed";
+  session: "absent" | "active";
+  mcp: "absent" | "installed";
+  gitIdentity: "absent" | "set";
+};
 export type CodeHostWitness = {
   principalId: string;
   commandId: string;
@@ -104,6 +110,7 @@ export type SupervisorTestimony = {
   acknowledgements: Acknowledgement[];
   codeHost?: CodeHostWitness[];
   seats?: SeatWitness[];
+  tooling?: ToolingWitness;
 };
 
 export class ProtocolError extends Error {
@@ -384,7 +391,16 @@ export function parseTestimony(value: unknown, previousSequence = 0): Supervisor
     }
     fields.push("seats");
   }
-  if (!hasKeys(value, fields) || value.version !== SUPERVISOR_PROTOCOL_VERSION ||
+  if (isRecord(value) && Object.hasOwn(value, "tooling")) {
+    if (!check(value.tooling, ["sdlcCli", "session", "mcp", "gitIdentity"], row =>
+      oneOf(["absent", "installed"], row.sdlcCli) && oneOf(["absent", "active"], row.session) &&
+      oneOf(["absent", "installed"], row.mcp) && oneOf(["absent", "set"], row.gitIdentity))) {
+      throw new ProtocolError("testimony-malformed");
+    }
+    fields.push("tooling");
+  }
+  if (!isRecord(value) || !fields.every(field => Object.hasOwn(value, field)) ||
+      value.version !== SUPERVISOR_PROTOCOL_VERSION ||
       !isTimestamp(value.reportedAt) || !text(value.bootId)) throw new ProtocolError("testimony-malformed");
   if (!isInteger(value.sequence, previousSequence + 1)) throw new ProtocolError("testimony-sequence");
 

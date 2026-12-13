@@ -122,6 +122,7 @@ async function applyCodeHostFacet(
         await ctx.codeHost.offerDefault(facet.principal);
         try {
           await ctx.codeHost.setIdentity(connection.account, connection.account + "@users.noreply.github.com");
+          ctx.testimony.tooling = { ...ctx.testimony.tooling, gitIdentity: "set" };
         } catch {}
       }
       ctx.testimony.witnessCodeHost({ principalId: facet.principal, commandId: command.commandId, status, expiresAt });

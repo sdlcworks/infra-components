@@ -25,6 +25,7 @@ import { deployPolicy, policyServed, recordPolicyServed } from "./t3/policy.ts";
 import {
   configureAndStart, ensureInstalled, findUser, healthy, privateAddress, READINESS_TIMEOUT_SECONDS, region, runAsUser,
   runExecutable, runExecutableBytes, runT3, runUserScript, seedFoundingThread, startFoundingThread, stopService,
+  type InstalledTooling,
 } from "./t3/service.ts";
 import { TestimonyState } from "./testimony.ts";
 
@@ -38,7 +39,7 @@ type SupervisorDependencies = {
   codeHost?: GitCredentialStore;
   seats?: (testimony: TestimonyState) => Pick<SeatKeeper, "accept">;
   consumption: ConsumptionReader;
-  install: () => Promise<void>;
+  install: () => Promise<InstalledTooling | void>;
   installMcp?: () => Promise<void>;
   address: () => Promise<string>;
   serve: (host: string) => Promise<void>;
@@ -101,7 +102,8 @@ export async function runSupervisor(config: SupervisorConfig, deps: SupervisorDe
   const establish = async (): Promise<void> => {
     try {
       if (!installed) {
-        await deps.install();
+        const tooling = await deps.install();
+        testimony.tooling = { ...testimony.tooling, sdlcCli: tooling?.sdlcCli ?? "absent" };
         installed = true;
       }
       const address = await deps.address();
@@ -245,7 +247,10 @@ export async function runSupervisor(config: SupervisorConfig, deps: SupervisorDe
       }
       if (deps.installMcp && !mcpInstalled && !mcpAttempt && !paused && testimony.readiness.state === "ready" && now() >= nextMcp) {
         mcpAttempt = deps.installMcp()
-          .then(() => { mcpInstalled = true; }, () => { nextMcp = now() + config.heartbeatSeconds * 1000; })
+          .then(() => {
+            mcpInstalled = true;
+            testimony.tooling = { ...testimony.tooling, session: "active", mcp: "installed" };
+          }, () => { nextMcp = now() + config.heartbeatSeconds * 1000; })
           .finally(() => { mcpAttempt = undefined; });
       }
       try {
@@ -330,7 +335,7 @@ async function main(): Promise<void> {
             socket: url => new WebSocket(url),
           },
         }),
-        install: async () => { await ensureInstalled(config, user, { run: runExecutable }); },
+        install: () => ensureInstalled(config, user, { run: runExecutable }),
         installMcp: async () => {
           await runAsUser(config, user, runExecutable, "/usr/bin/env", ["sdlc", "mcp", "install", "--harness", "all"], 120_000);
         },

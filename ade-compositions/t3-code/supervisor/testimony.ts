@@ -2,10 +2,10 @@ import type { ProviderInstance } from "./cognition/seed.ts";
 import type { ConsumptionReader } from "./cognition/consumption.ts";
 import {
   MAX_SEAT_WITNESSES, newestAcknowledgements, parseTestimony, type Acknowledgement, type CodeHostWitness, type SeatWitness,
-  type Signal, type SupervisorTestimony,
+  type Signal, type SupervisorTestimony, type ToolingWitness,
 } from "./protocol.ts";
 
-type Status = Pick<SupervisorTestimony, "readiness" | "activity" | "restElection" | "pairing" | "cognition" | "acknowledgements" | "codeHost" | "seats">;
+type Status = Pick<SupervisorTestimony, "readiness" | "activity" | "restElection" | "pairing" | "cognition" | "acknowledgements" | "codeHost" | "seats" | "tooling">;
 
 function unavailable(reason: string): Signal {
   return { state: "unknown", reason, lastActivityAt: null };
@@ -24,6 +24,7 @@ export class TestimonyState {
   pairing: Status["pairing"] = [];
   cognition: Status["cognition"] = { observability: "unavailable", instances: [] };
   acknowledgements: Status["acknowledgements"] = [];
+  tooling: ToolingWitness = { sdlcCli: "absent", session: "absent", mcp: "absent", gitIdentity: "absent" };
   readonly #codeHost = new Map<string, CodeHostWitness>();
   readonly #seats = new Map<string, SeatWitness>();
 
@@ -106,6 +107,7 @@ export class TestimonyState {
       pairing: this.pairing,
       cognition: this.cognition,
       acknowledgements: this.acknowledgements,
+      tooling: this.tooling,
       ...(this.#codeHost.size && { codeHost: [...this.#codeHost.values()] }),
       ...(this.#seats.size && { seats: [...this.#seats.values()].reverse() }),
     };
