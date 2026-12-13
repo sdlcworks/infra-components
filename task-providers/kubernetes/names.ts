@@ -12,5 +12,5 @@ export const runSuffix = kubernetesRunSuffix;
 const name = (role: string, suffix: string) => `sdlc-${role}-${suffix}`.slice(0, 63).replace(/[-.]$/, "");
 export function objectNames(runId: string, configurationDigest: string) {
   const suffix = kubernetesRunSuffix(runId, configurationDigest);
-  return { suffix, pod: name("task", suffix), serviceAccount: name("task-sa", suffix), role: name("task-role", suffix), roleBinding: name("task-binding", suffix), commandSecret: name("task-command", suffix), carriageSecret: name("task-carriage", suffix), deliverySecret: (ordinal: number) => name(`task-delivery-${ordinal}`, suffix), statusSecret: (ordinal: number) => name(`task-status-${ordinal}`, suffix) };
+  return { suffix, pod: name("task", suffix), serviceAccount: name("task-sa", suffix), role: name("task-role", suffix), roleBinding: name("task-binding", suffix), service: name("task-svc", suffix), ingressRoute: name("task-route", suffix), commandSecret: name("task-command", suffix), carriageSecret: name("task-carriage", suffix), deliverySecret: (ordinal: number) => name(`task-delivery-${ordinal}`, suffix), statusSecret: (ordinal: number) => name(`task-status-${ordinal}`, suffix) };
 }

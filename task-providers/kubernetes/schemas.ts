@@ -4,6 +4,8 @@ import { rawJSONDocument, typedMap } from "@sdlcworks/components";
 const digest = z.string().regex(/^[0-9a-f]{64}$/);
 const nonempty = z.string().min(1);
 export const DnsLabelSchema = z.string().regex(/^[a-z0-9](?:[a-z0-9.-]{0,61}[a-z0-9])?$/);
+export const DnsNameSchema = z.string().max(200).regex(/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/);
+export const KubernetesAddressSchema = z.strictObject({ hostSuffix: DnsNameSchema, port: z.number().int().min(1).max(65535), entryPoint: DnsLabelSchema, tls: z.discriminatedUnion("mode", [z.strictObject({ mode: z.literal("secret"), secretName: DnsLabelSchema }), z.strictObject({ mode: z.literal("cert-resolver"), certResolver: nonempty })]) });
 export const KubernetesQuantitySchema = z.string().regex(/^(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:m|[EPTGMK]i?|[numk])?$/);
 export const AbsolutePathSchema = z.string().regex(/^(?:\/[^/.][^/]*)+\/?$/);
 export const HttpsUrlSchema = z.string().url().superRefine((value, context) => {
@@ -32,6 +34,7 @@ export const KubernetesConfigurationSchema = z.strictObject({
     serviceAccountAudience: nonempty, serviceAccountTokenExpirationSeconds: z.number().int().min(600).max(86400),
   }),
   deletion: z.strictObject({ gracePeriodSeconds: z.number().int().nonnegative(), propagationPolicy: z.enum(["Foreground", "Background", "Orphan"]), commandGraceMilliseconds: z.number().int().nonnegative() }),
+  exposure: KubernetesAddressSchema,
   api: z.strictObject({ requestTimeoutMilliseconds: z.number().int().positive(), providerPollMilliseconds: z.number().int().positive(), fieldManager: nonempty }),
 });
 export type KubernetesConfiguration = z.infer<typeof KubernetesConfigurationSchema>;
@@ -68,7 +71,7 @@ export type KubernetesAllocationState = z.infer<typeof KubernetesAllocationState
 export const KubernetesRunStateSchema = z.strictObject({
   version: z.literal(1), runId: nonempty, configurationDigest: digest, namespace: nonempty,
   pod: KubernetesObjectIdentitySchema.extend({ resourceVersion: nonempty }), deliverySecrets: z.array(KubernetesObjectIdentitySchema), statusSecrets: z.array(KubernetesObjectIdentitySchema),
-  carriageSecret: KubernetesObjectIdentitySchema, commandSecret: KubernetesObjectIdentitySchema, serviceAccount: KubernetesObjectIdentitySchema, role: KubernetesObjectIdentitySchema, roleBinding: KubernetesObjectIdentitySchema,
+  carriageSecret: KubernetesObjectIdentitySchema, commandSecret: KubernetesObjectIdentitySchema, serviceAccount: KubernetesObjectIdentitySchema, role: KubernetesObjectIdentitySchema, roleBinding: KubernetesObjectIdentitySchema, service: KubernetesObjectIdentitySchema, ingressRoute: KubernetesObjectIdentitySchema,
   runnerContainerName: nonempty, lastStatusSequence: z.number().int().nonnegative(), lastCommandSequence: z.number().int().nonnegative(),
 });
 export type KubernetesRunState = z.infer<typeof KubernetesRunStateSchema>;

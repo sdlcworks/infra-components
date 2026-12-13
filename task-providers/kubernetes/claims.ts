@@ -9,6 +9,7 @@ import { buildDelivery } from "./delivery";
 import { kubernetesRunIdDigest, labelDigest, ownedBy, protectedMetadata } from "./labels";
 import { cancelSettleMilliseconds, createCancel, createLaunch, createObserve, createRetire } from "./lifecycle";
 import { objectNames } from "./names";
+import { ingressRoutePath, machineAddress, machineHost, machineHostLabel, renderIngressRoute, renderService } from "./address";
 import { changedPointers, renderPod } from "./resources";
 import { runnerCancelLine } from "./runner-protocol";
 import { KubernetesConfigurationSchema, KubernetesCredentialsSchema, type KubernetesConfiguration } from "./schemas";
@@ -255,10 +256,31 @@ export function registerKubernetesClaims(api: KubernetesClaimApi): void {
       }
     }
   });
+  api.test("machine host derivation is pinned", "address", () => {
+    expect(machineHostLabel("run-golden") === "3ebff48e63bb3df4ca3dcdd151abd0f4" && machineHostLabel("e0fe281c-07a0-4592-8d2e-d3e350456285") === "77c5300b60884165e81da21cdb7ccc35", "golden");
+    expect(machineHost("run-golden", "machines.example.test") === "3ebff48e63bb3df4ca3dcdd151abd0f4.machines.example.test" && machineAddress("run-golden", "machines.example.test") === "https://3ebff48e63bb3df4ca3dcdd151abd0f4.machines.example.test/", "address");
+  });
+  api.test("address configuration is strict", "address", () => {
+    const base = validKubernetesRelationship().configuration;
+    const parses = (exposure: unknown) => KubernetesConfigurationSchema.safeParse({ ...base, exposure }).success;
+    const { exposure: _omitted, ...withoutAddress } = base as any;
+    expect(!KubernetesConfigurationSchema.safeParse(withoutAddress).success, "address-required");
+    expect(parses(base.exposure) && parses({ ...base.exposure, tls: { mode: "cert-resolver", certResolver: "letsencrypt" } }), "both-tls-modes");
+    for (const bad of [{ ...base.exposure, hostSuffix: "Machines.example.test" }, { ...base.exposure, hostSuffix: ".example.test" }, { ...base.exposure, hostSuffix: "localhost" }, { ...base.exposure, port: 0 }, { ...base.exposure, tls: { mode: "acme" } }, { ...base.exposure, extra: 1 }]) expect(!parses(bad), `accepted:${JSON.stringify(bad)}`);
+  });
+  api.test("address objects render exactly", "address", () => {
+    const configuration = validKubernetesRelationship().configuration; const metadata = { name: "n", namespace: "tasks", labels: {}, annotations: {} };
+    const service = renderService({ configuration, runId: "run-golden", serviceName: "svc", metadata });
+    const route = renderIngressRoute({ configuration, runId: "run-golden", serviceName: "svc", metadata });
+    expect(canonicalize(service.spec) === canonicalize({ type: "ClusterIP", selector: { "sdlc.dev/task-run-id-digest": labelDigest(kubernetesRunIdDigest("run-golden")), "sdlc.dev/object-role": "pod" }, ports: [{ name: "machine", protocol: "TCP", port: 7777, targetPort: 7777 }] }), `service:${JSON.stringify(service.spec)}`);
+    expect(canonicalize(route.spec) === canonicalize({ entryPoints: ["websecure"], routes: [{ kind: "Rule", match: "Host(`3ebff48e63bb3df4ca3dcdd151abd0f4.machines.example.test`)", services: [{ name: "svc", port: 7777 }] }], tls: { secretName: "machines-wildcard-tls" } }), `route:${JSON.stringify(route.spec)}`);
+    const resolved = renderIngressRoute({ configuration: { ...configuration, exposure: { ...configuration.exposure, tls: { mode: "cert-resolver", certResolver: "letsencrypt" } } }, runId: "run-golden", serviceName: "svc", metadata });
+    expect(canonicalize(resolved.spec.tls) === canonicalize({ certResolver: "letsencrypt" }) && route.apiVersion === "traefik.io/v1alpha1" && ingressRoutePath("tasks", "r") === "/apis/traefik.io/v1alpha1/namespaces/tasks/ingressroutes/r", "resolver-and-path");
+  });
   api.test("strict credentials", "qualification", () => { const value = validKubernetesRelationship(); KubernetesCredentialsSchema.parse(value.credentials); throws(() => KubernetesCredentialsSchema.parse({ ...value.credentials as object, kubeconfig: "/tmp/config" })); });
   api.test("https root endpoint", "qualification", () => { const value = validKubernetesRelationship(); throws(() => KubernetesCredentialsSchema.parse({ ...value.credentials as object, serverUrl: "http://cluster.example/" })); throws(() => KubernetesCredentialsSchema.parse({ ...value.credentials as object, serverUrl: "https://cluster.example/api?x=1" })); });
   api.test("canonical digest", "qualification", () => { if (canonicalize({ b: 2, a: 1 }) !== '{"a":1,"b":2}' || digest({ a: 1 }) !== digest({ a: 1 })) throw new Error("canonicalization"); });
-  api.test("deterministic names", "launch-resources", () => { const first = objectNames("run-1", "a".repeat(64)); const second = objectNames("run-1", "a".repeat(64)); if (JSON.stringify(first) !== JSON.stringify(second) || first.pod.length > 63) throw new Error("names"); });
+  api.test("deterministic names", "launch-resources", () => { const first = objectNames("run-1", "a".repeat(64)); const second = objectNames("run-1", "a".repeat(64)); if (JSON.stringify(first) !== JSON.stringify(second) || first.pod.length > 63) throw new Error("names"); expect(first.service.startsWith("sdlc-task-svc-") && first.ingressRoute.startsWith("sdlc-task-route-") && first.service.length <= 63 && first.ingressRoute.length <= 63, "address-names"); });
   api.test("exact pod overlay", "launch-resources", () => { const relationship = validKubernetesRelationship(); const pod = renderPod({ configuration: relationship.configuration, demand: validKubernetesDemand() as any, runId: "run-1", configurationDigest: "a".repeat(64), archiveSha256: "b".repeat(64), treeSha256: "c".repeat(64), deliveryNames: ["delivery-1"], carriageSecretName: "carriage" }); if (pod.spec.restartPolicy !== "Never" || pod.spec.serviceAccountName === undefined || pod.spec.containers[0].command[0] !== "/usr/bin/node") throw new Error("overlay"); });
   api.test("admission changed pointers", "launch-resources", () => { const pointers = changedPointers({ metadata: {}, spec: { restartPolicy: "Never" } }, { metadata: { uid: "x" }, spec: { restartPolicy: "Never", dnsPolicy: "ClusterFirst" } }); if (JSON.stringify(pointers) !== '["/spec/dnsPolicy"]') throw new Error(`pointers:${JSON.stringify(pointers)}`); });
   api.test("native pod testimony", "lifecycle", () => { const status = { phase: "Failed", reason: "Evicted", unknown: { retained: true } }; const testimony = podTestimony({ metadata: { uid: "u", resourceVersion: "2" }, status }, "2026-01-01T00:00:00.000Z", "u"); if (testimony.standing !== "terminal" || JSON.stringify(testimony.native).includes("failed\"") || JSON.stringify((testimony.native as any).status) !== JSON.stringify(status)) throw new Error("testimony"); });
