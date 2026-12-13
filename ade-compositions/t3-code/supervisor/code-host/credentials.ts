@@ -67,8 +67,8 @@ export class GitCredentialStore {
     const command = [this.#node, "--experimental-strip-types", "--disable-warning=ExperimentalWarning", helperPath,
       this.#directory].map(shellWord).join(" ");
     const config = join(this.#directory, "gitconfig");
-    await writeFile(config, '[credential "https://github.com"]\nhelper =\nhelper = ' + JSON.stringify("!" + command) + "\n",
-      { mode: 0o644, flag: "wx" });
+    await writeFile(config, '[credential "https://github.com"]\nhelper =\nhelper = ' + JSON.stringify("!" + command) +
+      "\n[include]\npath = identity\n", { mode: 0o644, flag: "wx" });
     await chmod(config, 0o644);
     await git(["config", "--global", "--replace-all", "include.path", config, "^/run/sdlc-code-host-[^/]+/gitconfig$"]);
   }
@@ -105,6 +105,26 @@ export class GitCredentialStore {
       return "absent";
     } finally {
       bytes.fill(0);
+    }
+  }
+
+  #identity = false;
+
+  get identityConfigured(): boolean {
+    return this.#identity;
+  }
+
+  async setIdentity(name: string, email: string): Promise<void> {
+    const quote = (value: string): string => '"' + value.replaceAll("\\", "\\\\").replaceAll('"', '\\"') + '"';
+    const target = join(this.#directory, "identity");
+    const temporary = join(this.#directory, "." + randomUUID());
+    try {
+      await writeFile(temporary, "[user]\nname = " + quote(name) + "\nemail = " + quote(email) + "\n", { mode: 0o644, flag: "wx" });
+      await chmod(temporary, 0o644);
+      await rename(temporary, target);
+      this.#identity = true;
+    } finally {
+      await rm(temporary, { force: true });
     }
   }
 

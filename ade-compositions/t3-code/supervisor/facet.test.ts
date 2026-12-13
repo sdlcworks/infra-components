@@ -372,6 +372,25 @@ test("the code-host facet requires canonical JSON and exactly one supported conn
   ]) assert.throws(() => parseCodeHostFacet(malformed), /code-host-facet-malformed/);
 });
 
+test("the member git identity lands in the included config as the account's noreply authorship", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "code-host-identity-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const store = new GitCredentialStore(directory, process.getuid()!);
+  let config = "";
+  await store.install(async args => { config = args[4]; });
+  assert.equal(store.identityConfigured, false);
+  const read = (key: string) => spawnSync("git", ["-c", "include.path=" + config, "config", "--get", key], {
+    encoding: "utf8",
+    env: { ...process.env, HOME: directory, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: join(directory, "unused-global") },
+  });
+  assert.equal(read("user.name").status, 1);
+  await store.setIdentity("octocat", "octocat@users.noreply.github.com");
+  assert.equal(store.identityConfigured, true);
+  assert.equal(read("user.name").stdout.trim(), "octocat");
+  assert.equal(read("user.email").stdout.trim(), "octocat@users.noreply.github.com");
+  assert.equal((await stat(join(directory, "identity"))).mode & 0o777, 0o644);
+});
+
 test("a machine-user default stops serving once a different principal pairs", async t => {
   const directory = await mkdtemp(join(tmpdir(), "code-host-default-"));
   t.after(() => rm(directory, { recursive: true, force: true }));

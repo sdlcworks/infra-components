@@ -16,7 +16,7 @@ export type CommandContext = {
   testimony: TestimonyState;
   idleness: IdlenessWindow;
   seeder: ProviderInstanceSeeder;
-  codeHost?: Pick<GitCredentialStore, "replace" | "offerDefault" | "scopePairing">;
+  codeHost?: Pick<GitCredentialStore, "replace" | "offerDefault" | "scopePairing" | "setIdentity">;
   seats?: Pick<SeatKeeper, "accept">;
   privateKey: KeyObject;
   now: () => number;
@@ -118,7 +118,12 @@ async function applyCodeHostFacet(
       const expiresAt = connection.expires_at;
       const status = Date.parse(expiresAt) <= ctx.now() ? "expired" : "configured";
       await ctx.codeHost.replace(facet.principal, status === "expired" ? { status } : connection);
-      if (command.defaultForMachineUser) await ctx.codeHost.offerDefault(facet.principal);
+      if (command.defaultForMachineUser) {
+        await ctx.codeHost.offerDefault(facet.principal);
+        try {
+          await ctx.codeHost.setIdentity(connection.account, connection.account + "@users.noreply.github.com");
+        } catch {}
+      }
       ctx.testimony.witnessCodeHost({ principalId: facet.principal, commandId: command.commandId, status, expiresAt });
       return status === "expired" ? "connection-expired" : null;
     } finally {
