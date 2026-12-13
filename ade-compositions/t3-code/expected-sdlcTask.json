@@ -1,0 +1,25 @@
+{
+  "constraints": {
+    "os": "linux",
+    "arch": "x86-64",
+    "cpu": 2,
+    "memory": 8192,
+    "disk": 100,
+    "network-egress": "open",
+    "network-ingress": "none",
+    "confidential-inputs": true,
+    "recovery": "resumable"
+  },
+  "inputs": {
+    "machine_key": {"type": "string", "required": true},
+    "rest_horizon_seconds": {"type": "integer", "required": true},
+    "ade_port": {"type": "integer", "required": false, "default": 6768},
+    "relay_port": {"type": "integer", "required": false, "default": 6769},
+    "delivery_path": {"type": "string", "required": false, "default": "/var/lib/sdlc-task/delivery.json"},
+    "heartbeat_seconds": {"type": "integer", "required": false, "default": 30},
+    "activity_poll_seconds": {"type": "integer", "required": false, "default": 15},
+    "devbox_user": {"type": "string", "required": false, "default": "devbox"},
+    "founding_brief": {"type": "string", "required": false, "confidential": false},
+    "PROVIDED_COGNITION_FACET": {"type": "string", "required": false, "confidential": true}
+  }
+}

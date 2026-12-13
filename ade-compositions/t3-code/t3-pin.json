@@ -1,0 +1,20 @@
+{
+  "designated": true,
+  "channel": "stable",
+  "repository": "pingdotgg/t3code",
+  "tag": "v0.1.13",
+  "version": "0.1.13",
+  "resolvedAt": "2026-12-01T12:07:35.903Z",
+  "assets": {
+    "x86_64-linux": {
+      "name": "t3-0.1.13-linux-x64.tar.gz",
+      "url": "https://github.com/pingdotgg/t3code/releases/download/v0.1.13/t3-0.1.13-linux-x64.tar.gz",
+      "sha256": "64e0f8446d3f618b157d4e5a0a6808ab3c8bf1a1b3e44eab3100e554be05e5d7"
+    },
+    "aarch64-linux": {
+      "name": "t3-0.1.13-linux-arm64.tar.gz",
+      "url": "https://github.com/pingdotgg/t3code/releases/download/v0.1.13/t3-0.1.13-linux-arm64.tar.gz",
+      "sha256": "c553c17db07030d032808989427db5022bf04027ebcec2218c69fb1a5fa1377f"
+    }
+  }
+}
