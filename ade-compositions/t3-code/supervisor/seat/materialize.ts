@@ -83,12 +83,18 @@ if (fs.lstatSync(target).isDirectory()) {
 
 export async function markWorkspace(
   machine: Pick<SeatMachine, "home" | "userScript">,
-  command: Pick<SeatCommand, "workspaceId" | "roots">,
+  command: Pick<SeatCommand, "workspaceId" | "roots" | "organizationId" | "projectName" | "platformUrl">,
   branches: ReadonlyArray<string | null>,
 ): Promise<void> {
   for (const [index, root] of command.roots.entries()) {
     const branch = branches[index] ?? null;
-    const payload = JSON.stringify({ workspaceId: command.workspaceId, ...(branch === null ? {} : { branchName: branch }) });
+    const payload = JSON.stringify({
+      ...(command.organizationId !== undefined && { organizationId: command.organizationId }),
+      ...(command.projectName !== undefined && { projectName: command.projectName }),
+      workspaceId: command.workspaceId,
+      ...(branch === null ? {} : { branchName: branch }),
+      ...(command.platformUrl !== undefined && { platformUrl: command.platformUrl }),
+    });
     await machine.userScript(WORKSPACE_MARKER, [seatPlacement(machine.home, command.workspaceId, root.path), payload], STEP_TIMEOUT_MS);
   }
 }

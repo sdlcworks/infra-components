@@ -51,19 +51,22 @@ const CODE_HOST_FACET_ROUTE = "/code-host-facet";
 const cognitionFacetSchema = z.strictObject({ sealed: z.unknown() });
 const COGNITION_FACET_ROUTE = "/cognition-facet";
 const usageReceiptSchema = z.object({ fact_id: textField });
-const seatConveyanceSchema = z.strictObject({
-  seats: z.array(z.strictObject({
+const seatConveyanceSchema = z.object({
+  seats: z.array(z.object({
     seatId: textField,
     epoch: z.number().int().min(1),
     workspaceId: textField,
     principalId: textField,
     machineReservation: textField,
-    selection: z.strictObject({
+    organizationId: textField.optional(),
+    projectName: textField.optional(),
+    platformUrl: textField.optional(),
+    selection: z.object({
       workspaceId: textField,
       branchName: textField,
       title: z.string().optional(),
       preparationIdentity: z.string(),
-      roots: z.array(z.strictObject({
+      roots: z.array(z.object({
         path: textField,
         provider: z.literal("github"),
         owner: textField,

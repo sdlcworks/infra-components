@@ -246,6 +246,8 @@ test("parses a well-formed workspace-seat command and refuses unsafe or malforme
   const command = seatCommand();
   assert.deepEqual(parseCommand(command), command);
   assert.deepEqual(parseCommand(legacyCommand()), legacyCommand());
+  const coordinates = seatCommand({ organizationId: "org-1", projectName: "coffee", platformUrl: "https://platform.test" });
+  assert.deepEqual(parseCommand(coordinates), coordinates);
   const root = command.roots[0];
   for (const bad of [
     { ...command, roots: [{ ...root, path: "../outside" }] },
@@ -271,6 +273,9 @@ test("parses a well-formed workspace-seat command and refuses unsafe or malforme
     { ...command, branch: { title: "a\u0000b", system } },
     { ...command, branch: { title: "x".repeat(256), system } },
     { ...command, branch: { title, system, extra: true } },
+    { ...command, organizationId: "" },
+    { ...command, projectName: 7 },
+    { ...command, platformUrl: "https://platform.test\n" },
     { ...command, extra: true },
   ]) {
     assert.throws(() => parseCommand(bad), /command-malformed/);
@@ -304,11 +309,25 @@ test("fresh placement fetches under the holder's principal and places the exact 
 test("a seated placement carries a workspace marker naming the workspace and its branch", async () => {
   const seat = await fixture();
   try {
+    const witness = await seat.run(seatCommand({ organizationId: "org-1", projectName: "coffee", platformUrl: "https://platform.test" }));
+    assert.equal(witness.stage, "seated");
+    const marker = JSON.parse(await readFile(join(seat.placement, ".git", "sdlc-workspace.json"), "utf8"));
+    assert.deepEqual(marker, {
+      organizationId: "org-1", projectName: "coffee", workspaceId, branchName: title, platformUrl: "https://platform.test",
+    });
+    assert.equal(((await stat(join(seat.placement, ".git", "sdlc-workspace.json"))).mode & 0o777), 0o644);
+  } finally {
+    await seat.cleanup();
+  }
+});
+
+test("a marker from an old platform conveys only what the seat command carried", async () => {
+  const seat = await fixture();
+  try {
     const witness = await seat.run();
     assert.equal(witness.stage, "seated");
     const marker = JSON.parse(await readFile(join(seat.placement, ".git", "sdlc-workspace.json"), "utf8"));
     assert.deepEqual(marker, { workspaceId, branchName: title });
-    assert.equal(((await stat(join(seat.placement, ".git", "sdlc-workspace.json"))).mode & 0o777), 0o644);
   } finally {
     await seat.cleanup();
   }

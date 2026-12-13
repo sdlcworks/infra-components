@@ -179,6 +179,7 @@ export async function conveySeat(
     }, report);
     return;
   }
+  const toolingAware = world.machines[action.machineKey]?.testimony?.tooling !== undefined;
   const command: SeatCommand = {
     version: SUPERVISOR_PROTOCOL_VERSION, commandId: seat.seatId + "-" + seat.epoch, kind: SEAT_COMMAND_KIND,
     seatId: seat.seatId, epoch: seat.epoch, principalId: seat.principalId, workspaceId: seat.workspaceId,
@@ -187,6 +188,9 @@ export async function conveySeat(
     })),
     environmentPublicKey,
     branch: { title: seat.selection.title ?? "", system: seat.selection.branchName },
+    ...(toolingAware && seat.organizationId !== undefined && { organizationId: seat.organizationId }),
+    ...(toolingAware && seat.projectName !== undefined && { projectName: seat.projectName }),
+    ...(toolingAware && seat.platformUrl !== undefined && { platformUrl: seat.platformUrl }),
   };
   const receipt = commandReceiptKey(taskId, command.commandId);
   if (!sameConduction) {

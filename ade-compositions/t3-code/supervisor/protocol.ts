@@ -38,7 +38,7 @@ export type Command = CommandIdentity & (
   | { kind: typeof RETIRE_CODE_HOST_COMMAND_KIND; principalId: string; reason?: "connection-expired" }
   | {
     kind: typeof SEAT_COMMAND_KIND; seatId: string; epoch: number; principalId: string; workspaceId: string; roots: SeatRoot[];
-    environmentPublicKey: string; branch?: SeatBranch;
+    environmentPublicKey: string; branch?: SeatBranch; organizationId?: string; projectName?: string; platformUrl?: string;
   }
 );
 export type SeatCommand = Extract<Command, { kind: typeof SEAT_COMMAND_KIND }>;
@@ -275,6 +275,13 @@ export function parseCommand(value: unknown): Command {
   if (value.kind === SEAT_COMMAND_KIND && Object.hasOwn(value, "branch")) {
     if (!seatBranch(value.branch)) throw new ProtocolError("command-malformed");
     fields.push("branch");
+  }
+  if (value.kind === SEAT_COMMAND_KIND) {
+    for (const field of ["organizationId", "projectName", "platformUrl"] as const) {
+      if (!Object.hasOwn(value, field)) continue;
+      if (!text(value[field]) || /[\u0000-\u001f\u007f]/.test(value[field] as string)) throw new ProtocolError("command-malformed");
+      fields.push(field);
+    }
   }
   if (value.kind === RETIRE_CODE_HOST_COMMAND_KIND && Object.hasOwn(value, "reason")) {
     if (value.reason !== "connection-expired") throw new ProtocolError("command-malformed");

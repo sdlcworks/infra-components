@@ -90,6 +90,26 @@ test("a selection from a platform that names no title still conveys the system b
   assert.deepEqual(parseCommand(command), command);
 });
 
+test("workspace coordinates ride the seat command only toward a tooling-aware guest", async () => {
+  const conveyed = conveyance({ organizationId: "org", projectName: "coffee", platformUrl: "https://platform.test" });
+  const legacy = seated([conveyed]);
+  await converge(legacy.fixture.ports, legacy.view);
+  const [withheld] = legacy.seatCommands();
+  assert.equal(withheld.kind === "workspace-seat" && withheld.organizationId, undefined);
+  assert.deepEqual(parseCommand(withheld), withheld);
+
+  const aware = seated([conveyed], {
+    testimony: guest([], { tooling: { sdlcCli: "installed", session: "absent", mcp: "absent", gitIdentity: "absent" } }),
+  });
+  await converge(aware.fixture.ports, aware.view);
+  const [carried] = aware.seatCommands();
+  assert(carried.kind === "workspace-seat");
+  assert.equal(carried.organizationId, "org");
+  assert.equal(carried.projectName, "coffee");
+  assert.equal(carried.platformUrl, "https://platform.test");
+  assert.deepEqual(parseCommand(carried), carried);
+});
+
 test("an older guest that cannot read the seat command is named machine-upgrade-required once", async () => {
   const { view, fixture } = seated();
   await converge(fixture.ports, view);
@@ -359,7 +379,15 @@ test("reads pending seats and posts observations on the offering's scoped paths"
   };
   const origin = await fakePlatform(t, [
     { method: "GET", path: offeringPath + "/seats/pending", response: success({ seats: [conveyance()] }) },
-    { method: "GET", path: offeringPath + "/seats/pending", response: success({ seats: [{ ...conveyance(), extra: true }] }) },
+    {
+      method: "GET", path: offeringPath + "/seats/pending",
+      response: success({
+        seats: [{
+          ...conveyance(), organizationId: "customer-1", projectName: "coffee", platformUrl: "https://platform.test", futureField: true,
+        }],
+      }),
+    },
+    { method: "GET", path: offeringPath + "/seats/pending", response: success({ seats: [{ ...conveyance(), epoch: 0 }] }) },
     { method: "POST", path: offeringPath + "/seats/" + seatId + "/observe", body: observation, response: success({}) },
     {
       method: "POST", path: offeringPath + "/seats/" + seatId + "/observe", body: observation,
@@ -373,6 +401,9 @@ test("reads pending seats and posts observations on the offering's scoped paths"
     CUSTODIAN_COMPOSITION_PACKAGE: "composition-package-t3-code", CUSTODIAN_WITNESS_HORIZON_SECONDS: "90",
   }));
   assert.deepEqual(await ports.seats.pending(), [conveyance()]);
+  assert.deepEqual(await ports.seats.pending(), [
+    conveyance({ organizationId: "customer-1", projectName: "coffee", platformUrl: "https://platform.test" }),
+  ]);
   await assert.rejects(ports.seats.pending(), { name: "PortRefusal", kind: "platform-response-invalid" });
   await ports.seatObserver.observe(seatId, observation);
   await assert.rejects(ports.seatObserver.observe(seatId, observation), { name: "PortRefusal", kind: "seat-stale" });
