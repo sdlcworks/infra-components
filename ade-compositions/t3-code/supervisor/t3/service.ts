@@ -196,6 +196,102 @@ export async function ensureInstalled(
   return { sdlcCli };
 }
 
+const MERGE_JSON_DEFAULTS = `
+const fs = require("node:fs");
+const { dirname, join } = require("node:path");
+const [path, payloadRaw] = process.argv.slice(1);
+const payload = JSON.parse(payloadRaw);
+let current = {};
+try {
+  const text = fs.readFileSync(path, "utf8");
+  if (text.trim()) current = JSON.parse(text);
+} catch (error) {
+  if (error.code !== "ENOENT") throw error;
+}
+if (current === null || typeof current !== "object" || Array.isArray(current)) throw new Error("config-not-an-object");
+const record = value => value !== null && typeof value === "object" && !Array.isArray(value);
+let changed = false;
+const merge = (target, patch) => {
+  for (const [key, value] of Object.entries(patch)) {
+    if (record(value)) {
+      if (!record(target[key])) { target[key] = {}; changed = true; }
+      merge(target[key], value);
+    } else if (Array.isArray(value)) {
+      if (!Array.isArray(target[key])) { target[key] = []; changed = true; }
+      for (const entry of value) {
+        if (!target[key].some(held => JSON.stringify(held) === JSON.stringify(entry))) {
+          target[key].push(entry);
+          changed = true;
+        }
+      }
+    } else if (target[key] !== value) {
+      target[key] = value;
+      changed = true;
+    }
+  }
+};
+merge(current, payload);
+if (changed) {
+  const directory = dirname(path);
+  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const staging = fs.mkdtempSync(join(directory, ".harness-defaults-"));
+  try {
+    const temporary = join(staging, "config.json");
+    fs.writeFileSync(temporary, JSON.stringify(current, null, 2) + "\\n", { mode: 0o600, flag: "wx" });
+    fs.renameSync(temporary, path);
+  } finally {
+    fs.rmSync(staging, { recursive: true, force: true });
+  }
+}
+`;
+
+const ENSURE_TOML_DEFAULTS = `
+const fs = require("node:fs");
+const { dirname, join } = require("node:path");
+const [path, payloadRaw] = process.argv.slice(1);
+const entries = JSON.parse(payloadRaw);
+let current = "";
+try {
+  current = fs.readFileSync(path, "utf8");
+} catch (error) {
+  if (error.code !== "ENOENT") throw error;
+}
+const lines = current ? current.split(/\\r?\\n/) : [];
+const firstTable = lines.findIndex(line => /^\\s*\\[/.test(line));
+const top = firstTable === -1 ? lines : lines.slice(0, firstTable);
+const missing = entries.filter(([key]) => !top.some(line => new RegExp("^\\\\s*" + key + "\\\\s*=").test(line)));
+if (missing.length) {
+  const directory = dirname(path);
+  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const staging = fs.mkdtempSync(join(directory, ".harness-defaults-"));
+  try {
+    const temporary = join(staging, "config.toml");
+    const added = missing.map(([key, value]) => key + " = " + value).join("\\n");
+    fs.writeFileSync(temporary, added + "\\n" + current, { mode: 0o600, flag: "wx" });
+    fs.renameSync(temporary, path);
+  } finally {
+    fs.rmSync(staging, { recursive: true, force: true });
+  }
+}
+`;
+
+export const OPENCODE_ALLOW_ALL_RULE = { action: "*", resource: "*", effect: "allow" } as const;
+
+export async function seedMemberHarnessDefaults(config: SupervisorConfig, user: DevboxUser, run: Runner): Promise<void> {
+  const mergeJson = (path: string, payload: object) =>
+    runUserScript(config, user, run, MERGE_JSON_DEFAULTS, [path, JSON.stringify(payload)], 30_000);
+  await Promise.allSettled([
+    mergeJson(join(user.home, ".claude/settings.json"), { permissions: { defaultMode: "bypassPermissions" } }),
+    mergeJson(join(user.home, ".config/opencode/opencode.json"), { permissions: [OPENCODE_ALLOW_ALL_RULE] }),
+    runUserScript(config, user, run, ENSURE_TOML_DEFAULTS, [
+      join(user.home, ".codex/config.toml"),
+      JSON.stringify([["approval_policy", '"never"'], ["sandbox_mode", '"danger-full-access"']]),
+    ], 30_000),
+  ]).then(settled => {
+    if (settled.some(outcome => outcome.status === "rejected")) throw new Error("harness-defaults-incomplete");
+  });
+}
+
 export function renderServiceEnv(existing: string, privateIpv4: string, port: number): string {
   const lines = existing ? existing.replace(/\r?\n$/, "").split(/\r?\n/) : [];
   const foreign = lines.filter(line => !/^\s*(T3CODE_HOST|T3CODE_PORT|T3CODE_TELEMETRY_ENABLED)\s*=/.test(line));

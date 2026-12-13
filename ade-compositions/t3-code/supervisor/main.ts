@@ -24,8 +24,8 @@ import { readOrchestration } from "./t3/orchestration.ts";
 import { deployPolicy, policyServed, recordPolicyServed } from "./t3/policy.ts";
 import {
   configureAndStart, ensureInstalled, findUser, healthy, privateAddress, READINESS_TIMEOUT_SECONDS, region, runAsUser,
-  runExecutable, runExecutableBytes, runT3, runUserScript, seedFoundingThread, startFoundingThread, stopService,
-  type InstalledTooling,
+  runExecutable, runExecutableBytes, runT3, runUserScript, seedFoundingThread, seedMemberHarnessDefaults,
+  startFoundingThread, stopService, type InstalledTooling,
 } from "./t3/service.ts";
 import { TestimonyState } from "./testimony.ts";
 
@@ -335,7 +335,11 @@ async function main(): Promise<void> {
             socket: url => new WebSocket(url),
           },
         }),
-        install: () => ensureInstalled(config, user, { run: runExecutable }),
+        install: async () => {
+          const tooling = await ensureInstalled(config, user, { run: runExecutable });
+          await seedMemberHarnessDefaults(config, user, runExecutable).catch(() => report("harness-defaults-unseeded"));
+          return tooling;
+        },
         installMcp: async () => {
           await runAsUser(config, user, runExecutable, "/usr/bin/env", ["sdlc", "mcp", "install", "--harness", "all"], 120_000);
         },
