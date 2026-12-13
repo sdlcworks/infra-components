@@ -66,9 +66,11 @@ export class GitCredentialStore {
     const helperPath = fileURLToPath(new URL("./helper.ts", import.meta.url));
     const command = [this.#node, "--experimental-strip-types", "--disable-warning=ExperimentalWarning", helperPath,
       this.#directory].map(shellWord).join(" ");
+    const sdlcHelper = "!f(){ command -v sdlc >/dev/null 2>&1 || exit 0; " +
+      'out=$(sdlc git credential "$@" 2>/dev/null) || exit 0; printf \'%s\\n\' "$out"; };f';
     const config = join(this.#directory, "gitconfig");
-    await writeFile(config, '[credential "https://github.com"]\nhelper =\nhelper = ' + JSON.stringify("!" + command) +
-      "\n[include]\npath = identity\n", { mode: 0o644, flag: "wx" });
+    await writeFile(config, '[credential "https://github.com"]\nhelper =\nhelper = ' + JSON.stringify(sdlcHelper) +
+      "\nhelper = " + JSON.stringify("!" + command) + "\n[include]\npath = identity\n", { mode: 0o644, flag: "wx" });
     await chmod(config, 0o644);
     await git(["config", "--global", "--replace-all", "include.path", config, "^/run/sdlc-code-host-[^/]+/gitconfig$"]);
   }

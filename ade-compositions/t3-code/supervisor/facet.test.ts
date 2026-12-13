@@ -391,6 +391,28 @@ test("the member git identity lands in the included config as the account's nore
   assert.equal((await stat(join(directory, "identity"))).mode & 0o777, 0o644);
 });
 
+test("an unserved principal declines and passes through to later helpers while a withdrawal still quits the chain", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "code-host-chain-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const store = new GitCredentialStore(directory, process.getuid()!);
+  let config = "";
+  await store.install(async args => { config = args[4]; });
+  assert.match(await readFile(config, "utf8"), /helper = "!f\(\)\{ command -v sdlc/);
+  const fallback = "!f() { printf 'username=fallback\npassword=fallback-password\n'; }; f";
+  const { SDLC_CODE_HOST_PRINCIPAL: _, ...env } = process.env;
+  const fill = (principal?: string) => spawnSync("git",
+    ["-c", "credential.helper=", "-c", "include.path=" + config, "-c", "credential.helper=" + fallback, "credential", "fill"], {
+      input: "protocol=https\nhost=github.com\n\n", encoding: "utf8",
+      env: { ...env, GIT_TERMINAL_PROMPT: "0", ...(principal === undefined ? {} : { SDLC_CODE_HOST_PRINCIPAL: principal }) },
+    });
+  assert.match(fill().stdout, /password=fallback-password/);
+  assert.match(fill("stranger").stdout, /password=fallback-password/);
+  await store.replace("holder", { status: "withdrawn" });
+  const withdrawn = fill("holder");
+  assert.equal(withdrawn.status, 128);
+  assert.doesNotMatch(withdrawn.stdout, /fallback-password/);
+});
+
 test("a machine-user default stops serving once a different principal pairs", async t => {
   const directory = await mkdtemp(join(tmpdir(), "code-host-default-"));
   t.after(() => rm(directory, { recursive: true, force: true }));

@@ -2,9 +2,13 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { credentialPath, type CredentialRecord } from "./credentials.ts";
 
-function refuse(reason: "connection-withdrawn" | "connection-expired" | "no-connection"): void {
+function refuse(reason: "connection-withdrawn" | "connection-expired"): void {
   process.stderr.write(reason + "\n");
   process.stdout.write("quit=true\n\n");
+}
+
+function decline(): void {
+  process.stderr.write("no-connection\n");
 }
 
 function get(directory: string, principal: string): void {
@@ -15,14 +19,14 @@ function get(directory: string, principal: string): void {
   if (request.get("protocol") !== "https" || request.get("host") !== "github.com") return;
 
   if (!principal) {
-    refuse("no-connection");
+    decline();
     return;
   }
   let record: CredentialRecord;
   try {
     record = JSON.parse(readFileSync(credentialPath(directory, principal), "utf8"));
   } catch {
-    refuse("no-connection");
+    decline();
     return;
   }
   if ("status" in record) {
