@@ -37,6 +37,7 @@ integration.implement(
     allocateMember: async () => convergedOutputs(),
   },
   [] as const,
+  { cognition: { grain: "bind", capabilities: ["reasoning"], labels: ["anthropic", "openrouter", "starter"] } },
 );
 
 export default integration;

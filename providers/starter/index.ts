@@ -5,7 +5,12 @@ import { z } from "zod";
 const schema = z.object({}).passthrough();
 export type StarterWorld = z.infer<typeof schema>;
 
-const capabilities = {} satisfies ProviderCapabilityMap<StarterWorld>;
+const capabilities = {
+  reasoning: {
+    description: "Reasons by echo on the starter wire, without an external cognition provider.",
+    validate: async () => ({ outcome: "satisfied" as const }),
+  },
+} satisfies ProviderCapabilityMap<StarterWorld>;
 
 export default defineProvider<"starter", typeof schema, StarterWorld, typeof capabilities>({
   label: "starter",

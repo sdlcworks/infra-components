@@ -15,10 +15,14 @@ definition: >
   the models it can elect, their parameters and modalities, every field
   optional with a declared default so the schema-default instance is
   always bindable — carried by the platform opaquely and never treated
-  as evidence; its realization binds to a credential-free starter
-  provider declaration, demands no capabilities, and its provision
-  realizes no world resources: its declared presence is pure
-  declaration. The providers face declares the cognition providers the
+  as evidence — and whose realization declares its complete dependency
+  profile: the world requirement bound to a credential-free starter
+  provider declaration, demanding no capabilities, its provision
+  realizing no world resources — and one bind-grain cognition
+  requirement naming the reasoning capability and the provider labels
+  the conducting face can speak to, fulfilled per agent at bind by the
+  custody lease: its declared presence is pure declaration. The
+  providers face declares the cognition providers the
   conductor can speak to, each with its credential shape, so an
   organization can custody a provider binding a bind may lease. The
   conducting face is a long-lived process run by whoever holds the
@@ -37,7 +41,8 @@ definition: >
   durable conversation memory and a second copy could drift. It answers
   only in threads where it stands as participant and never answers
   itself. Cognition material arrives only through act-scoped custody
-  disclosure of the one leased binding, redisclosed on rotation or
+  disclosure of the one leased binding — the agent's fulfillment of the
+  declared cognition requirement — redisclosed on rotation or
   refusal, never retained beyond need. It attests its own truth within
   the attest bound — heartbeat, concluded, faulted — and treats
   directives heard as occurrences as cooperative obligations: a
@@ -94,7 +99,9 @@ inputs:
       The leased provider binding's material at current revision with
       its revision witness, answered act-scoped to the live agent's
       disclosure act. Flows inward because cognition custody is the
-      organization's and crosses only as a named, witnessed lease.
+      organization's and crosses only as the named, witnessed,
+      capability-judged fulfillment of the runtime's declared bind-grain
+      cognition requirement.
   - name: provider-cognition-answer
     boundary: environment/cognition-world
     description: >
@@ -107,7 +114,8 @@ outputs:
     description: >
       The built package and its portable sidecar: the entity's
       configuration, member-allocation and bind-configuration schemas —
-      the model-meta catalogue — realization presence and the provider
+      the model-meta catalogue — realization presence with each
+      realization's declared provider requirements, and the provider
       declarations. Flows outward because the platform judges binds and
       bindings against authored self-description it carries opaquely.
   - name: agent-conduction-act

@@ -2,11 +2,12 @@ import { describe, expect, test } from "bun:test";
 import { loadStarterProvider } from "./load-starter-agent-runtime";
 
 describe("starter provider declaration", () => {
-  test("starter declares an empty credential requirement and no capabilities", async () => {
+  test("starter declares an empty credential requirement and a reasoning capability satisfied on the empty world", async () => {
     const declaration = (await loadStarterProvider()).default;
     expect(declaration.label).toBe("starter");
     expect(Object.keys(declaration.credentialElements).length).toBe(0);
-    expect([...declaration.declaredCapabilities]).toEqual([]);
+    expect([...declaration.declaredCapabilities]).toEqual(["reasoning"]);
+    expect(await declaration.validateCapability("reasoning", {})).toEqual({ outcome: "satisfied" });
   });
 
   test("starter initializes from empty material", async () => {

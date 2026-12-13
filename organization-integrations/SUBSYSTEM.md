@@ -14,13 +14,15 @@ definition: >
   presence is pure declaration — its provision realizes no world
   resources — and whose distinct behaviour is conducting bound agents.
   It self-describes its cognitive capacity once, in its
-  bind-configuration schema, as authored self-description the platform
-  carries opaquely; and its conducting face, a long-lived process run
+  bind-configuration schema, and its cognition dependency once, as a
+  declared bind-grain provider requirement — authored self-description
+  the platform carries opaquely; and its conducting face, a long-lived process run
   beyond the platform by whoever holds the runtime's composition
   standing, claims admitted agents only by pull at the platform's intent
   surface, hears tellings as delivered occurrences, re-derives context
   from thread truth at every telling, reasons through the act-scoped
-  disclosure of each agent's cognition lease, replies under each agent's
+  disclosure of each agent's cognition lease, the named fulfillment of
+  that requirement, replies under each agent's
   own identity, and attests its own execution truth. That face acts
   under ordinary platform credentials — the composition standing and
   each agent's embodiment — which are custody the platform grants, not a
@@ -41,7 +43,10 @@ definition: >
   resource, reported faithfully and never treated as failure or polled
   as a step; each member acts in its world only through the world
   relationship its realization binds by reference and the capabilities
-  it demands by name; and credential material appears in no
+  it demands by name, and every further provider dependency a member's
+  conduct honestly holds is a named provider requirement its realization
+  declares — grain, demanded capabilities and admissible labels authored
+  self-description — never an unnamed channel; and credential material appears in no
   configuration, no output, no state and no refusal. Without this node
   the family's law would live as repetition inside each member and the
   platform boundary would face seven unrelated contracts instead of
@@ -105,7 +110,9 @@ inputs:
       an empty context and affords nothing; it exists so the family law
       that every realization acts only through a declaration-bound
       relationship holds without exception for the member whose meaning
-      needs no external world.
+      needs no external world; under the labeled binding shape it is
+      exactly the starter member's named world fulfillment, declared as
+      such rather than standing in for dependencies it does not carry.
   - name: conductor-charge
     boundary: environment/process-substrate
     description: >
@@ -145,7 +152,9 @@ inputs:
       The leased provider binding's material at current revision with
       its revision witness, answered act-scoped to a live conducted
       agent's disclosure act. Flows inward because cognition custody is
-      the organization's and crosses only as a named, witnessed lease.
+      the organization's and crosses only as the named, witnessed,
+      capability-judged fulfillment of the runtime's declared bind-grain
+      cognition requirement.
   - name: provider-cognition-answer
     boundary: environment/cognition-world
     description: >
@@ -170,7 +179,8 @@ outputs:
       The starter member's portable self-description within this
       composition's built package and sidecar: its configuration,
       member-allocation and bind-configuration schemas — the model-meta
-      catalogue — its realization presence and its declaration binding.
+      catalogue — its realization presence with each realization's
+      declared provider requirements, and its declaration binding.
       Flows outward because the platform judges binds against authored
       self-description it carries opaquely and never executes.
   - name: agent-conduction-act

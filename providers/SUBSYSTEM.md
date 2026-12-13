@@ -56,7 +56,11 @@ definition: >
   acquisition dialect are all valid declarations.
   So is the worldless declaration: a relationship whose credential
   requirement is empty, whose initialization judges nothing and
-  constructs an empty context, and whose world affords nothing — it
+  constructs an empty context, and whose world affords nothing to reach
+  for — a capability such a declaration carries is trivially satisfied
+  footing, affirmable with no credential and no world act, declared so
+  that judgments demanding capabilities by name hold as one law over
+  worldless and credentialed relationships alike — it
   exists because the estate's law that every realization acts only
   through a declaration-bound relationship must hold even for a member
   whose meaning needs no external world, the starter agent-runtime among

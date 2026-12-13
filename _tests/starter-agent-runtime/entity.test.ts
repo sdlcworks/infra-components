@@ -28,6 +28,13 @@ describe("starter agent-runtime entity", () => {
     expect(integration.realizations.starter!.demandedCapabilities).toEqual([]);
   });
 
+  test("starter realization declares the bind-grain cognition requirement", async () => {
+    const integration = (await loadStarterEntity()).default;
+    expect(integration.getPortableSchemas().realizations.starter!.provider_requirements).toEqual({
+      cognition: { grain: "bind", capabilities: ["reasoning"], labels: ["anthropic", "openrouter", "starter"] },
+    });
+  });
+
   test("projected bind schema admits {} and refuses unknown model", async () => {
     const integration = (await loadStarterEntity()).default;
     const s = integration.getPortableSchemas().schemas.bind_configuration as Record<string, any>;
