@@ -20,6 +20,8 @@ const resources = new Map([
   ["pods", { group: "", version: "v1", kind: "Pod" }],
   ["secrets", { group: "", version: "v1", kind: "Secret" }],
   ["serviceaccounts", { group: "", version: "v1", kind: "ServiceAccount" }],
+  ["services", { group: "", version: "v1", kind: "Service" }],
+  ["ingressroutes", { group: "traefik.io", version: "v1alpha1", kind: "IngressRoute" }],
   ["roles", { group: "rbac.authorization.k8s.io", version: "v1", kind: "Role" }],
   ["rolebindings", { group: "rbac.authorization.k8s.io", version: "v1", kind: "RoleBinding" }],
 ]);
@@ -42,12 +44,11 @@ function metadata(value: JsonObject): JsonObject | null { return object(value.me
 
 function route(path: string): ResourceRoute | null {
   const core = /^\/api\/v1\/namespaces\/([^/]+)\/([^/]+)(?:\/([^/]+))?$/.exec(path);
-  const rbac = /^\/apis\/rbac\.authorization\.k8s\.io\/v1\/namespaces\/([^/]+)\/([^/]+)(?:\/([^/]+))?$/.exec(path);
-  const match = core ?? rbac;
-  if (!match) return null;
-  const definition = resources.get(match[2]!);
-  if (!definition || (rbac ? definition.group !== "rbac.authorization.k8s.io" : definition.group !== "")) return null;
-  return { ...definition, namespace: decodeURIComponent(match[1]!), name: match[3] ? decodeURIComponent(match[3]) : null };
+  const grouped = /^\/apis\/([^/]+)\/([^/]+)\/namespaces\/([^/]+)\/([^/]+)(?:\/([^/]+))?$/.exec(path);
+  const [group, version, namespace, plural, name] = core ? ["", "v1", core[1]!, core[2]!, core[3]] : grouped ? [grouped[1]!, grouped[2]!, grouped[3]!, grouped[4]!, grouped[5]] : [];
+  const definition = plural === undefined ? undefined : resources.get(plural);
+  if (!definition || definition.group !== group || definition.version !== version) return null;
+  return { ...definition, namespace: decodeURIComponent(namespace!), name: name ? decodeURIComponent(name) : null };
 }
 
 function status(response: ServerResponse, code: number, reason: string, message: string): void {

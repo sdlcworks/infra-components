@@ -12,9 +12,9 @@ export function machineHost(runId: string, hostSuffix: string): string { return 
 export function machineAddress(runId: string, hostSuffix: string): string { return `https://${machineHost(runId, hostSuffix)}/`; }
 export function ingressRoutePath(namespace: string, name?: string): string { return `/apis/traefik.io/v1alpha1/namespaces/${encodeURIComponent(namespace)}/ingressroutes${name ? `/${encodeURIComponent(name)}` : ""}`; }
 
-export function renderService(input: AddressInput): any {
+export function renderService(input: AddressInput & { configurationDigest: string }): any {
   const { port } = input.configuration.exposure;
-  return { apiVersion: "v1", kind: "Service", metadata: input.metadata, spec: { type: "ClusterIP", selector: { "sdlc.dev/task-run-id-digest": labelDigest(kubernetesRunIdDigest(input.runId)), [roleKey]: "pod" }, ports: [{ name: "machine", protocol: "TCP", port, targetPort: port }] } };
+  return { apiVersion: "v1", kind: "Service", metadata: input.metadata, spec: { type: "ClusterIP", selector: { "sdlc.dev/task-run-id-digest": labelDigest(kubernetesRunIdDigest(input.runId)), "sdlc.dev/configuration-digest": labelDigest(input.configurationDigest), [roleKey]: "pod" }, ports: [{ name: "machine", protocol: "TCP", port, targetPort: port }] } };
 }
 
 export function renderIngressRoute(input: AddressInput): any {
