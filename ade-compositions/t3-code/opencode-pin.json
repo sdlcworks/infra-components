@@ -1,0 +1,18 @@
+{
+  "designated": true,
+  "channel": "stable",
+  "version": "2.5.1",
+  "resolvedAt": "2026-12-10T07:50:00.000Z",
+  "assets": {
+    "x86_64-linux": {
+      "name": "opencode-linux-x64.tar.gz",
+      "url": "https://github.com/anomalyco/opencode/releases/download/v2.5.1/opencode-linux-x64.tar.gz",
+      "sha256": "44fb9fb3de611c98ea42a1f5b5fc016952044f69afafd392b86f867b64291def"
+    },
+    "aarch64-linux": {
+      "name": "opencode-linux-arm64.tar.gz",
+      "url": "https://github.com/anomalyco/opencode/releases/download/v2.5.1/opencode-linux-arm64.tar.gz",
+      "sha256": "6afc1b953127381518082622e338aec53d4f11f4840d99c3123e3b8845f23372"
+    }
+  }
+}
