@@ -50,7 +50,7 @@ inputs:
   - name: organization-presence-intent
     boundary: environment/deployment
     description: >
-      The judged configuration of each component entry naming a member of
+      The judged configuration of each integration entry electing a member of
       this family: which external container the organization stewards in
       which world, and the declared shape it is to hold, supplied by the
       enacting platform boundary from an admitted organization stack

@@ -55,7 +55,7 @@ inputs:
   - name: organization-presence-intent
     boundary: environment/deployment
     description: >
-      The judged configuration of one component entry naming this
+      The judged configuration of one integration entry electing this
       member: the external organization coordinate to steward and the
       declared settings it is to hold, supplied by the enacting platform
       boundary from an admitted organization stack configuration. Flows

@@ -39,7 +39,7 @@ inputs:
   - name: organization-presence-intent
     boundary: environment/deployment
     description: >
-      The judged configuration of one component entry naming this
+      The judged configuration of one integration entry electing this
       member: the verified domain to steward, the base policy container,
       and the named access groupings the organization declares there,
       supplied by the enacting platform boundary from an admitted

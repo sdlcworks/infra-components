@@ -36,7 +36,7 @@ inputs:
   - name: organization-presence-intent
     boundary: environment/deployment
     description: >
-      The judged configuration of one component entry naming this
+      The judged configuration of one integration entry electing this
       member: the external guild coordinate to steward and the named
       grades of authority the organization declares there, supplied by
       the enacting platform boundary from an admitted organization stack

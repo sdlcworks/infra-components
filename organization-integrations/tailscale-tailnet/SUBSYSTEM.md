@@ -79,7 +79,7 @@ inputs:
   - name: organization-presence-intent
     counterpart: environment
     description: >
-      The judged configuration of one component entry naming this
+      The judged configuration of one integration entry electing this
       member: the external tailnet coordinate to steward, the assertion
       of external policy authorship, and the marker namespace for
       platform-enrolled machines, supplied by the enacting platform
