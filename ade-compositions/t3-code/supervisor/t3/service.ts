@@ -122,6 +122,25 @@ if (!existing || fs.readlinkSync(launcher) !== executable) {
 }
 `;
 
+const LINK_TOOL = `
+const fs = require("node:fs");
+const { join } = require("node:path");
+const [binDir, name, target] = process.argv.slice(1);
+fs.mkdirSync(binDir, { recursive: true });
+const launcher = join(binDir, name);
+const existing = fs.lstatSync(launcher, { throwIfNoEntry: false });
+if (!existing || (existing.isSymbolicLink() && fs.readlinkSync(launcher) !== target)) {
+  const staging = fs.mkdtempSync(join(binDir, ".link-"));
+  try {
+    const link = join(staging, name);
+    fs.symlinkSync(target, link);
+    fs.renameSync(link, launcher);
+  } finally {
+    fs.rmSync(staging, { recursive: true, force: true });
+  }
+}
+`;
+
 const INSTALL_HARNESS = `
 const fs = require("node:fs");
 const { join } = require("node:path");
@@ -142,7 +161,11 @@ if (held !== version || !fs.existsSync(target)) {
 fs.accessSync(target, fs.constants.X_OK);
 `;
 
-export async function ensureInstalled(config: SupervisorConfig, user: DevboxUser, deps: Pick<ServiceDependencies, "run">): Promise<void> {
+export type InstalledTooling = { sdlcCli: "absent" | "installed" };
+
+export async function ensureInstalled(
+  config: SupervisorConfig, user: DevboxUser, deps: Pick<ServiceDependencies, "run">,
+): Promise<InstalledTooling> {
   await runUserScript(config, user, deps.run, INSTALL, [
     versionsDir(user), config.t3Version, join(user.home, ".local/bin"), config.binTar, config.binT3Archive,
   ], 110_000);
@@ -161,6 +184,16 @@ export async function ensureInstalled(config: SupervisorConfig, user: DevboxUser
       join(user.home, ".local/bin"), "opencode", config.opencodeVersion, config.binOpencodeBinary,
     ], 110_000);
   }
+  let sdlcCli: InstalledTooling["sdlcCli"] = "absent";
+  if (config.binSdlcBinary && config.sdlcVersion) {
+    sdlcCli = await runUserScript(config, user, deps.run, INSTALL_HARNESS, [
+      join(user.home, ".local/bin"), "sdlc", config.sdlcVersion, config.binSdlcBinary,
+    ], 110_000).then(() => "installed" as const, () => "absent" as const);
+  }
+  await runUserScript(config, user, deps.run, LINK_TOOL, [
+    join(user.home, ".local/bin"), "git", config.binGit,
+  ], 30_000).catch(() => undefined);
+  return { sdlcCli };
 }
 
 export function renderServiceEnv(existing: string, privateIpv4: string, port: number): string {

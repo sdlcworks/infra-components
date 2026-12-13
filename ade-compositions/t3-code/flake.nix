@@ -9,6 +9,7 @@
       pin = builtins.fromJSON (builtins.readFile ./t3-pin.json);
       claudePin = builtins.fromJSON (builtins.readFile ./claude-pin.json);
       opencodePin = builtins.fromJSON (builtins.readFile ./opencode-pin.json);
+      sdlcPin = builtins.fromJSON (builtins.readFile ./sdlc-pin.json);
       wrappers = forSystems (system:
         let
           pkgs = nixpkgs.legacyPackages.${system};
@@ -24,6 +25,10 @@
             tar -xzOf ${opencodeArchive} opencode > $out/opencode
             chmod 0755 $out/opencode
           '';
+          sdlcExports = if sdlcPin.designated then ''
+            export SUPERVISOR_BIN_SDLC_BINARY=${pkgs.fetchurl { inherit (sdlcPin.assets.${system}) url sha256; }}
+            export SUPERVISOR_SDLC_VERSION=${pkgs.lib.escapeShellArg sdlcPin.version}
+          '' else "";
         in
         pkgs.writeShellApplication {
           name = "ade-supervisor";
@@ -34,6 +39,7 @@
             export SUPERVISOR_CLAUDE_VERSION=${pkgs.lib.escapeShellArg claudePin.version}
             export SUPERVISOR_BIN_OPENCODE_BINARY=${opencodeBinary}/opencode
             export SUPERVISOR_OPENCODE_VERSION=${pkgs.lib.escapeShellArg opencodePin.version}
+            ${sdlcExports}
             export SUPERVISOR_T3_VERSION=${pkgs.lib.escapeShellArg pin.version}
             export SUPERVISOR_BIN_GIT=${pkgs.git}/bin/git
             export SUPERVISOR_BIN_TAR=${pkgs.gnutar}/bin/tar

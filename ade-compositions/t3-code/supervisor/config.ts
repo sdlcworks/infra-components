@@ -35,6 +35,8 @@ export type SupervisorConfig = {
   binClaudeBinary?: string;
   opencodeVersion?: string;
   binOpencodeBinary?: string;
+  sdlcVersion?: string;
+  binSdlcBinary?: string;
   binGit: string;
   binRunuser: string;
   binSystemctl: string;
@@ -103,6 +105,10 @@ export function loadConfig(env: Record<string, string | undefined>, readFile: (p
   if (opencodeVersion !== undefined && !/^[A-Za-z0-9][A-Za-z0-9.+_-]{0,127}$/.test(opencodeVersion)) {
     throw new ConfigError("config-opencode-version-invalid");
   }
+  const sdlcVersion = env.SUPERVISOR_SDLC_VERSION;
+  if (sdlcVersion !== undefined && !/^[A-Za-z0-9][A-Za-z0-9.+_-]{0,127}$/.test(sdlcVersion)) {
+    throw new ConfigError("config-sdlc-version-invalid");
+  }
   const t3Version = env.SUPERVISOR_T3_VERSION;
   if (!t3Version || !/^[A-Za-z0-9][A-Za-z0-9.+_-]{0,127}$/.test(t3Version)) {
     throw new ConfigError("config-invalid:SUPERVISOR_T3_VERSION");
@@ -130,6 +136,10 @@ export function loadConfig(env: Record<string, string | undefined>, readFile: (p
     ...(opencodeVersion === undefined ? {} : {
       opencodeVersion,
       binOpencodeBinary: absolute(env.SUPERVISOR_BIN_OPENCODE_BINARY, "SUPERVISOR_BIN_OPENCODE_BINARY"),
+    }),
+    ...(sdlcVersion === undefined ? {} : {
+      sdlcVersion,
+      binSdlcBinary: absolute(env.SUPERVISOR_BIN_SDLC_BINARY, "SUPERVISOR_BIN_SDLC_BINARY"),
     }),
     binGit: absolute(env.SUPERVISOR_BIN_GIT ?? "/usr/bin/git", "SUPERVISOR_BIN_GIT"),
     binRunuser: absolute(env.SUPERVISOR_BIN_RUNUSER, "SUPERVISOR_BIN_RUNUSER"),

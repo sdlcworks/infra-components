@@ -31,6 +31,16 @@ test("configuration reads ordinary task inputs and applies the composition defau
   assert.equal(Object.hasOwn(config, "foundingBrief"), false);
 });
 
+test("a pinned sdlc CLI arrives as an optional versioned binary like the harnesses", () => {
+  const pinned = { ...env, SUPERVISOR_SDLC_VERSION: "0.2.150", SUPERVISOR_BIN_SDLC_BINARY: "/nix/store/sdlc" };
+  const config = loadConfig(pinned, () => JSON.stringify(input));
+  assert.equal(config.sdlcVersion, "0.2.150");
+  assert.equal(config.binSdlcBinary, "/nix/store/sdlc");
+  assert.equal(Object.hasOwn(loadConfig(env, () => JSON.stringify(input)), "sdlcVersion"), false);
+  assert.throws(() => loadConfig({ ...pinned, SUPERVISOR_SDLC_VERSION: " bad " }, () => JSON.stringify(input)), /config-sdlc-version-invalid/);
+  assert.throws(() => loadConfig({ ...pinned, SUPERVISOR_BIN_SDLC_BINARY: "relative/sdlc" }, () => JSON.stringify(input)), /config-invalid:SUPERVISOR_BIN_SDLC_BINARY/);
+});
+
 test("configuration preserves a founding brief as ordinary Markdown", () => {
   const brief = "# Founding brief\n\n- First step\n";
   const config = loadConfig(env, () => JSON.stringify({ ...input, founding_brief: brief }));

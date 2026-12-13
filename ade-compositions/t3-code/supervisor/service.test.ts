@@ -112,6 +112,41 @@ test("the supervisor creates the founding project and passes the opening prompt 
   assert.equal(await runExecutable("/usr/bin/cat", [], 8000, brief), brief);
 });
 
+test("a pinned sdlc CLI installs beside the harnesses and the pinned git links into the member PATH", async () => {
+  const pinned = { ...config, sdlcVersion: "0.2.150", binSdlcBinary: "/fake/sdlc", binGit: "/fake/git" } as SupervisorConfig;
+  const calls: string[][] = [];
+  const run = async (file: string, args: string[]) => {
+    calls.push([file, ...args]);
+    return args.includes("--version") ? "t3 1.2.3" : "";
+  };
+  const tooling = await ensureInstalled(pinned, user, { run });
+  assert.equal(tooling.sdlcCli, "installed");
+  assert(calls.some(call => call.includes("sdlc") && call.includes("0.2.150") && call.includes("/fake/sdlc")));
+  assert(calls.at(-1)?.includes("git") && calls.at(-1)?.includes("/fake/git"));
+});
+
+test("an unpinned sdlc CLI and a failed git link leave installation whole", async () => {
+  const linked = { ...config, binGit: "/fake/git" } as SupervisorConfig;
+  const calls: string[][] = [];
+  const run = async (file: string, args: string[]) => {
+    calls.push([file, ...args]);
+    if (args.includes("/fake/git")) throw new Error("link-failed");
+    return args.includes("--version") ? "t3 1.2.3" : "";
+  };
+  const tooling = await ensureInstalled(linked, user, { run });
+  assert.equal(tooling.sdlcCli, "absent");
+  assert(!calls.some(call => call.includes("sdlc")));
+});
+
+test("a failing sdlc install stays absent without failing installation", async () => {
+  const pinned = { ...config, sdlcVersion: "0.2.150", binSdlcBinary: "/fake/sdlc" } as SupervisorConfig;
+  const run = async (_file: string, args: string[]) => {
+    if (args.includes("/fake/sdlc")) throw new Error("sdlc-install-failed");
+    return args.includes("--version") ? "t3 1.2.3" : "";
+  };
+  assert.equal((await ensureInstalled(pinned, user, { run })).sdlcCli, "absent");
+});
+
 test("IMDSv2 obtains a token for each metadata read and rejects non-IPv4 addresses", async () => {
   const calls: string[] = [];
   const imds: typeof fetch = async (url, init) => {
