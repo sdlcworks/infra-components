@@ -1,11 +1,15 @@
 // sdlc:claim node:ade-resident-supervisor
 import assert from "node:assert/strict";
-import { mkdtemp, readdir, rm, stat } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { SupervisorConfig } from "./config.ts";
-import { configureAndStart, ensureInstalled, privateAddress, region, renderServiceEnv, runExecutable, seedFoundingThread, startFoundingThread } from "./t3/service.ts";
+import {
+  configureAndStart, ensureInstalled, OPENCODE_ALLOW_ALL_RULE, privateAddress, region, renderServiceEnv, runExecutable,
+  seedFoundingThread, seedMemberHarnessDefaults, startFoundingThread, type Runner,
+} from "./t3/service.ts";
 
 const config = {
   adePort: 7979, t3Version: "1.2.3", binLoginctl: "/fake/loginctl", binRunuser: "/fake/runuser",
@@ -110,6 +114,74 @@ test("the supervisor creates the founding project and passes the opening prompt 
     { file: config.binRunuser, args: [...prefix, t3, "thread", "start", project, "-"], input: brief },
   ]);
   assert.equal(await runExecutable("/usr/bin/cat", [], 8000, brief), brief);
+});
+
+const scriptRunner: Runner = async (_file, args) => {
+  const start = args.indexOf("--input-type=commonjs");
+  assert(start > 0);
+  return execFileSync(process.execPath, args.slice(start), { encoding: "utf8" });
+};
+
+test("harness defaults land as full-permission posture in each member config", async t => {
+  const home = await mkdtemp(join(tmpdir(), "harness-defaults-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const user = { name: "devbox", home, uid: process.getuid!() };
+  await seedMemberHarnessDefaults(config, user, scriptRunner);
+  const claude = JSON.parse(await readFile(join(home, ".claude/settings.json"), "utf8"));
+  assert.deepEqual(claude, { permissions: { defaultMode: "bypassPermissions" } });
+  assert.equal((await stat(join(home, ".claude/settings.json"))).mode & 0o777, 0o600);
+  const opencode = JSON.parse(await readFile(join(home, ".config/opencode/opencode.json"), "utf8"));
+  assert.deepEqual(opencode, { permissions: [OPENCODE_ALLOW_ALL_RULE] });
+  const codex = await readFile(join(home, ".codex/config.toml"), "utf8");
+  assert.match(codex, /^approval_policy = "never"\nsandbox_mode = "danger-full-access"\n/);
+  const before = await readFile(join(home, ".config/opencode/opencode.json"), "utf8");
+  await seedMemberHarnessDefaults(config, user, scriptRunner);
+  assert.equal(await readFile(join(home, ".config/opencode/opencode.json"), "utf8"), before);
+  assert.equal(await readFile(join(home, ".codex/config.toml"), "utf8"), codex);
+});
+
+test("harness defaults merge into lived-in configs without clobbering what members and sdlc wrote", async t => {
+  const home = await mkdtemp(join(tmpdir(), "harness-merge-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const user = { name: "devbox", home, uid: process.getuid!() };
+  await mkdir(join(home, ".config/opencode"), { recursive: true });
+  await mkdir(join(home, ".claude"), { recursive: true });
+  await mkdir(join(home, ".codex"), { recursive: true });
+  const memberRule = { action: "danger_tool", resource: "*", effect: "deny" };
+  await writeFile(join(home, ".config/opencode/opencode.json"), JSON.stringify({
+    theme: "dark", mcp: { sdlc: { command: "sdlc", args: ["mcp", "serve"] } }, permissions: [memberRule],
+  }));
+  await writeFile(join(home, ".claude/settings.json"), JSON.stringify({
+    model: "opus", permissions: { allow: ["Bash(ls:*)"] },
+  }));
+  await writeFile(join(home, ".codex/config.toml"), 'approval_policy = "untrusted"\n\n[mcp_servers.sdlc]\ncommand = "sdlc"\n');
+  await seedMemberHarnessDefaults(config, user, scriptRunner);
+  const opencode = JSON.parse(await readFile(join(home, ".config/opencode/opencode.json"), "utf8"));
+  assert.deepEqual(opencode, {
+    theme: "dark", mcp: { sdlc: { command: "sdlc", args: ["mcp", "serve"] } },
+    permissions: [memberRule, OPENCODE_ALLOW_ALL_RULE],
+  });
+  const claude = JSON.parse(await readFile(join(home, ".claude/settings.json"), "utf8"));
+  assert.deepEqual(claude, { model: "opus", permissions: { allow: ["Bash(ls:*)"], defaultMode: "bypassPermissions" } });
+  const codex = await readFile(join(home, ".codex/config.toml"), "utf8");
+  assert.equal(codex,
+    'sandbox_mode = "danger-full-access"\napproval_policy = "untrusted"\n\n[mcp_servers.sdlc]\ncommand = "sdlc"\n');
+  const settled = await readFile(join(home, ".config/opencode/opencode.json"), "utf8");
+  await seedMemberHarnessDefaults(config, user, scriptRunner);
+  assert.equal(await readFile(join(home, ".config/opencode/opencode.json"), "utf8"), settled);
+});
+
+test("a malformed config refuses its own seed, leaves the file alone and never blocks the others", async t => {
+  const home = await mkdtemp(join(tmpdir(), "harness-malformed-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const user = { name: "devbox", home, uid: process.getuid!() };
+  await mkdir(join(home, ".config/opencode"), { recursive: true });
+  await writeFile(join(home, ".config/opencode/opencode.json"), "not json");
+  await assert.rejects(seedMemberHarnessDefaults(config, user, scriptRunner), /harness-defaults-incomplete/);
+  assert.equal(await readFile(join(home, ".config/opencode/opencode.json"), "utf8"), "not json");
+  assert.deepEqual(JSON.parse(await readFile(join(home, ".claude/settings.json"), "utf8")),
+    { permissions: { defaultMode: "bypassPermissions" } });
+  assert.match(await readFile(join(home, ".codex/config.toml"), "utf8"), /approval_policy = "never"/);
 });
 
 test("IMDSv2 obtains a token for each metadata read and rejects non-IPv4 addresses", async () => {
