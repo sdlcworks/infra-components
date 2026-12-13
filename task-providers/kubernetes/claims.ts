@@ -474,6 +474,23 @@ export function registerKubernetesClaims(api: KubernetesClaimApi): void {
     const match = (state: any) => fixture.store.get(`${ingressRoutePath("tasks")}/${state.ingressRoute.name}`).spec.routes[0].match;
     expect(match(first.runState) !== match(second.runState) && first.runState!.service.name !== second.runState!.service.name, "hosts-equal");
   }));
+  api.test("route access denial rolls back the address", "address", () => withFixture({ forbid: (method, path) => method === "POST" && path.endsWith("/ingressroutes") }, async (fixture) => {
+    const account = await createLaunch(claimDependencies())(await launchContext(fixture, "run-route-denied"));
+    expect(account.outcome.kind === "refusal" && account.outcome.name === "kubernetes-access-denied", `outcome:${JSON.stringify(account.outcome)}`);
+    const names = objectNames("run-route-denied", digest(validKubernetesRelationship().configuration));
+    expect(((account.outcome as any).detail.rolledBack as string[]).includes(names.service), "service-not-rolled-back");
+    const residue = Array.from(fixture.store.values()).filter((object) => object.metadata.labels?.["sdlc.dev/task-run-id-digest"] === labelDigest(kubernetesRunIdDigest("run-route-denied")));
+    expect(residue.length === 0, `residue:${residue.map((object) => object.metadata.name).join(",")}`);
+  }));
+  api.test("foreign route under the run's name is refused, not adopted", "address", () => withFixture({}, async (fixture) => {
+    const context = await launchContext(fixture, "run-foreign");
+    const names = objectNames("run-foreign", context.allocationState!.configurationDigest); const key = `${ingressRoutePath("tasks")}/${names.ingressRoute}`;
+    fixture.store.set(key, { apiVersion: "traefik.io/v1alpha1", kind: "IngressRoute", metadata: { name: names.ingressRoute, namespace: "tasks", uid: "foreign-uid", resourceVersion: "1", labels: {}, annotations: {} }, spec: {} });
+    const account = await createLaunch(claimDependencies())(context);
+    expect(account.outcome.kind === "refusal" && account.outcome.name === "kubernetes-existing-object-conflict", `outcome:${JSON.stringify(account.outcome)}`);
+    expect(fixture.store.get(key)?.metadata.uid === "foreign-uid" && fixture.store.get(key).metadata.annotations["sdlc.dev/adopted-by"] === undefined, "foreign-touched");
+    expect(!fixture.store.has(`/api/v1/namespaces/tasks/services/${names.service}`), "service-residue");
+  }));
   api.test("observe folds status after pod is gone", "lifecycle", () => withFixture({ serverDefaults: true }, async (fixture) => {
     const { context } = await launched(fixture, "run-gone");
     const state = context.runState!;
