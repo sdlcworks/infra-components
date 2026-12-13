@@ -124,9 +124,11 @@ test("S3 lists every page from each cursor and writes testimony and pairing with
   assert.equal(calls[6].headers.get("if-none-match"), "*");
   assert.equal(calls[5].body, JSON.stringify(status));
   assert.equal(calls[6].body, "sealed bytes");
+  const signingDate = new Date().toISOString().slice(0, 10).replaceAll("-", "");
   for (const call of calls) {
-    assert.match(call.headers.get("authorization")!,
-      /^AWS4-HMAC-SHA256 Credential=AKID1\/20261211\/eu-west-1\/s3\/aws4_request, SignedHeaders=[a-z0-9;-]*host;[a-z0-9;-]*x-amz-security-token, Signature=[0-9a-f]{64}$/);
+    assert.match(call.headers.get("authorization")!, new RegExp(
+      "^AWS4-HMAC-SHA256 Credential=AKID1/" + signingDate +
+      "/eu-west-1/s3/aws4_request, SignedHeaders=[a-z0-9;-]*host;[a-z0-9;-]*x-amz-security-token, Signature=[0-9a-f]{64}$"));
     assert.equal(call.headers.get("x-amz-security-token"), "session-1");
     assert.equal(call.headers.get("x-amz-content-sha256"), createHash("sha256").update(call.body ?? "").digest("hex"));
   }
