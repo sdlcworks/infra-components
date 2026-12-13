@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -11,6 +11,7 @@ import { dispatch, type CommandContext } from "./commands.ts";
 import { generateEnvironmentKey } from "./pairing/seal.ts";
 import { parseCommand, SEAT_COORDINATE_PATTERN, type SeatCommand, type SeatWitness } from "./protocol.ts";
 import { SeatKeeper } from "./seat/keeper.ts";
+import { markWorkspace } from "./seat/materialize.ts";
 import { chooseModelSelection, seatBranchCommandId, seatLaunchCommandId, seatRuntimeCommandId, seatThreadId, type RpcSocket } from "./seat/register.ts";
 import { readSeatState, writeSeatState } from "./seat/state.ts";
 import { TestimonyState } from "./testimony.ts";
@@ -298,6 +299,38 @@ test("fresh placement fetches under the holder's principal and places the exact 
   } finally {
     await seat.cleanup();
   }
+});
+
+test("a seated placement carries a workspace marker naming the workspace and its branch", async () => {
+  const seat = await fixture();
+  try {
+    const witness = await seat.run();
+    assert.equal(witness.stage, "seated");
+    const marker = JSON.parse(await readFile(join(seat.placement, ".git", "sdlc-workspace.json"), "utf8"));
+    assert.deepEqual(marker, { workspaceId, branchName: title });
+    assert.equal(((await stat(join(seat.placement, ".git", "sdlc-workspace.json"))).mode & 0o777), 0o644);
+  } finally {
+    await seat.cleanup();
+  }
+});
+
+test("a detached placement's marker names the workspace alone and the writes stay per root", async () => {
+  const written: Array<{ placement: string; payload: unknown }> = [];
+  await markWorkspace(
+    {
+      home: "/home/devbox",
+      userScript: async (_script, args) => {
+        written.push({ placement: args[0], payload: JSON.parse(args[1]) });
+        return "";
+      },
+    },
+    { workspaceId, roots: [{ ...seatCommand().roots[0] }, { ...seatCommand().roots[0], path: "second" }] },
+    [title, null],
+  );
+  assert.deepEqual(written, [
+    { placement: join("/home/devbox/workspaces", workspaceId, "main/app"), payload: { workspaceId, branchName: title } },
+    { placement: join("/home/devbox/workspaces", workspaceId, "second"), payload: { workspaceId } },
+  ]);
 });
 
 test("registers the placement in T3 through an idle launch naming the checkout's branch", async () => {

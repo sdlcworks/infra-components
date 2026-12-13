@@ -71,6 +71,28 @@ if (operation === "stage") {
 }
 `;
 
+const WORKSPACE_MARKER = `
+const fs = require("node:fs");
+const { join } = require("node:path");
+const [placement, payload] = process.argv.slice(1);
+const target = join(placement, ".git");
+if (fs.lstatSync(target).isDirectory()) {
+  fs.writeFileSync(join(target, "sdlc-workspace.json"), payload + "\\n", { mode: 0o644 });
+}
+`;
+
+export async function markWorkspace(
+  machine: Pick<SeatMachine, "home" | "userScript">,
+  command: Pick<SeatCommand, "workspaceId" | "roots">,
+  branches: ReadonlyArray<string | null>,
+): Promise<void> {
+  for (const [index, root] of command.roots.entries()) {
+    const branch = branches[index] ?? null;
+    const payload = JSON.stringify({ workspaceId: command.workspaceId, ...(branch === null ? {} : { branchName: branch }) });
+    await machine.userScript(WORKSPACE_MARKER, [seatPlacement(machine.home, command.workspaceId, root.path), payload], STEP_TIMEOUT_MS);
+  }
+}
+
 export function seatPlacement(home: string, workspaceId: string, path: string): string {
   return join(home, SEAT_ROOT_DIRECTORY, workspaceId, ...path.split("/"));
 }

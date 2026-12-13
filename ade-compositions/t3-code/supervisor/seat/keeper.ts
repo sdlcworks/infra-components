@@ -1,6 +1,6 @@
 import { SEAT_STAGE_TIMEOUT_MS, type SeatCommand, type SeatStage, type SeatWitness } from "../protocol.ts";
 import { chooseWorkingBranch } from "./branch.ts";
-import { materialize, seatProjectRoot, type Materialized, type SeatMachine } from "./materialize.ts";
+import { markWorkspace, materialize, seatProjectRoot, type Materialized, type SeatMachine } from "./materialize.ts";
 import { register, type SeatEditor } from "./register.ts";
 import { readSeatState, writeSeatState, type SeatState } from "./state.ts";
 
@@ -93,6 +93,7 @@ export class SeatKeeper {
       await record("refused", { refusal: placed.refusal });
       return;
     }
+    await markWorkspace(machine, command, placed.branches).catch(() => report("seat-marker-unwritable"));
 
     let coordinate: string | null;
     try {
