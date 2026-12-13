@@ -317,10 +317,11 @@ async function main(): Promise<void> {
         },
         stopService: () => stopService(config, user, runExecutable).finally(() => codeHost.clear()),
         async startRelay(host) {
-          const server = await startCallbackRelay({
-            host, port: config.relayPort, targetUid: user.uid,
-            targetDir: user.name === "devbox" && user.home === "/home/devbox" ? CALLBACK_TARGET_DIR : join(user.home, ".sdlc/conveyed-callbacks"),
-          });
+          const targetDir = user.name === "devbox" && user.home === "/home/devbox"
+            ? CALLBACK_TARGET_DIR : join(user.home, ".sdlc/conveyed-callbacks");
+          await runAsUser(config, user, runExecutable, "/usr/bin/install", ["-d", "-m", "0700", targetDir], 30_000)
+            .catch(() => report("callback-target-unprepared"));
+          const server = await startCallbackRelay({ host, port: config.relayPort, targetUid: user.uid, targetDir });
           server.on("error", () => report("callback-relay-unavailable"));
           return () => new Promise((resolve, reject) => {
             server.close(error => error ? reject(error) : resolve());
