@@ -7,6 +7,7 @@ import type { KubernetesContext, KubernetesDependencies, KubernetesHandler } fro
 import { ownedBy, protectedMetadata, type ProtectedMetadata } from "./labels";
 import { carriageManifestFile, carriageModuleFile } from "./layout";
 import { objectNames } from "./names";
+import { ingressRoutePath, renderIngressRoute, renderService } from "./address";
 import { changedPointers, renderPod } from "./resources";
 import { commandLines, runnerCancelLine } from "./runner-protocol";
 import { emptyEnvironmentStatus, foldStatus, podTestimony } from "./status";
@@ -78,6 +79,8 @@ export function createLaunch(dependencies: KubernetesDependencies): KubernetesHa
       const serviceAccount = withDesiredDigest({ apiVersion: "v1", kind: "ServiceAccount", metadata: metadata(names.serviceAccount, "service-account"), automountServiceAccountToken: false });
       const role = withDesiredDigest({ apiVersion: "rbac.authorization.k8s.io/v1", kind: "Role", metadata: metadata(names.role, "role"), rules: [{ apiGroups: [""], resources: ["secrets"], resourceNames: [names.commandSecret, ...delivery.manifest.statusSecrets], verbs: ["get", "patch"] }] });
       const roleBinding = withDesiredDigest({ apiVersion: "rbac.authorization.k8s.io/v1", kind: "RoleBinding", metadata: metadata(names.roleBinding, "role-binding"), subjects: [{ kind: "ServiceAccount", name: names.serviceAccount, namespace }], roleRef: { apiGroup: "rbac.authorization.k8s.io", kind: "Role", name: names.role } });
+      const service = withDesiredDigest(renderService({ configuration: context.configuration, runId: context.runId, serviceName: names.service, metadata: metadata(names.service, "service") }));
+      const ingressRoute = withDesiredDigest(renderIngressRoute({ configuration: context.configuration, runId: context.runId, serviceName: names.service, metadata: metadata(names.ingressRoute, "ingress-route") }));
       const pod = withDesiredDigest(renderPod({ configuration: context.configuration, demand, runId: context.runId, configurationDigest, archiveSha256: program.archiveSha256, treeSha256: program.treeSha256, deliveryNames: deliveryObjects.map((item) => item.metadata.name), carriageSecretName: names.carriageSecret }));
       const secrets = apiPath(namespace, "secrets");
       const deliverySecrets: KubernetesObjectIdentity[] = []; for (const item of deliveryObjects) deliverySecrets.push(await ensureObject(client, secrets, item, owned("delivery"), created, context.actIdentity));
@@ -87,13 +90,15 @@ export function createLaunch(dependencies: KubernetesDependencies): KubernetesHa
       const serviceAccountIdentity = await ensureObject(client, apiPath(namespace, "serviceaccounts"), serviceAccount, owned("service-account"), created, context.actIdentity);
       const roleIdentity = await ensureObject(client, rbacPath(namespace, "roles"), role, owned("role"), created, context.actIdentity);
       const roleBindingIdentity = await ensureObject(client, rbacPath(namespace, "rolebindings"), roleBinding, owned("role-binding"), created, context.actIdentity);
+      const serviceIdentity = await ensureObject(client, apiPath(namespace, "services"), service, owned("service"), created, context.actIdentity);
+      const ingressRouteIdentity = await ensureObject(client, ingressRoutePath(namespace), ingressRoute, owned("ingress-route"), created, context.actIdentity);
       let admitted: any = null;
       try { admitted = (await client.request<any>({ method: "POST", path: apiPath(namespace, "pods"), query: { dryRun: "All", fieldManager: context.configuration.api.fieldManager }, body: pod, contentType: "application/json", expectedStatusCodes: [201] })).body; }
       catch (error) { if (!(error instanceof KubernetesClientError) || error.result.kind !== "refusal" || error.result.name !== "kubernetes-conflict") throw error; }
       if (admitted !== null) { const changes = changedPointers(pod, admitted); if (changes.length) return await refuse(taskProviderRefusal("kubernetes-admission-mutated-pod", { changedPointers: changes })); }
       const podIdentity = await ensureObject(client, apiPath(namespace, "pods"), pod, owned("pod"), created, context.actIdentity);
       const witnessed = await client.request<any>({ method: "GET", path: apiPath(namespace, "pods", names.pod), query: {}, body: null, contentType: null, expectedStatusCodes: [200] });
-      const runState: KubernetesRunState = { version: 1, runId: context.runId, configurationDigest, namespace, pod: { ...podIdentity, resourceVersion: witnessed.body.metadata.resourceVersion }, deliverySecrets, statusSecrets, carriageSecret, commandSecret, serviceAccount: serviceAccountIdentity, role: roleIdentity, roleBinding: roleBindingIdentity, runnerContainerName: context.configuration.runnerContainerName, lastStatusSequence: 0, lastCommandSequence: 0 };
+      const runState: KubernetesRunState = { version: 1, runId: context.runId, configurationDigest, namespace, pod: { ...podIdentity, resourceVersion: witnessed.body.metadata.resourceVersion }, deliverySecrets, statusSecrets, carriageSecret, commandSecret, serviceAccount: serviceAccountIdentity, role: roleIdentity, roleBinding: roleBindingIdentity, service: serviceIdentity, ingressRoute: ingressRouteIdentity, runnerContainerName: context.configuration.runnerContainerName, lastStatusSequence: 0, lastCommandSequence: 0 };
       return { ...account, runState, providerTestimony: podTestimony(witnessed.body, dependencies.now().toISOString(), podIdentity.uid), environmentStatus: emptyEnvironmentStatus(), outcome: { kind: "witnessed" } };
     } catch (error) { return await refuse(failure(error, "kubernetes-launch-failed")); }
   };

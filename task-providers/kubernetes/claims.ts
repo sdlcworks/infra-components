@@ -67,7 +67,7 @@ function observationDescriptor(id: string, trace: string, status: Record<string,
   const identity = (kind: string, name: string, uid: string) => ({ apiVersion: kind === "Role" || kind === "RoleBinding" ? "rbac.authorization.k8s.io/v1" : "v1", kind, name, uid, digest: "d".repeat(64) });
   const podIdentity = { ...identity("Pod", "scenario-pod", "pod-uid"), resourceVersion: "7" };
   const statusIdentity = identity("Secret", "scenario-status-0", "status-uid");
-  const runState = { version: 1, runId, configurationDigest, namespace: "tasks", pod: podIdentity, deliverySecrets: [], statusSecrets: [statusIdentity], carriageSecret: identity("Secret", "scenario-carriage", "carriage-uid"), commandSecret: identity("Secret", "scenario-command", "command-uid"), serviceAccount: identity("ServiceAccount", "scenario-service-account", "service-account-uid"), role: identity("Role", "scenario-role", "role-uid"), roleBinding: identity("RoleBinding", "scenario-role-binding", "role-binding-uid"), runnerContainerName: "runner", lastStatusSequence: 0, lastCommandSequence: 0 };
+  const runState = { version: 1, runId, configurationDigest, namespace: "tasks", pod: podIdentity, deliverySecrets: [], statusSecrets: [statusIdentity], carriageSecret: identity("Secret", "scenario-carriage", "carriage-uid"), commandSecret: identity("Secret", "scenario-command", "command-uid"), serviceAccount: identity("ServiceAccount", "scenario-service-account", "service-account-uid"), role: identity("Role", "scenario-role", "role-uid"), roleBinding: identity("RoleBinding", "scenario-role-binding", "role-binding-uid"), service: identity("Service", "scenario-service", "service-uid"), ingressRoute: { ...identity("IngressRoute", "scenario-route", "route-uid"), apiVersion: "traefik.io/v1alpha1" }, runnerContainerName: "runner", lastStatusSequence: 0, lastCommandSequence: 0 };
   const allocationState = { version: 1, configurationDigest, serverVersion: "v1.34.0", namespace: { name: "tasks", uid: "namespace-uid", resourceVersion: "1" }, podTemplateDigest };
   const demand = demandDocument(scenarioDemand(`kubernetes-${id}`, "01-observe", "observe", null));
   demand.allocationState = allocationState;
@@ -96,7 +96,7 @@ function cleanupDescriptor(id: string, act: "cancel" | "retire", partial: boolea
   const statusIdentity = identity("Secret", "scenario-status-0", "status-uid");
   const commandIdentity = identity("Secret", "scenario-command", "command-uid");
   const carriageIdentity = identity("Secret", "scenario-carriage", "carriage-uid");
-  const runState = { version: 1, runId, configurationDigest, namespace: "tasks", pod: { ...identity("Pod", "scenario-pod", "pod-uid"), resourceVersion: "7" }, deliverySecrets: [], statusSecrets: [statusIdentity], carriageSecret: carriageIdentity, commandSecret: commandIdentity, serviceAccount: identity("ServiceAccount", "scenario-service-account", "service-account-uid"), role: identity("Role", "scenario-role", "role-uid"), roleBinding: identity("RoleBinding", "scenario-role-binding", "role-binding-uid"), runnerContainerName: "runner", lastStatusSequence: 0, lastCommandSequence: 0 };
+  const runState = { version: 1, runId, configurationDigest, namespace: "tasks", pod: { ...identity("Pod", "scenario-pod", "pod-uid"), resourceVersion: "7" }, deliverySecrets: [], statusSecrets: [statusIdentity], carriageSecret: carriageIdentity, commandSecret: commandIdentity, serviceAccount: identity("ServiceAccount", "scenario-service-account", "service-account-uid"), role: identity("Role", "scenario-role", "role-uid"), roleBinding: identity("RoleBinding", "scenario-role-binding", "role-binding-uid"), service: identity("Service", "scenario-service", "service-uid"), ingressRoute: { ...identity("IngressRoute", "scenario-route", "route-uid"), apiVersion: "traefik.io/v1alpha1" }, runnerContainerName: "runner", lastStatusSequence: 0, lastCommandSequence: 0 };
   const demand = demandDocument(scenarioDemand(`kubernetes-${id}`, `01-${act}`, act, null));
   demand.allocationState = allocationState;
   demand.runState = runState;
@@ -323,6 +323,7 @@ export function registerKubernetesClaims(api: KubernetesClaimApi): void {
     const first = await createLaunch(claimDependencies())(context); const second = await createLaunch(claimDependencies())(context);
     expect(first.outcome.kind === "witnessed" && second.outcome.kind === "witnessed", `outcomes:${JSON.stringify([first.outcome, second.outcome])}`);
     expect(first.runState!.pod.uid === second.runState!.pod.uid && first.runState!.serviceAccount.uid === second.runState!.serviceAccount.uid, "identities-differ");
+    expect(first.runState!.service.uid === second.runState!.service.uid && first.runState!.ingressRoute.uid === second.runState!.ingressRoute.uid && fixture.store.get(`${ingressRoutePath("tasks")}/${first.runState!.ingressRoute.name}`).metadata.annotations["sdlc.dev/adopted-by"] === "run-twice-launch", "address-identities-differ");
   }));
   api.test("a second run gets disjoint objects", "admission", () => withFixture({}, async (fixture) => {
     const first = await createLaunch(claimDependencies())(await launchContext(fixture, "run-a")); const second = await createLaunch(claimDependencies())(await launchContext(fixture, "run-b"));
@@ -332,7 +333,7 @@ export function registerKubernetesClaims(api: KubernetesClaimApi): void {
   api.test("refused launch rolls back dependents", "admission", () => withFixture({ mutatePod: (pod) => ({ ...pod, spec: { ...pod.spec, dnsPolicy: "ClusterFirst" } }) }, async (fixture) => {
     const account = await createLaunch(claimDependencies())(await launchContext(fixture, "run-mutated"));
     expect(account.outcome.kind === "refusal" && account.outcome.name === "kubernetes-admission-mutated-pod" && (account.outcome.detail as any).changedPointers.includes("/spec/dnsPolicy"), `outcome:${JSON.stringify(account.outcome)}`);
-    const residue = Array.from(fixture.store.values()).filter((object) => ["Secret", "ServiceAccount", "Role", "RoleBinding"].includes(object.kind));
+    const residue = Array.from(fixture.store.values()).filter((object) => ["Secret", "ServiceAccount", "Role", "RoleBinding", "Service", "IngressRoute"].includes(object.kind));
     expect(residue.length === 0, `residue:${residue.map((object) => object.metadata.name).join(",")}`);
   }));
 
@@ -350,7 +351,7 @@ export function registerKubernetesClaims(api: KubernetesClaimApi): void {
       expect(refused.outcome.kind === "refusal" && refused.outcome.name === "kubernetes-server-error", `refused:${JSON.stringify(refused.outcome)}`);
       expect(converged.outcome.kind === "witnessed", `converged:${JSON.stringify(converged.outcome)}`);
       const state = converged.runState!;
-      const kept = [state.pod, ...state.deliverySecrets, state.carriageSecret, ...state.statusSecrets, state.commandSecret, state.serviceAccount, state.role, state.roleBinding];
+      const kept = [state.pod, ...state.deliverySecrets, state.carriageSecret, ...state.statusSecrets, state.commandSecret, state.serviceAccount, state.role, state.roleBinding, state.service, state.ingressRoute];
       const uids = new Set(Array.from(fixture.store.values()).map((object) => object.metadata.uid));
       const missing = kept.filter((item) => !uids.has(item.uid)).map((item) => item.name);
       expect(missing.length === 0, `survivor-objects-removed:${missing.join(",")}`);
@@ -454,6 +455,24 @@ export function registerKubernetesClaims(api: KubernetesClaimApi): void {
     const started = Date.now(); const account = await createCancel(claimDependencies())(context);
     expect(account.outcome.kind === "witnessed" && !fixture.store.has(fixturePodKey(context.runState!.pod.name)) && account.providerTestimony.kind === "witnessed" && account.providerTestimony.standing === "gone", `cancel:${JSON.stringify(account.outcome)}`);
     expect(Date.now() - started >= cancelSettleMilliseconds(context.configuration), "settlement-skipped");
+  }));
+  api.test("launch creates the address before pod admission", "address", () => withFixture({ serverDefaults: true }, async (fixture) => {
+    const { context, account } = await launched(fixture, "run-address");
+    const index = (predicate: (r: any) => boolean) => fixture.requests.findIndex(predicate);
+    const service = index((r) => r.method === "POST" && r.path.endsWith("/services")); const route = index((r) => r.method === "POST" && r.path.endsWith("/ingressroutes")); const dryRun = index((r) => r.method === "POST" && r.path.includes("/pods?") && r.path.includes("dryRun=All"));
+    expect(service >= 0 && route > service && dryRun > route, `order:${service},${route},${dryRun}`);
+    const state = account.runState!; const names = objectNames("run-address", state.configurationDigest);
+    const storedService = fixture.store.get(`/api/v1/namespaces/tasks/services/${names.service}`); const storedRoute = fixture.store.get(`${ingressRoutePath("tasks")}/${names.ingressRoute}`);
+    expect(storedService?.metadata.uid === state.service.uid && storedRoute?.metadata.uid === state.ingressRoute.uid, "identities");
+    expect(ownedBy(storedService, protectedMetadata({ runId: "run-address", configurationDigest: state.configurationDigest, archiveSha256: taskProgramDelivery(context.definition).archiveSha256, treeSha256: taskProgramDelivery(context.definition).treeSha256, role: "service" })), "service-owned");
+    expect(storedRoute.spec.routes[0].match === `Host(\`${machineHost("run-address", "machines.example.test")}\`)` && storedRoute.spec.routes[0].services[0].name === names.service, "route-targets-run");
+    const pod = fixture.store.get(fixturePodKey(state.pod.name));
+    expect(Object.entries(storedService.spec.selector).every(([key, value]) => pod.metadata.labels[key] === value), "selector-matches-pod");
+  }));
+  api.test("a second run gets a distinct machine host", "address", () => withFixture({}, async (fixture) => {
+    const first = await createLaunch(claimDependencies())(await launchContext(fixture, "run-host-a")); const second = await createLaunch(claimDependencies())(await launchContext(fixture, "run-host-b"));
+    const match = (state: any) => fixture.store.get(`${ingressRoutePath("tasks")}/${state.ingressRoute.name}`).spec.routes[0].match;
+    expect(match(first.runState) !== match(second.runState) && first.runState!.service.name !== second.runState!.service.name, "hosts-equal");
   }));
   api.test("observe folds status after pod is gone", "lifecycle", () => withFixture({ serverDefaults: true }, async (fixture) => {
     const { context } = await launched(fixture, "run-gone");
