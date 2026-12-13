@@ -23,7 +23,7 @@ import { SeatKeeper } from "./seat/keeper.ts";
 import { readOrchestration } from "./t3/orchestration.ts";
 import { deployPolicy, policyServed, recordPolicyServed } from "./t3/policy.ts";
 import {
-  configureAndStart, ensureInstalled, findUser, healthy, privateAddress, region, runAsUser,
+  configureAndStart, ensureInstalled, findUser, healthy, privateAddress, READINESS_TIMEOUT_SECONDS, region, runAsUser,
   runExecutable, runExecutableBytes, runT3, runUserScript, seedFoundingThread, startFoundingThread, stopService,
 } from "./t3/service.ts";
 import { TestimonyState } from "./testimony.ts";
@@ -75,6 +75,8 @@ export async function runSupervisor(config: SupervisorConfig, deps: SupervisorDe
   let mcpInstalled = false;
   let nextMcp = -Infinity;
   let mcpAttempt: Promise<void> | undefined;
+  let adeUnavailable = 0;
+  const ADE_UNAVAILABLE_TICKS = 2;
   let running = true;
   let publishing: Promise<void> = Promise.resolve();
   const ESTABLISH_RETRY_MILLISECONDS = 30_000;
@@ -115,6 +117,7 @@ export async function runSupervisor(config: SupervisorConfig, deps: SupervisorDe
           ...testimony.readiness, state: "ready", listen: { host, adePort: config.adePort, relayPort: config.relayPort },
         };
         idleness.setReady(true);
+        adeUnavailable = 0;
       }
     } catch (error) {
       sampleEpoch++;
@@ -165,6 +168,18 @@ export async function runSupervisor(config: SupervisorConfig, deps: SupervisorDe
     const instanceIds = testimony.cognition.instances.filter(instance => instance.status === "configured").map(instance => instance.instanceId);
     const usage = await deps.consumption.read(instanceIds).catch(() => ({ observability: "unavailable" as const, byInstance: {} }));
     if (!running || cancelling || paused || epoch !== sampleEpoch || host !== address || testimony.readiness.state !== "ready") return;
+    adeUnavailable = orchestration.reason === "t3-unavailable" ? adeUnavailable + 1 : 0;
+    if (adeUnavailable >= ADE_UNAVAILABLE_TICKS) {
+      adeUnavailable = 0;
+      sampleEpoch++;
+      testimony.readiness = { ...testimony.readiness, state: "degraded", listen: null };
+      idleness.setReady(false);
+      testimony.clearActivity();
+      nextEstablish = -Infinity;
+      deps.report("ade-unavailable");
+      await publish().catch(() => deps.report("testimony-unavailable"));
+      return;
+    }
     testimony.activity = { orchestration, terminal, harness, ...idleness.observe(observationTime, orchestration, terminal, harness) };
     testimony.restElection = idleness.election(observationTime);
     testimony.recordConsumption(usage, observationTime);
@@ -286,6 +301,12 @@ async function main(): Promise<void> {
         bootId, environmentKey, channel: createS3Channel(config, awsRegion),
         seeder: new ServiceEnvSeeder(config, user, runExecutable, async () => {
           await runAsUser(config, user, runExecutable, config.binSystemctl, ["--user", "restart", "t3code.service"], 90_000);
+          const address = await privateAddress(fetch);
+          const deadline = Date.now() + READINESS_TIMEOUT_SECONDS * 1000;
+          while (!await healthy(address, config.adePort, fetch)) {
+            if (Date.now() >= deadline) throw new Error("t3-readiness-timeout");
+            await wait(1000);
+          }
         }), codeHost, consumption: new UnavailableConsumption(),
         seats: testimony => new SeatKeeper({
           stateDir: STATE_DIR, environmentPublicKey: environmentKey.publicKey, now: Date.now,

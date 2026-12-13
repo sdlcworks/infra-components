@@ -313,6 +313,73 @@ test("the MCP install retries on a slow timer until the CLI session serves it an
   assert(attempts[1] - attempts[0] >= config.heartbeatSeconds * 1000);
 });
 
+test("two consecutive unavailable ADE polls degrade readiness and the supervisor re-establishes", async t => {
+  const root = await mkdtemp(join(tmpdir(), "reprobe-test-"));
+  t.after(() => rm(root, { force: true, recursive: true }));
+  const config = loadConfig({
+    SDLC_TASK_INPUT_PATH: "/fixture/input.json",
+    SUPERVISOR_T3_VERSION: "1.2.3",
+    SUPERVISOR_BIN_T3_ARCHIVE: "/fixture/t3.tar.gz",
+    SUPERVISOR_BIN_RUNUSER: "/fixture/runuser",
+    SUPERVISOR_BIN_SYSTEMCTL: "/fixture/systemctl",
+    SUPERVISOR_BIN_LOGINCTL: "/fixture/loginctl",
+    SUPERVISOR_BIN_TAR: "/fixture/tar",
+    SUPERVISOR_BIN_SYNC: "/fixture/sync",
+  }, () => '{"machine_key":"machine","rest_horizon_seconds":60}');
+  const idle: Signal = { state: "inactive", reason: "fixture-idle", lastActivityAt: null };
+  const down: Signal = { state: "unknown", reason: "t3-unavailable", lastActivityAt: null };
+  let now = Date.parse("2026-12-13T12:00:00.000Z");
+  let ticks = 0;
+  let serves = 0;
+  let reads = 0;
+  const reports: string[] = [];
+  const filesystem = createFilesystemChannel(root);
+  const writes: SupervisorTestimony[] = [];
+  const channel = {
+    ...filesystem,
+    async writeTestimony(testimony: SupervisorTestimony) {
+      writes.push(parseTestimony(testimony, writes.at(-1)?.sequence));
+      await filesystem.writeTestimony(testimony);
+    },
+  };
+  const writeCancel = async () => {
+    const path = join(root, commandKey("realization", 1));
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, JSON.stringify({ version: 1, commandId: "cancel", kind: "cancel", graceMilliseconds: 1000 }), { flag: "wx" });
+  };
+  await runSupervisor(config, {
+    bootId: "fixture-boot", environmentKey, channel,
+    seeder: new UndiscoveredSeeder(), consumption: new UnavailableConsumption(),
+    install: async () => {},
+    address: async () => "10.0.1.23",
+    serve: async () => {
+      serves++;
+      if (serves === 2) await writeCancel();
+    },
+    stopService: async () => {},
+    startRelay: async () => async () => {},
+    readOrchestration: async () => {
+      reads++;
+      return reads <= 3 ? down : idle;
+    },
+    observeTerminal: async () => idle,
+    observeHarness: async () => idle,
+    mint: async () => Buffer.alloc(0),
+    sync: async () => {},
+    startCancel: () => {},
+    now: () => now,
+    wait: async ms => { assert(++ticks < 80, "supervisor must settle the cancel"); now += ms; await new Promise(setImmediate); },
+    report: reason => reports.push(reason),
+  });
+  assert.equal(serves, 2);
+  const degradedAt = writes.findIndex(write => write.readiness.state === "degraded");
+  assert(degradedAt > 0);
+  assert(writes.slice(0, degradedAt).some(write => write.readiness.state === "ready"));
+  assert(writes.slice(degradedAt + 1).some(write => write.readiness.state === "ready"));
+  assert(reports.includes("ade-unavailable"));
+  assert(!reports.includes("testimony-unavailable"));
+});
+
 test("code-host commands replace and withdraw only the targeted Git credential", async t => {
   const directory = await mkdtemp(join(tmpdir(), "code-host-"));
   const home = await mkdtemp(join(tmpdir(), "code-host-home-"));
