@@ -504,5 +504,31 @@ export function registerKubernetesClaims(api: KubernetesClaimApi): void {
     const account = await createRetire(claimDependencies())(context);
     expect(account.outcome.kind === "witnessed" && account.runState === null && fixture.store.size === 0, `retire:${JSON.stringify((account.providerTestimony as any).native)}:${Array.from(fixture.store.keys()).join(",")}`);
   }));
+  api.test("cancel removes the machine address with the pod", "lifecycle", () => withFixture({ serverDefaults: true }, async (fixture) => {
+    const { context } = await launched(fixture, "run-cancel-address"); const state = context.runState!;
+    const first = await createCancel(claimDependencies())(context);
+    expect(first.outcome.kind === "witnessed" && !fixture.store.has(`/api/v1/namespaces/tasks/services/${state.service.name}`) && !fixture.store.has(`${ingressRoutePath("tasks")}/${state.ingressRoute.name}`), `cancel:${JSON.stringify(first.outcome)}`);
+    expect(fixture.store.has(fixtureSecretKey(state.statusSecrets[0]!.name)), "status-removed-at-cancel");
+    const second = await createCancel(claimDependencies())({ ...context, runState: first.runState, environmentStatus: first.environmentStatus });
+    expect(second.outcome.kind === "witnessed", `re-enacted:${JSON.stringify(second.outcome)}`);
+  }));
+  api.test("retire deletes the pod before the address objects", "lifecycle", () => withFixture({ serverDefaults: true }, async (fixture) => {
+    const { context } = await launched(fixture, "run-retire-order"); const start = fixture.requests.length;
+    const account = await createRetire(claimDependencies())(context);
+    const deletes = fixture.requests.slice(start).filter((r) => r.method === "DELETE").map((r) => r.path.split("/").slice(-2)[0]);
+    expect(account.runState === null && deletes[0] === "pods" && deletes[1] === "ingressroutes" && deletes[2] === "services" && fixture.store.size === 0, `deletes:${deletes.join(",")}`);
+  }));
+  api.test("attach announced by a conforming program is the route's address end to end", "lifecycle", () => withFixture({ serverDefaults: true }, async (fixture) => {
+    const runId = "e0fe281c-07a0-4592-8d2e-d3e350456285";
+    const { context } = await launched(fixture, runId); const state = context.runState!;
+    const host = fixture.store.get(`${ingressRoutePath("tasks")}/${state.ingressRoute.name}`).spec.routes[0].match.slice("Host(`".length, -"`)".length);
+    expect(host === "77c5300b60884165e81da21cdb7ccc35.machines.example.test", `host:${host}`);
+    fixture.store.get(fixtureSecretKey(state.statusSecrets[0]!.name)).data.payload = Buffer.from(frame(runId, 1, "entry-started") + frame(runId, 2, "output-emitted", { output_document: { attach: machineAddress(runId, "machines.example.test") } })).toString("base64");
+    const observed = await createObserve(claimDependencies())(context);
+    expect((observed.environmentStatus.emittedOutput?.document as any)?.attach === `https://${host}/`, `attach:${JSON.stringify(observed.environmentStatus.emittedOutput)}`);
+    const cancelled = await createCancel(claimDependencies())({ ...context, runState: observed.runState, environmentStatus: observed.environmentStatus });
+    const retired = await createRetire(claimDependencies())({ ...context, runState: cancelled.runState, environmentStatus: cancelled.environmentStatus });
+    expect(retired.runState === null && fixture.store.size === 0, `residue:${Array.from(fixture.store.keys()).join(",")}`);
+  }));
   registerCarriageClaims(api);
 }
