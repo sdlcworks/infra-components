@@ -97,7 +97,8 @@ async function placeExisting(dir: string, options: { origin?: string; at?: strin
 type EditorState = {
   projects: Array<Record<string, unknown>>; launches: Map<string, string>; branches: Map<string, string | null>; modes?: Map<string, string>;
 };
-const SERVED_POLICY = { organization: "SDLC Works", lockedSettings: ["defaultRuntimeMode"], limits: { maxRuntimeMode: "auto" } };
+const SERVED_POLICY = { organization: "SDLC Works", lockedSettings: ["defaultRuntimeMode"], limits: { maxRuntimeMode: "full-access" } };
+const AUTO_POLICY = { ...SERVED_POLICY, limits: { maxRuntimeMode: "auto" } };
 const MODE_RANK = ["approval-required", "auto-accept-edits", "auto", "full-access"];
 
 async function fixture(options: {
@@ -188,7 +189,8 @@ async function fixture(options: {
             if (request.tag === "server.getConfig") {
               value = {
                 providers: options.providers ?? [{ instanceId: "codex", enabled: true, status: "ready", models: [{ slug: "gpt-5", isDefault: true }] }],
-                settings: options.settings ?? (policy ? { defaultRuntimeMode: "auto" } : {}), ...(policy ? { managedPolicy: policy } : {}),
+                settings: options.settings ?? (policy ? { defaultRuntimeMode: (policy.limits as Record<string, unknown>).maxRuntimeMode ?? "full-access" } : {}),
+                ...(policy ? { managedPolicy: policy } : {}),
               };
             } else if (request.tag === "orchestration.getThreadProjection") {
               const threadId = request.payload.threadId;
@@ -209,7 +211,8 @@ async function fixture(options: {
               const known = editorState.launches.get(request.payload.commandId);
               const threadId = known ?? request.payload.threadId;
               if (options.launchRefusesAboveCeiling && known !== undefined &&
-                  MODE_RANK.indexOf(modes.get(threadId) ?? "full-access") > MODE_RANK.indexOf("auto")) return fail();
+                  MODE_RANK.indexOf(modes.get(threadId) ?? "full-access") >
+                    MODE_RANK.indexOf(String((policy?.limits as Record<string, unknown> | undefined)?.maxRuntimeMode ?? "full-access"))) return fail();
               editorState.launches.set(request.payload.commandId, threadId);
               if (known === undefined) editorState.branches.set(threadId, request.payload.workspaceStrategy.branch ?? null);
               if (!modes.has(threadId)) modes.set(threadId, request.payload.runtimeMode);
@@ -368,7 +371,7 @@ test("registers the placement in T3 through an idle launch naming the checkout's
     const launch = seat.requests[1].payload as Record<string, unknown>;
     assert.deepEqual(launch, {
       commandId: seatLaunchCommandId(seatId), threadId, projectId, title: "app",
-      modelSelection: { instanceId: "codex", model: "gpt-5" }, runtimeMode: "auto", interactionMode: "default",
+      modelSelection: { instanceId: "codex", model: "gpt-5" }, runtimeMode: "full-access", interactionMode: "default",
       workspaceStrategy: { type: "root", branch: title },
     });
     assert(!Object.hasOwn(launch, "initialMessage"));
@@ -742,8 +745,8 @@ test("a successor conduction on the retained disk re-proves the seat instead of 
   }
 });
 
-test("a seat is refused as editor-unready, with nothing launched, when the served policy sets no Auto ceiling", async () => {
-  for (const policy of [null, { ...SERVED_POLICY, limits: { maxRuntimeMode: "full-access" } }, { ...SERVED_POLICY, limits: {} }]) {
+test("a seat is refused as editor-unready, with nothing launched, when the served policy declares no ceiling", async () => {
+  for (const policy of [null, { ...SERVED_POLICY, limits: { maxRuntimeMode: "unbounded" } }, { ...SERVED_POLICY, limits: {} }]) {
     const seat = await fixture({ policy });
     try {
       const witness = await seat.run();
@@ -757,7 +760,7 @@ test("a seat is refused as editor-unready, with nothing launched, when the serve
 });
 
 test("a fresh seat launches at the ceiling even when the editor default would be broader", async () => {
-  const seat = await fixture({ settings: { defaultRuntimeMode: "full-access" } });
+  const seat = await fixture({ policy: AUTO_POLICY, settings: { defaultRuntimeMode: "full-access" } });
   try {
     assert.equal((await seat.run()).stage, "seated");
     assert.equal((seat.requests[1].payload as Record<string, unknown>).runtimeMode, "auto");
@@ -775,11 +778,12 @@ test("a fresh seat launches at the ceiling even when the editor default would be
   }
 });
 
-test("an existing full-access seat thread is lowered to Auto once and keeps its coordinate", async () => {
+test("an existing thread above a stricter served ceiling is lowered once and keeps its coordinate", async () => {
   for (const launchRefusesAboveCeiling of [false, true]) {
     const threadId = seatThreadId(seatId);
     const seat = await fixture({
       launchRefusesAboveCeiling,
+      policy: AUTO_POLICY,
       editorState: {
         projects: [], launches: new Map([[seatLaunchCommandId(seatId), threadId]]), branches: new Map([[threadId, title]]),
         modes: new Map([[threadId, "full-access"]]),
@@ -806,10 +810,11 @@ test("an existing full-access seat thread is lowered to Auto once and keeps its 
   }
 });
 
-test("a seat whose full-access thread cannot be lowered is refused and reported", async () => {
+test("a seat whose thread cannot be lowered under a stricter ceiling is refused and reported", async () => {
   const threadId = seatThreadId(seatId);
   const seat = await fixture({
     lowerFails: true,
+    policy: AUTO_POLICY,
     editorState: {
       projects: [], launches: new Map([[seatLaunchCommandId(seatId), threadId]]), branches: new Map([[threadId, title]]),
       modes: new Map([[threadId, "full-access"]]),

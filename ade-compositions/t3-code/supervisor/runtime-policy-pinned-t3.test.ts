@@ -260,7 +260,7 @@ test("a seat thread and a member thread created full-access before the policy ex
   assert.equal(await threadMode(memberThread), "full-access");
 });
 
-test("the supervisor's policy passes the pinned checker and the restarted editor serves the Auto ceiling", { skip }, async () => {
+test("the supervisor's policy passes the pinned checker and the restarted editor serves the full-access ceiling", { skip }, async () => {
   const checked: string[] = [];
   await deployPolicy({ check: async staged => { checked.push(await t3(["policy", "check", staged])); } });
   assert.equal(await readFile(MANAGED_POLICY_PATH, "utf8"), renderPolicy());
@@ -271,15 +271,15 @@ test("the supervisor's policy passes the pinned checker and the restarted editor
   try {
     const config = await session.call("server.getConfig", {}) as { value: { settings: Record<string, unknown>; managedPolicy?: Record<string, unknown> } };
     report("managed", { check: checked.join("").trim().slice(0, 300), show: shown.trim().slice(0, 400), defaultRuntimeMode: config.value.settings.defaultRuntimeMode, managedPolicy: config.value.managedPolicy });
-    assert.equal(config.value.settings.defaultRuntimeMode, "auto");
-    assert.equal((config.value.managedPolicy?.limits as Record<string, unknown>)?.maxRuntimeMode, "auto");
+    assert.equal(config.value.settings.defaultRuntimeMode, "full-access");
+    assert.equal((config.value.managedPolicy?.limits as Record<string, unknown>)?.maxRuntimeMode, "full-access");
     assert.match(shown, /loaded this policy/);
   } finally {
     session.close();
   }
 });
 
-test("a fresh seat lands in Auto and an existing full-access seat is lowered to Auto at the same coordinate", { skip }, async () => {
+test("a fresh seat lands in full access and an existing full-access seat keeps its mode and coordinate", { skip }, async () => {
   const fresh = await seat("fresh", freshSeat, 1);
   assert.equal(fresh.witness.stage, "seated", JSON.stringify(fresh));
   const reseated = await seat("existing", existingSeat, 2);
@@ -291,42 +291,34 @@ test("a fresh seat lands in Auto and an existing full-access seat is lowered to 
     member: await threadMode(memberThread),
   };
   report("seated-under-policy", evidence);
-  assert.equal(evidence.fresh.mode, "auto");
-  assert.equal(evidence.existing.mode, "auto");
+  assert.equal(evidence.fresh.mode, "full-access");
+  assert.equal(evidence.existing.mode, "full-access");
   assert(reseated.witness.coordinate?.endsWith("/" + seatThreadId(existingSeat)));
   assert.equal(evidence.member, "full-access");
   const again = await seat("existing", existingSeat, 3);
   assert.equal(again.witness.coordinate, existingCoordinate);
 });
 
-test("member escalation above Auto is refused by the editor, and a legacy full-access thread cannot run until lowered", { skip }, async () => {
+test("a member holds full access under the policy and may still lower a thread by choice", { skip }, async () => {
   const member = await rpc(["orchestration:read", "orchestration:operate", "filesystem:read", "filesystem:write"]);
   try {
     const raise = await member.call("orchestration.dispatchCommand", {
       type: "thread.runtime-mode.set", commandId: "raise-" + randomUUID(), threadId: seatThreadId(freshSeat), runtimeMode: "full-access",
     });
-    const turn = await member.call("orchestration.dispatchCommand", {
-      type: "message.dispatch", createdBy: "user", creationSource: "web", commandId: "turn-" + randomUUID(), threadId: memberThread,
-      messageId: randomUUID(), text: "run the tests", attachments: [], dispatchMode: { type: "start_immediately" },
-    });
-    const settings = await member.call("server.updateSettings", { patch: { defaultRuntimeMode: "full-access" } });
     const evidence = {
-      raise: { tag: raise._tag, cause: cause(raise) }, turn: { tag: turn._tag, cause: cause(turn) }, settings: { tag: settings._tag, cause: cause(settings) },
+      raise: { tag: raise._tag, cause: cause(raise) },
       freshMode: await threadMode(seatThreadId(freshSeat)), memberMode: await threadMode(memberThread),
     };
-    report("escalation", evidence);
-    assert.equal(raise._tag, "Failure");
-    assert.match(evidence.raise.cause, /limits threads to Auto/);
-    assert.equal(turn._tag, "Failure");
-    assert.match(evidence.turn.cause, /limits threads to Auto/);
-    assert.equal(settings._tag, "Failure");
-    assert.equal(evidence.freshMode, "auto");
+    report("full-access-standing", evidence);
+    assert.equal(raise._tag, "Success", cause(raise));
+    assert.equal(evidence.freshMode, "full-access");
     assert.equal(evidence.memberMode, "full-access");
     const lowered = await member.call("orchestration.dispatchCommand", {
       type: "thread.runtime-mode.set", commandId: "lower-" + randomUUID(), threadId: memberThread, runtimeMode: "auto",
     });
     report("member-lowers", { tag: lowered._tag, cause: cause(lowered), mode: await threadMode(memberThread) });
     assert.equal(lowered._tag, "Success");
+    assert.equal(await threadMode(memberThread), "auto");
   } finally {
     member.close();
   }
