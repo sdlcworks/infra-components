@@ -264,6 +264,55 @@ test("a pairing acknowledgement is published at once while a slow activity sampl
   assert.equal(writes.at(-1)!.testimony.acknowledgements.at(-1)?.commandId, "cancel");
 });
 
+test("the MCP install retries on a slow timer until the CLI session serves it and never blocks intake", async t => {
+  const root = await mkdtemp(join(tmpdir(), "mcp-install-test-"));
+  t.after(() => rm(root, { force: true, recursive: true }));
+  const config = loadConfig({
+    SDLC_TASK_INPUT_PATH: "/fixture/input.json",
+    SUPERVISOR_T3_VERSION: "1.2.3",
+    SUPERVISOR_BIN_T3_ARCHIVE: "/fixture/t3.tar.gz",
+    SUPERVISOR_BIN_RUNUSER: "/fixture/runuser",
+    SUPERVISOR_BIN_SYSTEMCTL: "/fixture/systemctl",
+    SUPERVISOR_BIN_LOGINCTL: "/fixture/loginctl",
+    SUPERVISOR_BIN_TAR: "/fixture/tar",
+    SUPERVISOR_BIN_SYNC: "/fixture/sync",
+  }, () => '{"machine_key":"machine","rest_horizon_seconds":60}');
+  const idle: Signal = { state: "inactive", reason: "fixture-idle", lastActivityAt: null };
+  let now = Date.parse("2026-12-13T12:00:00.000Z");
+  let ticks = 0;
+  const attempts: number[] = [];
+  const writeCommand = async (sequence: number, command: object) => {
+    const path = join(root, commandKey("realization", sequence));
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, JSON.stringify(command), { flag: "wx" });
+  };
+  await runSupervisor(config, {
+    bootId: "fixture-boot", environmentKey, channel: createFilesystemChannel(root),
+    seeder: new UndiscoveredSeeder(), consumption: new UnavailableConsumption(),
+    install: async () => {},
+    async installMcp() {
+      attempts.push(now);
+      if (attempts.length === 1) throw new Error("supervisor-executable-failed");
+      await writeCommand(1, { version: 1, commandId: "cancel", kind: "cancel", graceMilliseconds: 1000 });
+    },
+    address: async () => "10.0.1.23",
+    serve: async () => {},
+    stopService: async () => {},
+    startRelay: async () => async () => {},
+    readOrchestration: async () => idle,
+    observeTerminal: async () => idle,
+    observeHarness: async () => idle,
+    mint: async () => Buffer.alloc(0),
+    sync: async () => {},
+    startCancel: () => {},
+    now: () => now,
+    wait: async ms => { assert(++ticks < 60, "supervisor must settle the cancel"); now += ms; await new Promise(setImmediate); },
+    report: reason => assert.fail(reason),
+  });
+  assert.equal(attempts.length, 2);
+  assert(attempts[1] - attempts[0] >= config.heartbeatSeconds * 1000);
+});
+
 test("code-host commands replace and withdraw only the targeted Git credential", async t => {
   const directory = await mkdtemp(join(tmpdir(), "code-host-"));
   const home = await mkdtemp(join(tmpdir(), "code-host-home-"));

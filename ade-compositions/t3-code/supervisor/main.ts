@@ -39,6 +39,7 @@ type SupervisorDependencies = {
   seats?: (testimony: TestimonyState) => Pick<SeatKeeper, "accept">;
   consumption: ConsumptionReader;
   install: () => Promise<void>;
+  installMcp?: () => Promise<void>;
   address: () => Promise<string>;
   serve: (host: string) => Promise<void>;
   stopService: () => Promise<void>;
@@ -71,6 +72,9 @@ export async function runSupervisor(config: SupervisorConfig, deps: SupervisorDe
   let nextEstablish = -Infinity;
   let sampling: Promise<void> | undefined;
   let sampleEpoch = 0;
+  let mcpInstalled = false;
+  let nextMcp = -Infinity;
+  let mcpAttempt: Promise<void> | undefined;
   let running = true;
   let publishing: Promise<void> = Promise.resolve();
   const ESTABLISH_RETRY_MILLISECONDS = 30_000;
@@ -224,6 +228,11 @@ export async function runSupervisor(config: SupervisorConfig, deps: SupervisorDe
       if (!sampling && !paused && host !== null && testimony.readiness.state === "ready" && now() >= nextSample) {
         startSample(host);
       }
+      if (deps.installMcp && !mcpInstalled && !mcpAttempt && !paused && testimony.readiness.state === "ready" && now() >= nextMcp) {
+        mcpAttempt = deps.installMcp()
+          .then(() => { mcpInstalled = true; }, () => { nextMcp = now() + config.heartbeatSeconds * 1000; })
+          .finally(() => { mcpAttempt = undefined; });
+      }
       try {
         await publish(false);
       } catch {
@@ -300,7 +309,10 @@ async function main(): Promise<void> {
             socket: url => new WebSocket(url),
           },
         }),
-        install: () => ensureInstalled(config, user, { run: runExecutable }),
+        install: async () => { await ensureInstalled(config, user, { run: runExecutable }); },
+        installMcp: async () => {
+          await runAsUser(config, user, runExecutable, "/usr/bin/env", ["sdlc", "mcp", "install", "--harness", "all"], 120_000);
+        },
         address: () => privateAddress(fetch),
         async serve(host) {
           const policy = await deployPolicy({
