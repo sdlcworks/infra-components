@@ -24,7 +24,8 @@ import { readOrchestration } from "./t3/orchestration.ts";
 import { deployPolicy, policyServed, recordPolicyServed } from "./t3/policy.ts";
 import {
   configureAndStart, ensureInstalled, findUser, healthy, privateAddress, region, runAsUser, runExecutable,
-  runExecutableBytes, runT3, runUserScript, seedFoundingThread, seedMemberHarnessDefaults, startFoundingThread, stopService,
+  runExecutableBytes, runT3, runUserScript, seedFoundingThread, seedMemberHarnessDefaults, seedPreviewKnowledge,
+  startFoundingThread, stopService,
 } from "./t3/service.ts";
 import { TestimonyState } from "./testimony.ts";
 
@@ -303,6 +304,7 @@ async function main(): Promise<void> {
         install: async () => {
           await ensureInstalled(config, user, { run: runExecutable });
           await seedMemberHarnessDefaults(config, user, runExecutable).catch(() => report("harness-defaults-unseeded"));
+          await seedPreviewKnowledge(config, user, runExecutable).catch(() => report("preview-knowledge-unseeded"));
         },
         address: () => privateAddress(fetch),
         async serve(host) {

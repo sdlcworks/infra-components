@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { isIPv4 } from "node:net";
@@ -257,6 +258,83 @@ export async function seedMemberHarnessDefaults(config: SupervisorConfig, user: 
   ]).then(settled => {
     if (settled.some(outcome => outcome.status === "rejected")) throw new Error("harness-defaults-incomplete");
   });
+}
+
+const MARK_SECTION = `
+const fs = require("node:fs");
+const { dirname, join } = require("node:path");
+const [path, begin, end, section] = process.argv.slice(1);
+let current = "";
+try {
+  current = fs.readFileSync(path, "utf8");
+} catch (error) {
+  if (error.code !== "ENOENT") throw error;
+}
+const block = begin + "\\n" + section + "\\n" + end + "\\n";
+const from = current.indexOf(begin);
+const to = current.indexOf(end);
+let next;
+if (from !== -1 && to !== -1 && to >= from) {
+  next = current.slice(0, from) + block + current.slice(to + end.length).replace(/^[^\\n]*\\n?/, "");
+} else {
+  next = current === "" ? block : current.replace(/\\n?$/, "\\n\\n") + block;
+}
+if (next !== current) {
+  const directory = dirname(path);
+  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const staging = fs.mkdtempSync(join(directory, ".marked-section-"));
+  try {
+    const temporary = join(staging, "doc");
+    fs.writeFileSync(temporary, next, { mode: 0o644, flag: "wx" });
+    fs.renameSync(temporary, path);
+  } finally {
+    fs.rmSync(staging, { recursive: true, force: true });
+  }
+}
+`;
+
+const MACHINE_LABEL_BASE32 = "abcdefghijklmnopqrstuvwxyz234567";
+
+export function machineLabel(machineKey: string): string {
+  const digest = createHash("sha256").update("machine-name\0" + machineKey).digest();
+  let encoded = "m-";
+  let bits = 0;
+  let remaining = 0;
+  for (const byte of digest) {
+    bits = (bits << 8) | byte;
+    remaining += 8;
+    while (remaining >= 5) {
+      remaining -= 5;
+      encoded += MACHINE_LABEL_BASE32[(bits >>> remaining) & 31];
+      if (encoded.length === 20) return encoded;
+    }
+  }
+  return encoded;
+}
+
+export const PREVIEW_SECTION_BEGIN = "<!-- sdlc:preview-addresses:begin -->";
+export const PREVIEW_SECTION_END = "<!-- sdlc:preview-addresses:end -->";
+
+export function renderPreviewSection(label: string, domain: string): string {
+  const address = (port: string) => "https://" + port + "-" + label + "." + domain;
+  return [
+    "## Preview addresses",
+    "",
+    "Any server you start on this machine is reachable from the outside at",
+    address("<port>") + " as long as it binds 0.0.0.0, not just localhost.",
+    "When you start a dev server on a port, tell the user it is live at that",
+    "address. Example: port 3000 -> " + address("3000") + ".",
+  ].join("\n");
+}
+
+export async function seedPreviewKnowledge(config: SupervisorConfig, user: DevboxUser, run: Runner): Promise<void> {
+  const section = renderPreviewSection(machineLabel(config.machineKey), config.machineDomain);
+  const outcomes = await Promise.allSettled([
+    join(user.home, ".claude/CLAUDE.md"),
+    join(user.home, ".config/opencode/AGENTS.md"),
+    join(user.home, ".codex/AGENTS.md"),
+  ].map(path => runUserScript(config, user, run, MARK_SECTION, [path, PREVIEW_SECTION_BEGIN, PREVIEW_SECTION_END, section], 30_000)));
+  if (outcomes.some(outcome => outcome.status === "rejected")) throw new Error("preview-knowledge-incomplete");
 }
 
 export function renderServiceEnv(existing: string, privateIpv4: string, port: number): string {

@@ -18,6 +18,7 @@ export const STATE_DIR = "/var/lib/ade-supervisor";
 export const TERMINAL_VALIDATED_FILE = STATE_DIR + "/terminal-input-validated";
 export const CALLBACK_PATH = "/.sdlcworks/callback";
 export const CALLBACK_TARGET_DIR = "/home/devbox/.sdlc/conveyed-callbacks";
+export const DEFAULT_MACHINE_DOMAIN = "m.qa.sdlc.works";
 
 export type SupervisorConfig = {
   machineKey: string;
@@ -25,6 +26,7 @@ export type SupervisorConfig = {
   adePort: number;
   relayPort: number;
   deliveryPath: string;
+  machineDomain: string;
   heartbeatSeconds: number;
   activityPollSeconds: number;
   devboxUser: string;
@@ -51,7 +53,7 @@ export class ConfigError extends Error {
 }
 
 const INPUT_FIELDS = new Set([
-  "machine_key", "rest_horizon_seconds", "ade_port", "relay_port", "delivery_path",
+  "machine_key", "rest_horizon_seconds", "ade_port", "relay_port", "delivery_path", "machine_domain",
   "heartbeat_seconds", "activity_poll_seconds", "devbox_user", "founding_brief", "PROVIDED_COGNITION_FACET",
 ]);
 
@@ -91,6 +93,10 @@ export function loadConfig(env: Record<string, string | undefined>, readFile: (p
   if (typeof devboxUser !== "string" || !/^[a-z_][a-z0-9_-]{0,31}$/.test(devboxUser)) {
     throw new ConfigError("config-invalid:devbox_user");
   }
+  const machineDomain = value("machine_domain", DEFAULT_MACHINE_DOMAIN);
+  if (typeof machineDomain !== "string" || !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/.test(machineDomain)) {
+    throw new ConfigError("config-invalid:machine_domain");
+  }
   const foundingBrief = value("founding_brief");
   if (foundingBrief !== undefined && typeof foundingBrief !== "string") {
     throw new ConfigError("config-invalid:founding_brief");
@@ -117,6 +123,7 @@ export function loadConfig(env: Record<string, string | undefined>, readFile: (p
     adePort,
     relayPort,
     deliveryPath: absolute(value("delivery_path", DEFAULT_DELIVERY_PATH), "delivery_path"),
+    machineDomain,
     heartbeatSeconds: numeric("heartbeat_seconds", DEFAULT_HEARTBEAT_SECONDS),
     activityPollSeconds: numeric("activity_poll_seconds", DEFAULT_ACTIVITY_POLL_SECONDS),
     devboxUser,

@@ -16,6 +16,7 @@
     "ade_port": {"type": "integer", "required": false, "default": 6768},
     "relay_port": {"type": "integer", "required": false, "default": 6769},
     "delivery_path": {"type": "string", "required": false, "default": "/var/lib/sdlc-task/delivery.json"},
+    "machine_domain": {"type": "string", "required": false, "default": "m.qa.sdlc.works"},
     "heartbeat_seconds": {"type": "integer", "required": false, "default": 30},
     "activity_poll_seconds": {"type": "integer", "required": false, "default": 15},
     "devbox_user": {"type": "string", "required": false, "default": "devbox"},

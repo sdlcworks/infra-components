@@ -31,6 +31,14 @@ test("configuration reads ordinary task inputs and applies the composition defau
   assert.equal(Object.hasOwn(config, "foundingBrief"), false);
 });
 
+test("the machine domain defaults from the composition and accepts only a plain hostname", () => {
+  assert.equal(loadConfig(env, () => JSON.stringify(input)).machineDomain, "m.qa.sdlc.works");
+  assert.equal(loadConfig(env, () => JSON.stringify({ ...input, machine_domain: "m.sdlc.works" })).machineDomain, "m.sdlc.works");
+  for (const bad of ["", "UPPER.example", "https://m.qa.sdlc.works", "name", "a..b", 7]) {
+    assert.throws(() => loadConfig(env, () => JSON.stringify({ ...input, machine_domain: bad })), /config-invalid:machine_domain/);
+  }
+});
+
 test("configuration preserves a founding brief as ordinary Markdown", () => {
   const brief = "# Founding brief\n\n- First step\n";
   const config = loadConfig(env, () => JSON.stringify({ ...input, founding_brief: brief }));

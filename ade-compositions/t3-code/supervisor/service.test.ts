@@ -7,8 +7,9 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { SupervisorConfig } from "./config.ts";
 import {
-  configureAndStart, ensureInstalled, OPENCODE_ALLOW_ALL_RULE, privateAddress, region, renderServiceEnv, runExecutable,
-  seedFoundingThread, seedMemberHarnessDefaults, startFoundingThread, type Runner,
+  configureAndStart, ensureInstalled, machineLabel, OPENCODE_ALLOW_ALL_RULE, privateAddress, region, renderPreviewSection,
+  renderServiceEnv, runExecutable, seedFoundingThread, seedMemberHarnessDefaults, seedPreviewKnowledge, startFoundingThread,
+  PREVIEW_SECTION_BEGIN, PREVIEW_SECTION_END, type Runner,
 } from "./t3/service.ts";
 
 const config = {
@@ -182,6 +183,44 @@ test("a malformed config refuses its own seed, leaves the file alone and never b
   assert.deepEqual(JSON.parse(await readFile(join(home, ".claude/settings.json"), "utf8")),
     { permissions: { defaultMode: "bypassPermissions" } });
   assert.match(await readFile(join(home, ".codex/config.toml"), "utf8"), /approval_policy = "never"/);
+});
+
+test("preview knowledge lands in each agent instruction file under the machine's own label", async t => {
+  const home = await mkdtemp(join(tmpdir(), "preview-knowledge-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const user = { name: "devbox", home, uid: process.getuid!() };
+  const seeded = { ...config, machineKey: "machine", machineDomain: "m.qa.sdlc.works" } as SupervisorConfig;
+  await seedPreviewKnowledge(seeded, user, scriptRunner);
+  const label = machineLabel("machine");
+  assert.match(label, /^m-[a-z2-7]{18}$/);
+  for (const path of [".claude/CLAUDE.md", ".config/opencode/AGENTS.md", ".codex/AGENTS.md"]) {
+    const text = await readFile(join(home, path), "utf8");
+    assert(text.includes(PREVIEW_SECTION_BEGIN) && text.includes(PREVIEW_SECTION_END));
+    assert(text.includes("https://3000-" + label + ".m.qa.sdlc.works"));
+    assert(text.includes("https://<port>-" + label + ".m.qa.sdlc.works"));
+    assert.equal((await stat(join(home, path))).mode & 0o777, 0o644);
+  }
+});
+
+test("the preview section replaces itself on re-seed and keeps the member's own notes", async t => {
+  const home = await mkdtemp(join(tmpdir(), "preview-reseed-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const user = { name: "devbox", home, uid: process.getuid!() };
+  await mkdir(join(home, ".claude"), { recursive: true });
+  const notes = "# My machine\n\nmember notes stay\n";
+  await writeFile(join(home, ".claude/CLAUDE.md"),
+    notes + "\n" + PREVIEW_SECTION_BEGIN + "\nstale section\n" + PREVIEW_SECTION_END + "\n\n## After\n\nkept too\n");
+  const seeded = { ...config, machineKey: "machine", machineDomain: "m.qa.sdlc.works" } as SupervisorConfig;
+  await seedPreviewKnowledge(seeded, user, scriptRunner);
+  const text = await readFile(join(home, ".claude/CLAUDE.md"), "utf8");
+  assert(text.startsWith(notes));
+  assert(text.includes("## After\n\nkept too\n"));
+  assert(!text.includes("stale section"));
+  assert(text.includes(renderPreviewSection(machineLabel("machine"), "m.qa.sdlc.works")));
+  const settled = text;
+  await seedPreviewKnowledge(seeded, user, scriptRunner);
+  assert.equal(await readFile(join(home, ".claude/CLAUDE.md"), "utf8"), settled);
+  assert.equal((text.match(/## Preview addresses/g) ?? []).length, 1);
 });
 
 test("IMDSv2 obtains a token for each metadata read and rejects non-IPv4 addresses", async () => {
