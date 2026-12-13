@@ -63,10 +63,12 @@ test("an upgrade wake reports upgrading until the successor is ready", () => {
   assert.equal(presence()?.wakingProgress, "upgrading");
 
   view.machines[key].testimony = testimony();
+  view.machines[key].testimonyAgeSeconds = 0;
   assert.equal(presence()?.wakingProgress, "ready");
 
   view.state.presence[key] = decide(view).find(action => action.kind === "PublishPresence")!.presence;
   view.machines[key].testimony = null;
+  view.machines[key].testimonyAgeSeconds = null;
   successor.state = "suspended";
   view.state.presence[key] = decide(view).find(action => action.kind === "PublishPresence")!.presence;
   successor.state = "executing";
@@ -91,6 +93,7 @@ test("a plain resume of an upgrade-born span never reads as upgrading across tic
   successor.state = "executing";
   for (let index = 0; index < 4; index += 1) assert.equal(tick().wakingProgress, "booting");
   view.machines[key].testimony = testimony();
+  view.machines[key].testimonyAgeSeconds = 0;
   assert.equal(tick().wakingProgress, "ready");
 });
 
@@ -109,5 +112,6 @@ test("the successor's first wake stays upgrading across ticks until ready", () =
   assert.equal(tick().wakingProgress, "upgrading");
   assert.equal(tick().wakingProgress, "upgrading");
   view.machines[key].testimony = testimony();
+  view.machines[key].testimonyAgeSeconds = 0;
   assert.equal(tick().wakingProgress, "ready");
 });

@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { parseRegistration } from "../../access-broker/src/machines.ts";
 import { BrokerHttpRegistrar } from "../src/adapters/broker-http.ts";
 import { converge, readWorld } from "../src/converge.ts";
-import { REGISTRATION_RETAIN_SECONDS } from "../src/constants.ts";
+import { READY_WITNESS_SECONDS, REGISTRATION_RETAIN_SECONDS } from "../src/constants.ts";
 import { act, at, fakes, identity, key, listen, now, span, testimony, world } from "./fakes.ts";
 
 test("registration standing follows custody and readiness and passes the actual broker parser", async () => {
@@ -25,6 +25,19 @@ test("registration standing follows custody and readiness and passes the actual 
       epoch: 1, admittedPrincipalIds: ["principal"], standing, private: listen,
     });
   }
+});
+
+test("testimony older than three missed heartbeats stops reading as running and shows booting", async () => {
+  const view = world({}, { spans: [span("executing")], testimony: testimony(), testimonyAgeSeconds: READY_WITNESS_SECONDS });
+  const fixture = fakes(view);
+  await converge(fixture.ports, view);
+  assert.deepEqual(fixture.published.map(item => [item.standing, item.wakingProgress]), [["running", "ready"]]);
+  view.machines[key].testimonyAgeSeconds = READY_WITNESS_SECONDS + 1;
+  await converge(fixture.ports, view);
+  assert.deepEqual(fixture.published.map(item => [item.standing, item.wakingProgress]), [
+    ["running", "ready"], ["waking", "booting"],
+  ]);
+  assert.equal(fixture.registrations.at(-1)?.standing, "waking");
 });
 
 test("every tick republishes registration, retains the last address and deduplicates presence", async () => {

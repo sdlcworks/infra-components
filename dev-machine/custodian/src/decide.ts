@@ -2,7 +2,7 @@ import { SUPERVISOR_PROTOCOL_VERSION } from "../../../ade-compositions/t3-code/s
 import { foldUsage, usageKey } from "./attest/usage.ts";
 import {
   CONFIDENTIAL_INPUT_COGNITION, DEMAND_KIND_MEMBER_ACT, ELECTION_FRESHNESS_SECONDS, PAIRING_WAIT_SECONDS, POWER_POLICY_REST_HORIZON,
-  POWER_POLICY_SPAN_CEILING, POWER_POLICY_WITNESS_HORIZON, REGISTRATION_RETAIN_SECONDS, WITNESS_STARTUP_GRACE_SECONDS,
+  POWER_POLICY_SPAN_CEILING, POWER_POLICY_WITNESS_HORIZON, READY_WITNESS_SECONDS, REGISTRATION_RETAIN_SECONDS, WITNESS_STARTUP_GRACE_SECONDS,
 } from "./constants.ts";
 import type {
   Action, CompositionRelease, MachineIdentity, MachineView, MemberAct, OpenAndDispatchInput, Outcome,
@@ -266,7 +266,8 @@ function appendPresence(
   if (summoned && latest.state === "terminal") return;
   const projected = summoned && interrupted(latest);
   const testimony = machine.testimony;
-  const ready = latest.state === "executing" && testimony?.readiness.state === "ready";
+  const witnessed = machine.testimonyAgeSeconds !== null && machine.testimonyAgeSeconds <= READY_WITNESS_SECONDS;
+  const ready = latest.state === "executing" && testimony?.readiness.state === "ready" && witnessed;
   const standing: Standing = latest.state === "terminal" ? "retired" :
     interrupted(latest) && !projected ? "resting" : ready ? "running" : "waking";
   const name = machineName(key);
