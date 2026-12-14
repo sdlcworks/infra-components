@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
-import { AGENT_ID, agentEvent, appendMessage, consoleMessage, newWorld, startFakePlatform } from "./fake-platform";
+import { AGENT_ID, agentEvent, appendMessage, consoleMessage, newWorld, silentScopeProvision, startFakePlatform } from "./fake-platform";
 import { attests, interiorFile, of, runConductor, until } from "./harness";
 
 let cleanups: (() => unknown)[] = [];
@@ -9,7 +9,7 @@ afterEach(async () => {
   cleanups = [];
 });
 
-const SEAM = new Set(["agent.conduction.pending", "agent.conduction.claim", "agent.conduction.attest", "agent.custody.disclose"]);
+const SEAM = new Set(["agent.conduction.pending", "agent.conduction.claim", "agent.conduction.attest", "agent.custody.disclose", "agent.scope_provision.read"]);
 
 describe("conductor flow", () => {
   test("claims, attends, answers and concludes in the seam's order", async () => {
@@ -61,9 +61,11 @@ describe("conductor flow", () => {
       "token (embodiment)",
       "notification.filter_declare",
       "notification.attach",
+      "agent.scope_provision.read",
       "agent.conduction.attest",
       "notification.deliver",
       "conversation.read",
+      "agent.scope_provision.read",
       "agent.custody.disclose",
       "conversation.append",
       "agent.conduction.attest(concluded)",
@@ -73,5 +75,61 @@ describe("conductor flow", () => {
       expect(world.accessChains.get(request.bearer!)).toBe(SEAM.has(request.intent) ? "standing" : "embodiment");
     }
     expect(await readFile(file, "utf8")).not.toContain("flow-material-value");
+  });
+
+  test("the first heartbeat after claim carries the allocation verdict, and an unchanged verdict is not repeated", async () => {
+    const world = newWorld();
+    world.scopeProvision = silentScopeProvision({ members: { "principal-1": { max_output_tokens_ceiling: 4000 } } });
+    const fake = startFakePlatform(world);
+    cleanups.push(fake.stop);
+    const running = await runConductor(fake.address, world, await interiorFile());
+    cleanups.push(running.stop);
+    await until(() => attests(fake.requests, "heartbeat").length > 0);
+    const first = attests(fake.requests, "heartbeat")[0]!.body as { allocation?: unknown };
+    expect(first.allocation).toEqual({ verdict: "allocated", revision_witness: "rw-1", place: null, ceiling: { max_output_tokens_ceiling: 4000 } });
+    await until(() => of(fake.requests, "notification.deliver").length > 0);
+    appendMessage(world, "t1", consoleMessage("t1", 0, "person-1", "hello"));
+    await until(() => of(fake.requests, "conversation.append").length === 1);
+    expect(of(fake.requests, "agent.scope_provision.read").length).toBe(2);
+    await Bun.sleep(100);
+    const carrying = attests(fake.requests).filter((request) => (request.body as { allocation?: unknown }).allocation !== undefined);
+    expect(carrying.length).toBe(1);
+  });
+
+  test("a refused verdict leaves the telling unanswered and the agent live", async () => {
+    const world = newWorld();
+    world.scopeProvision = silentScopeProvision({ inert: true });
+    const fake = startFakePlatform(world);
+    cleanups.push(fake.stop);
+    const running = await runConductor(fake.address, world, await interiorFile());
+    cleanups.push(running.stop);
+    await until(() => of(fake.requests, "notification.deliver").length > 0);
+    expect((attests(fake.requests, "heartbeat")[0]!.body as { allocation?: { verdict: string } }).allocation?.verdict).toBe("allocator-inert");
+    appendMessage(world, "t1", consoleMessage("t1", 0, "person-1", "hello"));
+    await until(() => of(fake.requests, "agent.scope_provision.read").length === 2);
+    await until(() => running.store.read().agents[AGENT_ID]?.cursor !== undefined);
+    expect(of(fake.requests, "conversation.append").length).toBe(0);
+    expect(of(fake.requests, "agent.custody.disclose").length).toBe(0);
+    expect(running.store.read().agents[AGENT_ID]).toBeDefined();
+    expect(attests(fake.requests, "faulted").length).toBe(0);
+  });
+
+  test("a transient scope read failure with no verdict yet leaves the telling unanswered without fault", async () => {
+    const world = newWorld();
+    world.refusals["agent.scope_provision.read"] = [
+      { status: 503, kind: "transport-fault" },
+      { status: 503, kind: "transport-fault" },
+    ];
+    const fake = startFakePlatform(world);
+    cleanups.push(fake.stop);
+    const running = await runConductor(fake.address, world, await interiorFile());
+    cleanups.push(running.stop);
+    await until(() => of(fake.requests, "notification.deliver").length > 0);
+    appendMessage(world, "t1", consoleMessage("t1", 0, "person-1", "hello"));
+    await until(() => running.store.read().agents[AGENT_ID]?.cursor !== undefined);
+    expect(of(fake.requests, "conversation.append").length).toBe(0);
+    expect(attests(fake.requests, "faulted").length).toBe(0);
+    appendMessage(world, "t1", consoleMessage("t1", 0, "person-1", "again"));
+    await until(() => of(fake.requests, "conversation.append").length === 1);
   });
 });

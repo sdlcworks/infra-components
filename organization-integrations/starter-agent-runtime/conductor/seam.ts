@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { ScopeProvisionAnswer } from "./allocation.ts";
 import type { InteriorStore } from "./interior.ts";
 import { jwtExpiry, jwtSubject, type Answer, type IntentName, type PlatformClient } from "./platform.ts";
 import {
@@ -102,6 +103,10 @@ export class Standing {
     return answer.ok ? { ok: true, value: answer.value.demands ?? [] } : answer;
   }
 
+  scopeProvisions(): Promise<Answer<ScopeProvisionAnswer>> {
+    return this.act<ScopeProvisionAnswer>("agent.scope_provision.read", {}, ScopeProvisionAnswer);
+  }
+
   claim(agentId: string): Promise<Answer<ClaimAnswer>> {
     return this.act<ClaimAnswer>("agent.conduction.claim", { agent_id: agentId }, ClaimAnswer);
   }
@@ -109,7 +114,7 @@ export class Standing {
   attest(
     agentId: string,
     witness: Witness,
-    extra?: { outcome?: object; fact?: string; consumption?: object },
+    extra?: { outcome?: object; fact?: string; consumption?: object; allocation?: object },
   ): Promise<Answer<AttestAnswer>> {
     return this.act<AttestAnswer>(
       "agent.conduction.attest",

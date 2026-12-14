@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { resolveCapacity, type StarterCapacity } from "../catalogue.ts";
+import { ALLOCATED, allocationAttestation, clampCapacity, judgeAllocation, type AllocationVerdict } from "./allocation.ts";
 import type { Charge } from "./charge.ts";
 import { cognitionFor, type Cognition, type CognitionAnswer, type Material } from "./cognition.ts";
 import { composeTurn, CONSOLE_MESSAGE_STRUCTURE, type ReasoningTurn } from "./context.ts";
@@ -114,6 +115,8 @@ class AgentRun {
   private readonly stop = new AbortController();
   private material: Material | undefined;
   private consumption: Consumption | undefined;
+  private allocation: AllocationVerdict | undefined;
+  private allocationPending: object | undefined;
   private embodiment!: Embodiment;
   private heartbeat: ReturnType<typeof setInterval> | undefined;
   private stopped = false;
@@ -171,6 +174,7 @@ class AgentRun {
         draft.agents[this.agentId]!.attention_attached = true;
       });
     }
+    await this.allocate();
     await this.beat();
     this.heartbeat = setInterval(() => {
       this.beat().catch((error) => this.deps.log(`agent ${this.agentId} heartbeat: ${String(error)}`));
@@ -180,9 +184,36 @@ class AgentRun {
   private async beat(): Promise<void> {
     if (this.stopped) return;
     const consumption = this.consumption;
+    const allocation = this.allocationPending;
     this.consumption = undefined;
-    const answer = await this.standing.attest(this.agentId, "heartbeat", consumption ? { consumption } : undefined);
-    if (!answer.ok && isStopKind(answer.refusal.kind)) await this.finish().catch(() => undefined);
+    this.allocationPending = undefined;
+    const extra = { ...(consumption ? { consumption } : {}), ...(allocation ? { allocation } : {}) };
+    const answer = await this.standing.attest(this.agentId, "heartbeat", Object.keys(extra).length > 0 ? extra : undefined);
+    if (!answer.ok) {
+      if (allocation !== undefined && this.allocationPending === undefined) this.allocationPending = allocation;
+      if (isStopKind(answer.refusal.kind)) await this.finish().catch(() => undefined);
+    }
+  }
+
+  private async allocate(): Promise<AllocationVerdict | undefined> {
+    const read = await this.standing.scopeProvisions();
+    if (!read.ok) {
+      if (isStopKind(read.refusal.kind)) return this.finish();
+      this.deps.log(`agent ${this.agentId} scope provision read refused: ${read.refusal.kind}`);
+      return this.allocation;
+    }
+    const envelope = this.envelope;
+    const verdict = judgeAllocation(read.value, {
+      projectId: envelope.project_id,
+      ...(envelope.branch_id ? { systemBranchId: envelope.branch_id } : {}),
+      ...(envelope.binder_principal_id ? { principalId: envelope.binder_principal_id } : {}),
+    });
+    const prior = this.allocation;
+    if (prior === undefined || prior.verdict !== verdict.verdict || prior.revisionWitness !== verdict.revisionWitness) {
+      this.allocationPending = allocationAttestation(verdict);
+    }
+    this.allocation = verdict;
+    return verdict;
   }
 
   private async finish(): Promise<never> {
@@ -349,9 +380,12 @@ class AgentRun {
     if (!judgeParticipation(truth.thread, heldIdentityId)) return null;
     const resolved = resolveCapacity(this.envelope.configuration);
     if (!resolved.ok) return this.fault(resolved.fact);
-    const turn = composeTurn(this.envelope.definition.charter, truth.messages, heldIdentityId, resolved.capacity);
+    const allocation = await this.allocate();
+    if (allocation === undefined || allocation.verdict !== ALLOCATED) return null;
+    const capacity = clampCapacity(resolved.capacity, allocation.ceiling);
+    const turn = composeTurn(this.envelope.definition.charter, truth.messages, heldIdentityId, capacity);
     if (turn === null) return null;
-    const answer = await this.think(turn, resolved.capacity);
+    const answer = await this.think(turn, capacity);
     return { ...answer, frontier: turn.includedFrontier };
   }
 

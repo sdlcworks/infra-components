@@ -84,8 +84,10 @@ inputs:
     boundary: environment/platform-intent-surface
     description: >
       The platform's answer to a claim: the frozen definition,
-      configuration and scope, the embodiment credential, the projected
-      available acts, the custody lease reference and the attest bound —
+      configuration and scope, the binder principal — the member axis of
+      each allocateAgent judgment, by whose identity the conductor selects
+      the member-scope entry among the served scope provisions — the
+      embodiment credential, the projected available acts, the custody lease reference and the attest bound —
       or first-class emptiness. Flows inward because the conductor acts
       only on what it is granted.
   - name: notification-delivery

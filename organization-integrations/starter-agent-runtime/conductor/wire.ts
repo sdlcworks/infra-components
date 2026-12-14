@@ -51,6 +51,7 @@ export const ExecutionEnvelope = z.object({
   available_acts: z.array(AvailableAct).nullable(),
   lease: z.object({ binding_name: z.string() }).passthrough(),
   attest_bound_seconds: z.number(),
+  binder_principal_id: z.string().optional(),
 }).passthrough();
 export type ExecutionEnvelope = z.infer<typeof ExecutionEnvelope>;
 

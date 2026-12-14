@@ -6,6 +6,7 @@ export const PROJECT_NAME = "acme";
 export const PROJECT_ID = "p1";
 export const AGENT_ID = "a1";
 export const HELD_IDENTITY_ID = "hid-1";
+export const BINDER_PRINCIPAL_ID = "principal-1";
 export const STANDING_SUBJECT = "standing-principal";
 export const STANDING_CLIENT = "standing-client";
 export const EMBODIMENT_CLIENT = "embodiment-client";
@@ -54,6 +55,7 @@ export type FakeWorld = {
   pending: { agent_id: string; definition: string; project_id: string; plane: string; admitted_at: string }[];
   envelopes: Map<string, Record<string, unknown>>;
   claimAnswer?: { claimed: false };
+  scopeProvision: Record<string, unknown>;
   disclosure: { provider_label: string; revision: string; material: Record<string, unknown> | null; withdrawn: boolean };
   projects: Record<string, string>;
   threads: Map<string, Thread>;
@@ -140,8 +142,13 @@ export function envelopeFor(refreshToken: string, overrides: Record<string, unkn
     available_acts: ALL_ACTS.map((name) => ({ name, description: name, kind: "write", admission: "admitted" })),
     lease: { binding_name: "anthropic" },
     attest_bound_seconds: 30,
+    binder_principal_id: BINDER_PRINCIPAL_ID,
     ...overrides,
   };
+}
+
+export function silentScopeProvision(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return { integration: RUNTIME, revision_witness: "rw-1", admitted_meaning_witness: "amw-1", inert: false, branches: {}, members: {}, ...overrides };
 }
 
 export function newWorld(): FakeWorld & { standingSeed: { refresh_token: string; client_id: string }; embodimentRefresh: string } {
@@ -156,6 +163,7 @@ export function newWorld(): FakeWorld & { standingSeed: { refresh_token: string;
     accessChains: new Map(),
     pending: [{ agent_id: AGENT_ID, definition: "ask-ai", project_id: PROJECT_ID, plane: "provided", admitted_at: new Date(Date.now() - 60_000).toISOString() }],
     envelopes: new Map([[AGENT_ID, envelopeFor(embodimentRefresh)]]),
+    scopeProvision: silentScopeProvision(),
     disclosure: { provider_label: "starter", revision: "r1", material: null, withdrawn: false },
     projects: { [PROJECT_NAME]: PROJECT_ID },
     threads: new Map([["t1", { thread_id: "t1", project_id: PROJECT_ID, participant_agent_ids: ["person-1", HELD_IDENTITY_ID], messages: [] }]]),
@@ -250,6 +258,9 @@ export function startFakePlatform(world: FakeWorld): { address: string; requests
         }
         case "agent.conduction.attest":
           return json({ agent: { agent_id: inner.agent_id, witness: inner.witness } });
+        case "agent.scope_provision.read":
+          if (inner.runtime !== RUNTIME) return refuse({ status: 404, kind: "agent_runtime_not_found" });
+          return json(world.scopeProvision);
         case "agent.custody.disclose":
           if (world.disclosure.withdrawn) return refuse({ status: 409, kind: "agent_lease_withdrawn" });
           return json({

@@ -6,6 +6,7 @@ export type IntentName =
   | "agent.conduction.claim"
   | "agent.conduction.attest"
   | "agent.custody.disclose"
+  | "agent.scope_provision.read"
   | "notification.filter_declare"
   | "notification.attach"
   | "notification.deliver"
@@ -34,6 +35,7 @@ export const ROUTES: Record<IntentName, { verb: "GET" | "POST"; path: string }> 
   "agent.conduction.claim": { verb: "POST", path: "/agents/conduction/claim" },
   "agent.conduction.attest": { verb: "POST", path: "/agents/conduction/attest" },
   "agent.custody.disclose": { verb: "POST", path: "/agents/custody/disclose" },
+  "agent.scope_provision.read": { verb: "POST", path: "/agents/scope-provision/read" },
   "notification.filter_declare": { verb: "POST", path: "/notifications/filters/declare" },
   "notification.attach": { verb: "POST", path: "/notifications/attachments/attach" },
   "notification.deliver": { verb: "POST", path: "/notifications/deliver" },
