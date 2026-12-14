@@ -85,6 +85,17 @@ describe("starter agent-runtime entity", () => {
       provider: {},
     } as never);
     expect(resolveOutput(allocated)).toEqual(CONVERGED);
+    const branched = await realization.provisionBranch!({
+      organizationId: "o",
+      integrationName: "starter-agent-runtime",
+      $: namingTag,
+      configuration: {},
+      place: { projectId: "p", systemBranchId: "b" },
+      branch: {},
+      state: {},
+      provider: {},
+    } as never);
+    expect(resolveOutput(branched)).toEqual(CONVERGED);
     expect(Object.values(captured).every((resources) => resources.length === 0)).toBe(true);
   });
 
@@ -93,6 +104,24 @@ describe("starter agent-runtime entity", () => {
     expect(integration.opts.configurationSchema.safeParse({}).success).toBe(true);
     expect(integration.opts.memberScopeSchema.safeParse({}).success).toBe(true);
     expect((integration.getPortableSchemas().schemas.configuration as Record<string, unknown>).required).toBeUndefined();
+  });
+
+  test("portable bundle carries per-scope capacity ceilings and the agent allocation unit", async () => {
+    const integration = (await loadStarterEntity()).default;
+    const bundle = integration.getPortableSchemas() as Record<string, any>;
+    expect(bundle.allocation_unit).toBe("agent");
+    for (const key of ["organization_scope", "branch_scope", "member_allocation"]) {
+      const schema = bundle.schemas[key] as Record<string, any>;
+      expect(schema).toBeDefined();
+      expect(schema.additionalProperties).toBe(false);
+      expect(Object.keys(schema.properties).sort()).toEqual(["effort_ceiling", "max_output_tokens_ceiling"]);
+      expect(schema.properties.effort_ceiling.enum).toEqual(["low", "medium", "high", "xhigh", "max"]);
+    }
+    expect(integration.opts.memberScopeSchema.safeParse({}).success).toBe(true);
+    expect(integration.opts.organizationScopeSchema!.safeParse({ effort_ceiling: "high" }).success).toBe(true);
+    expect(integration.opts.branchScopeSchema!.safeParse({ max_output_tokens_ceiling: 0 }).success).toBe(false);
+    expect(integration.opts.memberScopeSchema.safeParse({ effort_ceiling: "ultra" }).success).toBe(false);
+    expect(typeof integration.realizations.starter!.provisionBranch).toBe("function");
   });
 
   test("SUBSYSTEM.md is the designer declaration", async () => {

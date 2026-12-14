@@ -83,3 +83,10 @@ export function resolveCapacity(
     },
   };
 }
+
+export const capacityCeilingSchema = z.object({
+  effort_ceiling: z.enum(EFFORT_LEVELS).optional(),
+  max_output_tokens_ceiling: z.number().int().positive().optional(),
+}).strict();
+
+export type CapacityCeiling = z.infer<typeof capacityCeilingSchema>;

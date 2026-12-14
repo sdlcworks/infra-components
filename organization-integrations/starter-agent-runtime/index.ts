@@ -2,7 +2,7 @@ import * as pulumi from "@pulumi/pulumi";
 import { OrganizationIntegration } from "@sdlcworks/components";
 import { z } from "zod";
 import starterDeclaration from "../../providers/starter/index.ts";
-import { starterBindConfigurationSchema } from "./catalogue.ts";
+import { capacityCeilingSchema, starterBindConfigurationSchema } from "./catalogue.ts";
 
 export const CONVERGED = {
   convergenceStanding: "converged" as const,
@@ -22,7 +22,10 @@ const integration = new OrganizationIntegration({
     member_allocation: "none",
   },
   configurationSchema: z.object({}).strict(),
-  memberScopeSchema: z.object({}).strict(),
+  memberScopeSchema: capacityCeilingSchema,
+  organizationScopeSchema: capacityCeilingSchema,
+  branchScopeSchema: capacityCeilingSchema,
+  allocationUnit: "agent",
   outputSchema: z.object({
     convergenceStanding: z.literal("converged"),
     convergenceReason: z.string(),
@@ -35,6 +38,7 @@ integration.implement(
   {
     provision: async () => convergedOutputs(),
     provisionMember: async () => convergedOutputs(),
+    provisionBranch: async () => convergedOutputs(),
   },
   [] as const,
   { cognition: { grain: "bind", capabilities: ["reasoning"], labels: ["anthropic", "openrouter", "starter"] } },
