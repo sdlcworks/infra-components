@@ -22,7 +22,8 @@ definition: >
   surface, hears tellings as delivered occurrences, re-derives context
   from thread truth at every telling, reasons through the act-scoped
   disclosure of each agent's cognition lease, the named fulfillment of
-  that requirement, replies under each agent's
+  that requirement, embodies the acts that reasoning elects within the
+  envelope's grant, replies under each agent's
   own identity, and attests its own execution truth. That face acts
   under ordinary platform credentials — the composition standing and
   each agent's embodiment — which are custody the platform grants, not a
@@ -197,9 +198,13 @@ inputs:
   - name: provider-cognition-answer
     boundary: environment/cognition-world
     description: >
-      The cognition provider's answer to one composed reasoning turn of
-      a conducted agent. Flows inward because judgment capacity is
-      conveyed, never held; the platform never sees this relation.
+      The cognition provider's successive judgment within one composed
+      reasoning engagement of a conducted agent: an election of acts
+      from the projected repertoire for the conducting face to embody,
+      or the concluding reply. Flows inward because judgment capacity
+      is conveyed, never held — an election is judgment, not
+      authority, every elected act judged at the platform as the
+      agent's own — and the platform never sees this relation.
   - name: scope-provision-disclosure
     boundary: environment/platform-intent-surface
     description: >
@@ -260,15 +265,26 @@ outputs:
       A conducted agent's ordinary platform acts under its embodiment
       credential, judged at every use against the frozen ceiling and
       live derivation chain: the at-claim attention declaration and
-      attachment, thread reads, and the authored reply appended under
-      the agent's own identity. Flows outward because an agent's acts
-      are ordinary catalogue intents — there is no agent-act seam.
+      attachment, thread reads, the acts its reasoning elects from the
+      envelope's granted repertoire — embodied by the conducting face
+      on the election, answers and named refusals alike carried back
+      into the reasoning as information, never faults — and the
+      authored reply appended under the agent's own identity. Flows
+      outward because an agent's acts are ordinary catalogue intents —
+      there is no agent-act seam — and an elected act is the agent's
+      own act under the same credential, ceiling and judgment.
   - name: provider-cognition-demand
     boundary: environment/cognition-world
     description: >
-      One composed reasoning turn of a conducted agent — charter,
-      thread context, elected capacity — addressed to the cognition
-      provider under the disclosed lease material. Flows outward
-      because thinking happens beyond the platform boundary, at the
-      organization's own provider expense.
+      One composed reasoning engagement of a conducted agent —
+      charter, thread context, elected capacity, and the envelope's
+      granted acts projected as the electable repertoire — extended
+      round by round with the outcome of each elected act the
+      conducting face embodied, named refusals carried as information,
+      until the provider yields the reply within a bounded number of
+      rounds, addressed to the cognition provider under the disclosed
+      lease material. Flows outward because thinking happens beyond
+      the platform boundary, at the organization's own provider
+      expense; what crosses is meaning to reason over, never
+      credential and never authority.
 ---
