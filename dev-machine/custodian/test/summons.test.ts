@@ -10,7 +10,7 @@ test("first arrival opens one reservation and names the confidential input witho
   const openings = actions.filter(action => action.kind === "OpenAndDispatch");
   assert.equal(openings.length, 1);
   assert.deepEqual(openings[0].input, {
-    reservationKey: "dev-machine:d4bfebc3991008f1e575cf05bcd3e2e3b98274999402636d3a6f099ec79faf5c:1",
+    reservationKey: "dev-machine:1c5dbbb60336dc5358f33cfb1f6149d3209956a27a3a1cd1f3b998a18230c15a:1",
     continuationOf: null, composition: release, inputAssignment: { machine_key: key, rest_horizon_seconds: 900 },
     confidentialInputNames: ["PROVIDED_COGNITION_FACET"], recoveryGrade: "resumable",
   });

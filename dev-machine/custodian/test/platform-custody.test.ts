@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { parseEnvelope } from "../../../ade-compositions/t3-code/supervisor/protocol.ts";
 import { sealPairing } from "../../../ade-compositions/t3-code/supervisor/pairing/seal.ts";
 import { createPlatformPorts, platformConfig } from "../src/adapters/platform.ts";
-import { CONFIDENTIAL_INPUT_COGNITION, DEMAND_KIND_MEMBER_ACT } from "../src/constants.ts";
+import { CONFIDENTIAL_INPUT_COGNITION } from "../src/constants.ts";
 import { converge, readWorld } from "../src/converge.ts";
 import { runCustodian } from "../src/main.ts";
 import type { CognitionUsageFact, MemberAct, OpenAndDispatchInput, Presence } from "../src/model.ts";
@@ -17,27 +17,29 @@ const projectId = "project-1";
 const organizationId = "customer-1";
 const principalId = "member-1";
 const at = "2026-12-01T09:00:00Z";
-const personalReservation = "machine:customer-1:member-1";
-const scopedReservation = personalReservation + ":PX-42";
+const devEnvironment = "env-1";
+const scopedReservation = "machine:customer-1:env-1";
 const packageName = "composition-package-t3-code";
-const identity = { organizationId, projectId, principalId, machineReservation: scopedReservation };
-const key = machineKey(organizationId, projectId, principalId);
+const identity = { organizationId, devEnvironment, projectId, principalId, machineReservation: scopedReservation };
+const key = machineKey(organizationId, devEnvironment);
 const memberAct: MemberAct = { ...identity, kind: "arrival", actId: "act-1", sessionRef: "session-private", at };
 const allocationPolicy = {
   realization: "aws-ec2/aws-ec2", composition_package: packageName, composition_version_policy: "hold",
-  anchor: { project: "origin", branch: "main" }, span_ceiling_seconds: 7200,
+  span_ceiling_seconds: 7200,
   recovery_grade: "disk-only", rest_horizon_seconds: 900, dormancy_retention_seconds: 86400, cognition_bindings: [],
 };
 const entitlementPath = "/organizations/customer-1/dev-environment/entitlement?component_name=machine";
 const entitlement = {
-  organization_id: organizationId, component_name: "machine", revision_witness: "rev-2", standing: "offered",
+  organization_id: organizationId, component_name: "machine", revision_witness: "rev-2",
   policy: allocationPolicy,
 };
 const entitlementRead = {
   method: "GET", path: entitlementPath,
-  response: success({ ...entitlement, members: [{
-    principal_kind: "member", principal_id: principalId, standing: "approved",
-    configuration: { cognition_standing: "provided", worktopic_ref: "PX-42" },
+  response: success({ ...entitlement, dev_environments: [{
+    dev_environment: devEnvironment, project_id: projectId, project_name: "origin", branch_name: "dev",
+    parent_branch_name: "main", holder_principal_id: principalId, machine_reservation: scopedReservation,
+    standing: "allocated", configuration: { cognition_standing: "provided" },
+    establishment: { act_id: "est-1", kind: "member", actor_principal_id: principalId, established_at: at },
   }] }),
 };
 const input: OpenAndDispatchInput = {
@@ -58,7 +60,6 @@ function portsFor(url: string) {
   return createPlatformPorts(platformConfig({
     CUSTODIAN_PLATFORM_URL: url, CUSTODIAN_PLATFORM_API_SECRET: "operator-test",
     CUSTODIAN_ORGANIZATION_ID: organizationId, CUSTODIAN_OFFERING_COMPONENT: "machine",
-    CUSTODIAN_ANCHOR_PROJECT: "origin", CUSTODIAN_ANCHOR_PROJECT_ID: projectId,
     CUSTODIAN_COMPOSITION_PACKAGE: packageName, CUSTODIAN_WITNESS_HORIZON_SECONDS: "90",
   }));
 }
@@ -90,8 +91,8 @@ test("opens one conduction with exact allocation, published pin and witnessed ac
     method: "POST", path: "/tasks/conduction-open",
     body: {
       request_id: "act-1", organization_id: "customer-1",
-      machine: { offering_component: "machine", holder_principal: "member-1", worktopic_ref: "PX-42" },
-      anchor: { project: "origin", branch: "main" },
+      machine: { offering_component: "machine", holder_principal: "member-1", dev_environment: "env-1" },
+      anchor: { project: "origin", branch: "dev" },
       composition: { reference: "composition-package-t3-code:v1", digest: "a".repeat(64) },
       provider_relationship: "machine", allocation_evidence: { revision_witness: "rev-2" },
       summoning_act: { actor_principal: "member-1", kind: "arrival", observed_instant: at },
@@ -112,7 +113,7 @@ test("opens one conduction with exact allocation, published pin and witnessed ac
   const span = await ports.tasks.openAndDispatch(input, { allocation, act: memberAct });
   assert.deepEqual(span, {
     taskId: "span-1", reservationKey: input.reservationKey, spanIndex: 1, state: "reserved",
-    composition: input.composition, terminalClass: null, horizonRemainingSeconds: null, executingSince: null,
+    composition: input.composition, terminalClass: null, restingSince: null, executingSince: null,
   });
   const existing = await ports.tasks.openAndDispatch(input, { allocation, act: memberAct });
   assert.equal(existing.state, "executing");
@@ -147,7 +148,7 @@ test("reads material-free custody by reservation and follows the recorded predec
     { ...recordedComposition, releaseId: packageName + ":v0", snapshotDigest: "b".repeat(64) },
     recordedComposition,
   ]);
-  assert.ok(spans.every(span => span.horizonRemainingSeconds === null));
+  assert.ok(spans.every(span => span.restingSince === null));
   assert.deepEqual(await tasks.listSpans(key, identity), []);
   await assert.rejects(tasks.listSpans(key, identity), { name: "PortRefusal", kind: "provided-path-absent" });
 });
@@ -184,7 +185,7 @@ test("records pause, witnessed resume and named cancellation through conduction 
   const origin = await fakePlatform(t, [
     read({ conduction_id: "span-2" }, conduction("span-2", "running", { demands: [priorResume] })),
     demand("span-2", "5ecdaf105f232f3157ae10ccdd3abea410eecd27142627f0d824197a74b70813", "pause"),
-    paused, resume, paused, resume,
+    paused, resume,
     paused, demand("span-2", "retire-1", "cancel", { conclusion: { cause: "member-retire", evidence_reference: "retire-1" } }),
     paused, demand("span-2", "upgrade-1", "cancel", { conclusion: { cause: "span-upgrade", evidence_reference: "upgrade-1" } }),
     paused, { ...resume, status: 400, response: rejection("kind-inadmissible-in-state") },
@@ -193,32 +194,34 @@ test("records pause, witnessed resume and named cancellation through conduction 
   const { tasks } = portsFor(origin);
   await tasks.suspend("span-2", "rest-election");
   await tasks.resume("span-2", startAct);
-  await tasks.renewAndResume("span-2", { kind: DEMAND_KIND_MEMBER_ACT, coordinate: "start-1" }, 7200, startAct);
   await tasks.retire("span-2", "member-act", { ...memberAct, actId: "retire-1", kind: "retire" });
   await tasks.retire("span-2", "upgrade", { ...memberAct, actId: "upgrade-1", kind: "upgrade" });
   await assert.rejects(tasks.resume("span-2", startAct), {
     name: "PortRefusal", kind: "kind-inadmissible-in-state", retryable: false,
   });
   await assert.rejects(tasks.resume("span-2"), { name: "PortRefusal", kind: "evidence-absent" });
-  await assert.rejects(tasks.resume("span-2", { ...startAct, principalId: "somebody-else" }), {
+  await assert.rejects(tasks.resume("span-2", { ...startAct, devEnvironment: "somebody-elses-env" }), {
     name: "PortRefusal", kind: "conduction-coordinate-mismatch",
   });
 });
 
-test("cancels on a recorded allocation withdrawal with a stable evidence reference", async t => {
-  const evidenceReference = '{"organization_id":"customer-1","component_name":"machine","principal_id":"member-1",' +
-    '"revision_witness":"rev-1","observed_at":"2026-12-01T09:00:00Z"}';
+test("cancels an expired dormancy with a stable evidence reference", async t => {
+  const restingSince = "2026-12-01T09:05:00Z";
+  const pause = { id: "pause-1", request_id: "rest-1", kind: "pause", created_at: at, settled_at: restingSince, settlement: "paused" };
+  const evidenceReference = JSON.stringify({ machine_reservation: scopedReservation, resting_since: restingSince });
+  const requestId = sha256hex(JSON.stringify(["cancel", "span-2", evidenceReference]));
   const origin = await fakePlatform(t, [
-    read({ conduction_id: "span-2" }, conduction("span-2", "paused")),
-    { method: "GET", path: entitlementPath, response: success({ ...entitlement, members: [{
-      principal_kind: "member", principal_id: principalId, standing: "revoked",
-      allocation_observation: { revision_witness: "rev-1", observed_at: at },
-    }] }) },
-    demand("span-2", "38bd8023b33b1b2e197347051209587cc0276d662dededb1309b6da764373b9d", "cancel", {
-      conclusion: { cause: "allocation-withdrawn", evidence_reference: evidenceReference },
+    read({ conduction_id: "span-2" }, conduction("span-2", "paused", { demands: [pause] })),
+    demand("span-2", requestId, "cancel", {
+      conclusion: { cause: "dormancy-expiry", evidence_reference: evidenceReference },
     }),
+    read({ conduction_id: "span-2" }, conduction("span-2", "cancelled")),
+    read({ conduction_id: "span-2" }, conduction("span-2", "paused")),
   ]);
-  await portsFor(origin).tasks.retire("span-2", "entitlement-withdrawn");
+  const { tasks } = portsFor(origin);
+  await tasks.retire("span-2", "dormancy-expiry");
+  await tasks.retire("span-2", "dormancy-expiry");
+  await tasks.retire("span-2", "dormancy-expiry");
 });
 
 const offeringPath = "/organizations/customer-1/dev-environment/offerings/machine";
@@ -343,7 +346,7 @@ test("completes the first convergence tick and acknowledges pairing only after d
       { method: "GET", path: "/releases/composition-package-t3-code/designation", response: success(designated) },
       { method: "GET", path: offeringPath + "/seats/pending", response: success({ seats: [] }) },
     ],
-    [read({ machine_reservation: scopedReservation }, conduction("span-1", "running")), entitlementRead],
+    [read({ machine_reservation: scopedReservation }, conduction("span-1", "running"))],
     [withdrawal, { method: "GET", path: runAddressPath, response: success({ address }) }],
   ];
   const origin = await fakePlatform(t, [

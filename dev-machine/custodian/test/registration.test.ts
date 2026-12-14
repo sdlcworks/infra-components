@@ -21,7 +21,7 @@ test("registration standing follows custody and readiness and passes the actual 
     const fixture = fakes(view);
     await converge(fixture.ports, view);
     assert.deepEqual(parseRegistration(fixture.registrations[0]), {
-      version: 1, machineName: "m-zx3bvev6wpk3komi2m", organizationId: "org", memberPrincipalId: "principal",
+      version: 1, machineName: "m-657t5itwj575gxdqf3", organizationId: "org", memberPrincipalId: "principal",
       epoch: 1, admittedPrincipalIds: ["principal"], standing, private: listen,
     });
   }
@@ -98,7 +98,7 @@ test("changed effective admissions republish the full tuple at a durable higher 
   await tick();
   const first = fixture.registrations[0];
   assert.deepEqual(first, {
-    version: 1, machineName: "m-zx3bvev6wpk3komi2m", organizationId: "org", memberPrincipalId: "principal",
+    version: 1, machineName: "m-657t5itwj575gxdqf3", organizationId: "org", memberPrincipalId: "principal",
     admittedPrincipalIds: ["principal", "worker-a", "worker-b"], epoch: 1, standing: "running", private: listen,
   });
   current.admittedPrincipalIds.reverse();
@@ -152,7 +152,7 @@ test("publishes a shared reservation before summon and withdraws it when no allo
   const tick = async () => converge(fixture.ports, await readWorld(fixture.ports));
   await tick();
   assert.deepEqual(parseRegistration(fixture.registrations[0]), {
-    version: 1, machineName: "m-zx3bvev6wpk3komi2m", organizationId: "org", memberPrincipalId: "principal",
+    version: 1, machineName: "m-657t5itwj575gxdqf3", organizationId: "org", memberPrincipalId: "principal",
     admittedPrincipalIds: ["principal", "worker"], epoch: 1, standing: "not-summoned", private: null,
   });
   view.acts = [{ ...act("arrival"), principalId: "worker", machineReservation: allocation.allocationId }];

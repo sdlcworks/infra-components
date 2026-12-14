@@ -47,7 +47,7 @@ export async function deriveConductionOpen(
   composition: CompositionSource,
 ) {
   if (Object.hasOwn(inputDocument, CONFIDENTIAL_INPUT_COGNITION)) throw new PortRefusal("input-refused");
-  const { organizationId, revisionWitness, member, offeringName, configuration, allocation, anchor } = seat;
+  const { organizationId, revisionWitness, member, devEnvironment, offeringName, configuration, anchor } = seat;
   const packageName = configuration.composition_package;
   const release = configuration.composition_version_policy === "hold" && continuation
     ? continuation.composition
@@ -57,15 +57,13 @@ export async function deriveConductionOpen(
       !archiveDigest.test(release.snapshotDigest)) {
     throw new PortRefusal("composition-unresolvable");
   }
-  const worktopic = allocation.worktopic_ref;
   return {
     reservationIdentity: reservationIdentity(seat),
     payload: {
       request_id: requestId,
       organization_id: organizationId,
       machine: {
-        offering_component: offeringName, holder_principal: member,
-        ...(worktopic === undefined ? {} : { worktopic_ref: worktopic }),
+        offering_component: offeringName, holder_principal: member, dev_environment: devEnvironment,
       },
       anchor,
       composition: { reference: release.releaseId, digest: release.snapshotDigest },

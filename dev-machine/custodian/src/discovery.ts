@@ -10,13 +10,13 @@ import { PortRefusal } from "./ports.ts";
 
 const pageSchema = z.object({
   offerings: z.array(z.object({
-    organization_id: textField, component_name: textField, project_name: textField, project_id: textField,
+    organization_id: textField, component_name: textField,
   })),
   next_cursor: textField.optional(),
 });
 
-function projectKey(scope: MachineScope): string {
-  return JSON.stringify([scope.organizationId, scope.projectId]);
+function organizationKey(scope: MachineScope): string {
+  return JSON.stringify([scope.organizationId, scope.componentName]);
 }
 
 export async function discoverOfferings(http: PlatformHttp): Promise<MachineScope[]> {
@@ -28,12 +28,9 @@ export async function discoverOfferings(http: PlatformHttp): Promise<MachineScop
     if (after) query.set("after", after);
     const page = await http.intent("/dev-environment/offerings?" + query, pageSchema);
     for (const row of page.offerings) {
-      const scope = {
-        organizationId: row.organization_id, componentName: row.component_name,
-        projectId: row.project_id, projectName: row.project_name,
-      };
-      if (scopes.has(projectKey(scope))) throw new PortRefusal("offering-project-repeated");
-      scopes.set(projectKey(scope), scope);
+      const scope = { organizationId: row.organization_id, componentName: row.component_name };
+      if (scopes.has(organizationKey(scope))) throw new PortRefusal("offering-organization-repeated");
+      scopes.set(organizationKey(scope), scope);
     }
     after = page.next_cursor;
     if (after && (cursors.has(after) || !page.offerings.length)) throw new PortRefusal("offering-cursor-invalid");
@@ -42,9 +39,8 @@ export async function discoverOfferings(http: PlatformHttp): Promise<MachineScop
   return [...scopes.values()];
 }
 
-export function offeringDirectory(root: string, scope: MachineScope, legacy?: MachineScope): string {
-  if (legacy && projectKey(legacy) === projectKey(scope) && legacy.componentName === scope.componentName) return root;
-  return join(root, "offerings", sha256hex(JSON.stringify([scope.organizationId, scope.projectId, scope.componentName])));
+export function offeringDirectory(root: string, scope: MachineScope): string {
+  return join(root, "offerings", sha256hex(JSON.stringify([scope.organizationId, scope.componentName, "dev-environment"])));
 }
 
 type Tick = () => Promise<void>;
@@ -57,23 +53,15 @@ export class OfferingCustodians {
 
   private readonly makeTick: (scope: MachineScope) => Tick;
   private readonly report: (event: string) => void;
-  private readonly legacy?: MachineScope;
 
-  constructor(makeTick: (scope: MachineScope) => Tick, report: (event: string) => void, legacy?: MachineScope) {
+  constructor(makeTick: (scope: MachineScope) => Tick, report: (event: string) => void) {
     this.makeTick = makeTick;
     this.report = report;
-    this.legacy = legacy;
     this.replace([]);
   }
 
   replace(discovered: MachineScope[]) {
-    const next = new Map(discovered.map(scope => [projectKey(scope), scope]));
-    if (this.legacy) {
-      const key = projectKey(this.legacy);
-      const sameProject = next.get(key);
-      if (sameProject && sameProject.componentName !== this.legacy.componentName) this.report("custodian-legacy-offering-conflict:" + key);
-      if (!sameProject || sameProject.componentName !== this.legacy.componentName) next.set(key, this.legacy);
-    }
+    const next = new Map(discovered.map(scope => [organizationKey(scope), scope]));
     for (const key of this.scopes.keys()) {
       if (!next.has(key)) {
         this.scopes.delete(key);
@@ -82,14 +70,14 @@ export class OfferingCustodians {
     }
     for (const [key, scope] of next) {
       const current = this.scopes.get(key)?.scope;
-      if (current?.componentName === scope.componentName && current.projectName === scope.projectName) continue;
+      if (current?.componentName === scope.componentName) continue;
       this.scopes.set(key, {scope, tick: this.makeTick(scope)});
       this.report("custodian-offering-observed:" + key);
     }
   }
 
   isActive(scope: MachineScope) {
-    return this.active.has(projectKey(scope));
+    return this.active.has(organizationKey(scope));
   }
 
   schedule() {
@@ -125,19 +113,17 @@ export class OfferingCustodians {
 }
 
 const retainedScopes = z.array(z.object({
-  organizationId: textField, componentName: textField, projectId: textField, projectName: textField,
+  organizationId: textField, componentName: textField,
 }));
 
 export class OfferingRoster {
   private readonly root: string;
   private readonly path: string;
   private known: MachineScope[] = [];
-  private readonly legacy?: MachineScope;
 
-  constructor(root: string, legacy?: MachineScope) {
+  constructor(root: string) {
     this.root = root;
     this.path = join(root, "offering-scopes.json");
-    this.legacy = legacy;
   }
 
   async restore(fleet: OfferingCustodians) {
@@ -164,8 +150,8 @@ export class OfferingRoster {
   }
 
   async reconcile(fleet: OfferingCustodians, discovered: MachineScope[]) {
-    const present = new Set(discovered.map(projectKey));
-    const omitted = this.known.filter(scope => !present.has(projectKey(scope)));
+    const present = new Set(discovered.map(organizationKey));
+    const omitted = this.known.filter(scope => !present.has(organizationKey(scope)));
     await this.save([...discovered, ...omitted]);
     fleet.replace(discovered);
     const retained: MachineScope[] = [];
@@ -174,7 +160,7 @@ export class OfferingRoster {
         retained.push(scope);
         continue;
       }
-      const state = await new FileStateStore(offeringDirectory(this.root, scope, this.legacy)).read().catch(() => null);
+      const state = await new FileStateStore(offeringDirectory(this.root, scope)).read().catch(() => null);
       if (!state || Object.values(state.registrations).some(row => !row.removed) ||
           Object.values(state.retired).some(row => !row.removed)) retained.push(scope);
     }

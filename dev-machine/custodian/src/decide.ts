@@ -1,8 +1,8 @@
 import { SUPERVISOR_PROTOCOL_VERSION } from "../../../ade-compositions/t3-code/supervisor/protocol.ts";
 import { foldUsage, usageKey } from "./attest/usage.ts";
 import {
-  CONFIDENTIAL_INPUT_COGNITION, DEMAND_KIND_MEMBER_ACT, ELECTION_FRESHNESS_SECONDS, PAIRING_WAIT_SECONDS, POWER_POLICY_REST_HORIZON,
-  POWER_POLICY_SPAN_CEILING, POWER_POLICY_WITNESS_HORIZON, REGISTRATION_RETAIN_SECONDS, WITNESS_STARTUP_GRACE_SECONDS,
+  CONFIDENTIAL_INPUT_COGNITION, ELECTION_FRESHNESS_SECONDS, PAIRING_WAIT_SECONDS, POWER_POLICY_DORMANCY_RETENTION,
+  POWER_POLICY_REST_HORIZON, POWER_POLICY_WITNESS_HORIZON, REGISTRATION_RETAIN_SECONDS, WITNESS_STARTUP_GRACE_SECONDS,
 } from "./constants.ts";
 import type {
   Action, CompositionRelease, MachineIdentity, MachineView, MemberAct, OpenAndDispatchInput, Outcome,
@@ -16,13 +16,13 @@ const served = { kind: "served" } as const;
 const refused = (name: string): Outcome => ({ kind: "refused", name });
 
 export function keyOf(identity: MachineIdentity): string {
-  return machineKey(identity.organizationId, identity.projectId, identity.principalId);
+  return machineKey(identity.organizationId, identity.devEnvironment);
 }
 
 export function machineForAct(act: MemberAct, identities: ReadonlyMap<string, MachineIdentity>): string | undefined {
   if (act.machineReservation) {
     for (const [key, identity] of identities) {
-      if (identity.organizationId === act.organizationId && identity.projectId === act.projectId &&
+      if (identity.organizationId === act.organizationId && identity.devEnvironment === act.devEnvironment &&
           identity.machineReservation === act.machineReservation) return key;
     }
   }
@@ -94,10 +94,10 @@ function appendLifecycle(
   };
 
   if (withdrawn || retireAct) {
-    if (latest && latest.state !== "terminal") {
+    if (latest && latest.state !== "terminal" && retireAct) {
       actions.push({
         machineKey: key, kind: "Retire", taskId: latest.taskId,
-        cause: withdrawn ? "entitlement-withdrawn" : "member-act", act: retireAct,
+        cause: "member-act", act: retireAct,
       });
     } else if (pendingUpgrade) {
       actions.push({ machineKey: key, kind: "ClearUpgrade" });
@@ -119,6 +119,11 @@ function appendLifecycle(
       if (election || lapsed) {
         actions.push({ machineKey: key, kind: "Suspend", taskId: latest.taskId, basis: election ? "rest-election" : "witness-lapse" });
       }
+    }
+    if (latest?.state === "suspended" && latest.restingSince !== null && policy && !("refused" in policy) &&
+        !pendingUpgrade && !unhandled.length &&
+        world.nowMs - Date.parse(latest.restingSince) >= policy[POWER_POLICY_DORMANCY_RETENTION] * 1000) {
+      actions.push({ machineKey: key, kind: "Retire", taskId: latest.taskId, cause: "dormancy-expiry" });
     }
 
     let summoned = false;
@@ -222,14 +227,8 @@ function appendLifecycle(
         } else if (explicitUpgrade) {
           ack(act, served);
           continue;
-        } else if (latest.horizonRemainingSeconds !== null && latest.horizonRemainingSeconds > 0) {
-          actions.push({ machineKey: key, kind: "Resume", taskId: latest.taskId, act });
         } else {
-          actions.push({
-            machineKey: key, kind: "RenewAndResume", taskId: latest.taskId, act,
-            demand: { kind: DEMAND_KIND_MEMBER_ACT, coordinate: act.actId },
-            grantSeconds: policy[POWER_POLICY_SPAN_CEILING],
-          });
+          actions.push({ machineKey: key, kind: "Resume", taskId: latest.taskId, act });
         }
       }
       summons = true;

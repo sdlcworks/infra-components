@@ -5,7 +5,7 @@ import { UnwiredPresencePublisher } from "../src/adapters/unwired.ts";
 import { converge, readWorld } from "../src/converge.ts";
 import { main } from "../src/main.ts";
 import { PortUnwired } from "../src/ports.ts";
-import { act, fakes, identity, world } from "./fakes.ts";
+import { act, fakes, world } from "./fakes.ts";
 
 test("startup names every unwired platform port, and unwired output refuses before any action", async () => {
   await assert.rejects(main({}), error => {
@@ -22,13 +22,15 @@ test("startup names every unwired platform port, and unwired output refuses befo
   assert.deepEqual(fixture.calls, []);
 });
 
-test("a tick discovers a witnessed allocation withdrawal after a previously opened machine", async () => {
+test("a tick concludes an expired dormancy after a previously opened machine rested", async () => {
   const view = world({ acts: [act("arrival")] });
   const fixture = fakes(view);
   await converge(fixture.ports, await readWorld(fixture.ports));
   view.acts = [];
-  view.allocations = [];
-  view.withdrawnPrincipals = [identity.principalId];
+  const opened = view.machines[Object.keys(view.machines)[0]].spans[0];
+  opened.state = "suspended";
+  opened.restingSince = new Date(view.nowMs).toISOString();
+  view.nowMs += 2 * 86_400_000;
   await converge(fixture.ports, await readWorld(fixture.ports));
-  assert.deepEqual(fixture.calls[1], ["retire", "task-1", "entitlement-withdrawn"]);
+  assert.deepEqual(fixture.calls[1], ["retire", opened.taskId, "dormancy-expiry"]);
 });

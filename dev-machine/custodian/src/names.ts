@@ -7,8 +7,12 @@ export function sha256hex(value: string): string {
   return createHash("sha256").update(value).digest("hex");
 }
 
-export function machineKey(organizationId: string, projectId: string, principalId: string): string {
-  return sha256hex(["dev-machine", organizationId, projectId, principalId].join("\0"));
+export function machineKey(organizationId: string, devEnvironment: string): string {
+  return sha256hex(["dev-machine", organizationId, devEnvironment].join("\0"));
+}
+
+export function machineReservation(organizationId: string, devEnvironment: string): string {
+  return ["machine", organizationId, devEnvironment].join(":");
 }
 
 export function reservationKey(key: string, spanIndex: number): string {

@@ -6,7 +6,9 @@ export type { ConfirmedSeatRoot, SeatCommand, SeatStage, SeatWitness };
 import type { MachineRegistration } from "../../access-broker/src/machines.ts";
 import type { CONFIDENTIAL_INPUT_COGNITION } from "./constants.ts";
 
-export type MachineIdentity = { organizationId: string; projectId: string; principalId: string; machineReservation?: string };
+export type MachineIdentity = {
+  organizationId: string; devEnvironment: string; projectId: string; principalId: string; machineReservation?: string;
+};
 export type Allocation = MachineIdentity & {
   allocationId: string;
   projectName: string;
@@ -34,7 +36,7 @@ export type SpanView = {
   spanIndex: number;
   state: "reserved" | "dispatched" | "provisioning" | "executing" | "suspended" | "disrupted" | "terminal";
   terminalClass: string | null;
-  horizonRemainingSeconds: number | null;
+  restingSince: string | null;
   composition: CompositionRelease | null;
   executingSince: string | null;
 };
@@ -44,9 +46,8 @@ export type Standing = Exclude<MachineRegistration["standing"], "not-summoned">;
 export type PrivateAddress = NonNullable<MachineRegistration["private"]>;
 
 export type Outcome = { kind: "served" } | { kind: "refused"; name: string };
-export type Demand = { kind: string; coordinate: string };
 export type SuspensionBasis = "rest-election" | "witness-lapse";
-export type RetirementCause = "member-act" | "entitlement-withdrawn" | "upgrade";
+export type RetirementCause = "member-act" | "dormancy-expiry" | "upgrade";
 export type OpenAndDispatchInput = {
   reservationKey: string;
   continuationOf: string | null;
@@ -183,7 +184,6 @@ export type Action = { machineKey: string } & (
   | { kind: "OpenAndDispatch"; input: OpenAndDispatchInput; act: MemberAct; allocation: Allocation; upgradeFrom?: string }
   | { kind: "Suspend"; taskId: string; basis: SuspensionBasis }
   | { kind: "Resume"; taskId: string; act: MemberAct }
-  | { kind: "RenewAndResume"; taskId: string; demand: Demand; grantSeconds: number; act: MemberAct }
   | { kind: "Retire"; taskId: string; cause: RetirementCause; act?: MemberAct; successor?: OpenAndDispatchInput }
   | { kind: "ClearUpgrade" }
   | { kind: "AckAct"; actId: string; outcome: Outcome }

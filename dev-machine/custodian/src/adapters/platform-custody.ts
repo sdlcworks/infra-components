@@ -1,10 +1,10 @@
 import { deriveConductionOpen } from "../../../../organization-integrations/dev-machine/conduction-open.ts";
 import type { OfferingAllocation } from "../../../../organization-integrations/dev-machine/entitlement-reader.ts";
-import { CONFIDENTIAL_INPUT_COGNITION, DEMAND_KIND_MEMBER_ACT } from "../constants.ts";
+import { CONFIDENTIAL_INPUT_COGNITION } from "../constants.ts";
 import type {
-  Demand, MachineIdentity, MemberAct, OpenAndDispatchInput, RetirementCause, SpanView, SuspensionBasis,
+  MachineIdentity, MemberAct, OpenAndDispatchInput, RetirementCause, SpanView, SuspensionBasis,
 } from "../model.ts";
-import { machineKey, reservationKey, sha256hex } from "../names.ts";
+import { machineKey, machineReservation, reservationKey, sha256hex } from "../names.ts";
 import { PortRefusal, type TaskCustody } from "../ports.ts";
 import { PlatformHttp, textField, timestamp, z } from "./platform-http.ts";
 
@@ -81,6 +81,7 @@ function projectSpan(conduction: Conduction, key: string, index: number): SpanVi
   const terminalClass = terminalClasses[status as keyof typeof terminalClasses] ?? null;
   const resume = conduction.demands.filter(demand => demand.kind === "resume" && demand.settlement === "running").at(-1);
   const resuming = status === "paused" && conduction.demands.some(demand => demand.kind === "resume" && !demand.settled_at);
+  const pause = conduction.demands.filter(demand => demand.kind === "pause" && demand.settled_at).at(-1);
   const pin = conduction.composition;
   return {
     reservationKey: reservationKey(key, index),
@@ -88,7 +89,7 @@ function projectSpan(conduction: Conduction, key: string, index: number): SpanVi
     spanIndex: index,
     state: terminalClass ? "terminal" : resuming ? "dispatched" : activeStates[status as keyof typeof activeStates],
     terminalClass,
-    horizonRemainingSeconds: null,
+    restingSince: status === "paused" ? pause?.settled_at ?? null : null,
     composition: pin ? {
       releaseId: pin.package + ":" + pin.version,
       definitionPath: "",
@@ -103,12 +104,10 @@ function projectSpan(conduction: Conduction, key: string, index: number): SpanVi
 export class PlatformTaskCustody implements TaskCustody {
   private readonly http: PlatformHttp;
   private readonly organizationId: string;
-  private readonly withdrawalEvidence: (principal: string) => Promise<string>;
 
-  constructor(http: PlatformHttp, organizationId: string, withdrawalEvidence: (principal: string) => Promise<string>) {
+  constructor(http: PlatformHttp, organizationId: string) {
     this.http = http;
     this.organizationId = organizationId;
-    this.withdrawalEvidence = withdrawalEvidence;
   }
 
   private async read(selector: Selector): Promise<Conduction> {
@@ -140,13 +139,13 @@ export class PlatformTaskCustody implements TaskCustody {
   }
 
   async listSpans(key: string, identity?: MachineIdentity): Promise<SpanView[]> {
-    if (!identity || identity.organizationId !== this.organizationId ||
-        key !== machineKey(identity.organizationId, identity.projectId, identity.principalId)) {
+    if (!identity || identity.organizationId !== this.organizationId || !identity.devEnvironment ||
+        key !== machineKey(identity.organizationId, identity.devEnvironment)) {
       throw new PortRefusal("conduction-machine-coordinate-absent");
     }
-    const personalReservation = ["machine", identity.organizationId, identity.principalId].join(":");
-    const reservation = identity.machineReservation ?? personalReservation;
-    if (reservation !== personalReservation && !reservation.startsWith(personalReservation + ":")) {
+    const environmentReservation = machineReservation(identity.organizationId, identity.devEnvironment);
+    const reservation = identity.machineReservation ?? environmentReservation;
+    if (reservation !== environmentReservation) {
       throw new PortRefusal("conduction-coordinate-mismatch");
     }
     const head = await this.read({ machine_reservation: reservation }).catch((error: unknown) => {
@@ -164,8 +163,9 @@ export class PlatformTaskCustody implements TaskCustody {
     const allocation = context.allocation as Partial<OfferingAllocation>;
     const seat = allocation.offering;
     if (!seat || seat.organizationId !== this.organizationId || allocation.organizationId !== seat.organizationId ||
-        allocation.principalId !== seat.member || context.act.organizationId !== seat.organizationId ||
-        evidence.actor_principal !== seat.member || context.act.projectId !== allocation.projectId) {
+        allocation.principalId !== seat.member || allocation.devEnvironment !== seat.devEnvironment ||
+        context.act.organizationId !== seat.organizationId || context.act.devEnvironment !== seat.devEnvironment ||
+        evidence.actor_principal !== seat.member) {
       throw new PortRefusal("allocation-absent");
     }
     if (Object.hasOwn(input.inputAssignment, CONFIDENTIAL_INPUT_COGNITION)) throw new PortRefusal("input-refused");
@@ -179,18 +179,18 @@ export class PlatformTaskCustody implements TaskCustody {
     if (opening.machine_reservation !== reservationIdentity) throw new PortRefusal("conduction-coordinate-mismatch");
     const current = await this.read({ conduction_id: opening.conduction_id });
     if (current.machine_reservation !== reservationIdentity) throw new PortRefusal("conduction-coordinate-mismatch");
-    const { organizationId, projectId, principalId } = context.allocation;
-    const spans = await this.lineage(current, machineKey(organizationId, projectId, principalId));
+    const { organizationId, devEnvironment } = context.allocation;
+    const spans = await this.lineage(current, machineKey(organizationId, devEnvironment));
     const span = spans[spans.length - 1];
     return opening.disposition === "opened" ? { ...span, composition: input.composition } : span;
   }
 
-  private holder(conduction: Conduction): string {
-    const [kind, organizationId, principal] = conduction.machine_reservation.split(":");
-    if (kind !== "machine" || organizationId !== this.organizationId || !principal) {
+  private environment(conduction: Conduction): string {
+    const [kind, organizationId, devEnvironment] = conduction.machine_reservation.split(":");
+    if (kind !== "machine" || organizationId !== this.organizationId || !devEnvironment) {
       throw new PortRefusal("conduction-coordinate-mismatch");
     }
-    return principal;
+    return devEnvironment;
   }
 
   private async demand(taskId: string, requestId: string, kind: "pause" | "resume" | "cancel", evidence?: object): Promise<void> {
@@ -212,33 +212,29 @@ export class PlatformTaskCustody implements TaskCustody {
     if (!act) throw new PortRefusal("evidence-absent");
     const evidence = summoningAct(act);
     if (act.organizationId !== this.organizationId ||
-        this.holder(await this.read({ conduction_id: taskId })) !== act.principalId) {
+        this.environment(await this.read({ conduction_id: taskId })) !== act.devEnvironment) {
       throw new PortRefusal("conduction-coordinate-mismatch");
     }
     await this.demand(taskId, act.actId, "resume", { summoning_act: evidence });
   }
 
-  async renewAndResume(taskId: string, demand: Demand, grantSeconds: number, act?: MemberAct): Promise<void> {
-    if (!act || demand.kind !== DEMAND_KIND_MEMBER_ACT || demand.coordinate !== act.actId ||
-        !Number.isSafeInteger(grantSeconds) || grantSeconds <= 0) {
-      throw new PortRefusal("evidence-invalid");
-    }
-    await this.resume(taskId, act);
-  }
-
   async retire(taskId: string, cause: RetirementCause, act?: MemberAct): Promise<void> {
-    if (cause === "entitlement-withdrawn") {
+    if (cause === "dormancy-expiry") {
       const current = await this.read({ conduction_id: taskId });
       if (Object.hasOwn(terminalClasses, current.run_status)) return;
-      const evidence = await this.withdrawalEvidence(this.holder(current));
+      const restingSince = current.run_status === "paused"
+        ? current.demands.filter(demand => demand.kind === "pause" && demand.settled_at).at(-1)?.settled_at
+        : undefined;
+      if (!restingSince) return;
+      const evidence = JSON.stringify({ machine_reservation: current.machine_reservation, resting_since: restingSince });
       await this.demand(taskId, sha256hex(JSON.stringify(["cancel", taskId, evidence])), "cancel", {
-        conclusion: { cause: "allocation-withdrawn", evidence_reference: evidence },
+        conclusion: { cause: "dormancy-expiry", evidence_reference: evidence },
       });
       return;
     }
     if (!act?.actId || (cause === "member-act" && act.kind !== "retire")) throw new PortRefusal("cause-absent");
     if (act.organizationId !== this.organizationId ||
-        this.holder(await this.read({ conduction_id: taskId })) !== act.principalId) {
+        this.environment(await this.read({ conduction_id: taskId })) !== act.devEnvironment) {
       throw new PortRefusal("conduction-coordinate-mismatch");
     }
     await this.demand(taskId, act.actId, "cancel", {

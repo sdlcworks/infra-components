@@ -1,30 +1,21 @@
-import { createRequire } from "node:module";
 import {
   POWER_POLICY_DORMANCY_RETENTION, POWER_POLICY_REST_HORIZON, POWER_POLICY_SPAN_CEILING,
   POWER_POLICY_WITNESS_HORIZON,
 } from "../../dev-machine/custodian/src/constants.ts";
 import type { Allocation, MachineIdentity } from "../../dev-machine/custodian/src/model.ts";
+import { machineReservation } from "../../dev-machine/custodian/src/names.ts";
 import type { EntitlementReader } from "../../dev-machine/custodian/src/ports.ts";
 import {
   anchorSchema, offeringConfigurationSchema, parseMemberAllocation,
   type Anchor, type MemberAllocation, type OfferingConfiguration,
 } from "./schemas.ts";
 
-const require = createRequire(new URL("../../.js/package.json", import.meta.url));
-const { z }: typeof import("zod") = require("zod");
-
-export type FoundingReceipt = {
-  key: string;
-  succeeded: boolean;
-  foundedAt: string;
-  project: string;
-  mainBranch: string | null;
-};
-
-type ReadFoundingReceipts = (organizationId: string) => Promise<readonly FoundingReceipt[]>;
-
-export type EffectiveAllocation = {
-  member: string;
+export type EffectiveEnvironment = {
+  devEnvironment: string;
+  holder: string;
+  projectId: string;
+  machineReservation: string;
+  anchor: Anchor;
   configuration: unknown;
   offering: { name: string; binding?: string; configuration: unknown };
 };
@@ -32,13 +23,13 @@ export type EffectiveAllocation = {
 export type EntitlementReadback = {
   organizationId: string;
   revisionWitness: string;
-  approved: readonly EffectiveAllocation[];
-  revokedPrincipals: readonly string[];
+  environments: readonly EffectiveEnvironment[];
 };
 
 export type SeatedMachineAllocation = {
   organizationId: string;
   revisionWitness: string;
+  devEnvironment: string;
   member: string;
   offeringName: string;
   providerBinding?: string;
@@ -55,69 +46,30 @@ interface OfferingEntitlementReader extends EntitlementReader {
 
 type ReaderDependencies = {
   readEntitlements(organizationId?: string): Promise<readonly EntitlementReadback[]>;
-  readFoundingReceipts: ReadFoundingReceipts;
-  projectIdFor(organizationId: string, project: string): Promise<string>;
   witnessHorizonSeconds: number;
 };
 
-const receiptInstant = z.iso.datetime({ offset: true });
-
-function compareText(left: string, right: string): number {
-  if (left === right) return 0;
-  return left < right ? -1 : 1;
-}
-
-export async function resolveAnchor(
-  organizationId: string, explicit: Anchor | undefined, readFoundingReceipts: ReadFoundingReceipts,
-): Promise<Anchor> {
-  if (explicit) return explicit;
-
-  const successful = (await readFoundingReceipts(organizationId))
-    .filter(receipt => receipt.succeeded)
-    .map(receipt => {
-      if (!receiptInstant.safeParse(receipt.foundedAt).success || !receipt.key) throw new Error("anchor-underivable");
-      const milliseconds = Date.parse(receipt.foundedAt);
-      const submilliseconds = receipt.foundedAt.match(/\.(\d+)/)?.[1].slice(3).replace(/0+$/, "") ?? "";
-      return { receipt, milliseconds, submilliseconds };
-    })
-    .sort((left, right) => left.milliseconds - right.milliseconds ||
-      compareText(left.submilliseconds, right.submilliseconds) || compareText(left.receipt.key, right.receipt.key));
-  const first = successful[0];
-  if (!first || successful.some(candidate =>
-    candidate.milliseconds === first.milliseconds && candidate.submilliseconds === first.submilliseconds &&
-    candidate.receipt.key === first.receipt.key &&
-    (candidate.receipt.project !== first.receipt.project || candidate.receipt.mainBranch !== first.receipt.mainBranch)
-  )) {
-    throw new Error("anchor-underivable");
-  }
-  const anchor = anchorSchema.safeParse({ project: first.receipt.project, branch: first.receipt.mainBranch });
-  if (!anchor.success) throw new Error("anchor-underivable");
-  return anchor.data;
-}
-
-export async function seatMachineAllocation(
+export function seatMachineAllocation(
   { organizationId, revisionWitness }: Pick<EntitlementReadback, "organizationId" | "revisionWitness">,
-  { member, offering, configuration: memberConfiguration }: EffectiveAllocation,
-  readFoundingReceipts: ReadFoundingReceipts,
-): Promise<SeatedMachineAllocation> {
-  if (!offering.name || offering.binding === "") throw new Error("relationship-unresolvable");
+  environment: EffectiveEnvironment,
+): SeatedMachineAllocation {
+  const { devEnvironment, holder, offering } = environment;
+  if (!devEnvironment || !holder || !offering.name || offering.binding === "") throw new Error("relationship-unresolvable");
   const configuration = offeringConfigurationSchema.parse(offering.configuration);
-  const allocation = parseMemberAllocation(memberConfiguration, configuration);
-  const anchor = await resolveAnchor(organizationId, configuration.anchor, readFoundingReceipts);
+  const allocation = parseMemberAllocation(environment.configuration, configuration);
+  const anchor = anchorSchema.parse(environment.anchor);
   return {
-    organizationId, revisionWitness, member, offeringName: offering.name, providerBinding: offering.binding,
-    configuration, allocation, anchor,
+    organizationId, revisionWitness, devEnvironment, member: holder, offeringName: offering.name,
+    providerBinding: offering.binding, configuration, allocation, anchor,
   };
 }
 
-export function reservationIdentity({ organizationId, member, allocation }: SeatedMachineAllocation): string {
-  const coordinates = ["machine", organizationId, member];
-  if (allocation.worktopic_ref !== undefined) coordinates.push(allocation.worktopic_ref);
-  return coordinates.join(":");
+export function reservationIdentity({ organizationId, devEnvironment }: SeatedMachineAllocation): string {
+  return machineReservation(organizationId, devEnvironment);
 }
 
 export function createEntitlementReader({
-  readEntitlements, readFoundingReceipts, projectIdFor, witnessHorizonSeconds,
+  readEntitlements, witnessHorizonSeconds,
 }: ReaderDependencies): OfferingEntitlementReader {
   if (!Number.isSafeInteger(witnessHorizonSeconds) || witnessHorizonSeconds <= 0) {
     throw new Error("policy-incomplete:" + POWER_POLICY_WITNESS_HORIZON);
@@ -125,16 +77,17 @@ export function createEntitlementReader({
   return {
     async approvedAllocations(): Promise<OfferingAllocation[]> {
       const documents = await readEntitlements();
-      return Promise.all(documents.flatMap(document => document.approved.map(async effective => {
-        const offering = await seatMachineAllocation(document, effective, readFoundingReceipts);
-        const { anchor, configuration, member, organizationId } = offering;
+      return documents.flatMap(document => document.environments.map(environment => {
+        const offering = seatMachineAllocation(document, environment);
+        const { anchor, configuration, devEnvironment, member, organizationId } = offering;
         return {
           organizationId,
+          devEnvironment,
           principalId: member,
-          projectId: await projectIdFor(organizationId, anchor.project),
+          projectId: environment.projectId,
           projectName: anchor.project,
           branchName: anchor.branch,
-          allocationId: reservationIdentity(offering),
+          allocationId: environment.machineReservation,
           offering,
           configuration: {
             power_policy: {
@@ -149,19 +102,10 @@ export function createEntitlementReader({
             ...(configuration.founding_brief === undefined ? {} : { founding_brief: configuration.founding_brief }),
           },
         };
-      })));
+      }));
     },
-    async withdrawnPrincipals(identity?: MachineIdentity): Promise<string[]> {
-      const documents = await readEntitlements(identity?.organizationId);
-      const principals = new Set<string>();
-      for (const document of documents) {
-        if (identity && document.organizationId !== identity.organizationId) continue;
-        const approved = new Set(document.approved.map(allocation => allocation.member));
-        for (const principal of document.revokedPrincipals) {
-          if ((!identity || principal === identity.principalId) && !approved.has(principal)) principals.add(principal);
-        }
-      }
-      return [...principals];
+    async withdrawnPrincipals(_identity?: MachineIdentity): Promise<string[]> {
+      return [];
     },
   };
 }

@@ -5,7 +5,7 @@ import { readPolicy } from "../../dev-machine/custodian/src/policy.ts";
 import type { CompositionSource, EntitlementReader } from "../../dev-machine/custodian/src/ports.ts";
 import { createCompositionSource, deriveConductionOpen } from "./conduction-open.ts";
 import {
-  createEntitlementReader, resolveAnchor, seatMachineAllocation, type EntitlementReadback, type FoundingReceipt,
+  createEntitlementReader, seatMachineAllocation, type EntitlementReadback,
 } from "./entitlement-reader.ts";
 import defaultConfiguration from "./default-configuration.json" with { type: "json" };
 import offering from "./index.ts";
@@ -50,6 +50,9 @@ test("defaults optional policy and refuses fields outside the launch contract", 
   ]) {
     assert.equal(offeringConfigurationSchema.safeParse({ ...requiredConfiguration, ...extra }).success, false);
   }
+  assert.equal(offeringConfigurationSchema.safeParse({
+    ...requiredConfiguration, allocation_mode: "personal-persistent",
+  }).success, true);
   assert.equal(offering.opts.memberAllocationSchema.safeParse({ size: "large" }).success, false);
 });
 
@@ -81,92 +84,50 @@ test("defaults cognition groups to provider labels and drops dereferenced bindin
 const readback: EntitlementReadback = {
   organizationId: "company",
   revisionWitness: "revision-7",
-  approved: [{
-    member: "member",
+  environments: [{
+    devEnvironment: "env-7",
+    holder: "member",
+    projectId: "project-id",
+    machineReservation: "machine:company:env-7",
+    anchor: { project: "ledger-project", branch: "dev" },
+    configuration: { cognition_standing: "none" },
     offering: {
       name: "engineering-machine",
       binding: "compute",
       configuration: {
         ...requiredConfiguration,
-        anchor: { project: "ledger-project", branch: "trunk" },
         composition_version_policy: "hold",
         recovery_grade: "disk-only",
       },
     },
-    configuration: { cognition_standing: "none", worktopic_ref: "PX-42" },
   }],
-  revokedPrincipals: ["was-approved", "member"],
 };
 
-const noReceipts = async () => { throw new Error("founding receipts were read"); };
-const receipt: FoundingReceipt = {
-  key: "receipt-b",
-  succeeded: true,
-  foundedAt: "2026-10-01T12:00:00.123456789Z",
-  project: "first-project",
-  mainBranch: "main",
-};
-
-test("uses an explicit anchor without reading founding receipts", async () => {
-  const anchor = { project: "chosen", branch: "trunk" };
-  assert.deepEqual(await resolveAnchor("company", anchor, noReceipts), anchor);
-});
-
-test("derives the earliest successful founding anchor by instant then receipt key", async () => {
-  assert.deepEqual(await resolveAnchor("company", undefined, async organizationId => {
-    assert.equal(organizationId, "company");
-    return [
-      { ...receipt, key: "receipt-0", project: "later", foundedAt: "2026-10-01T12:00:00.123456790Z" },
-      receipt,
-      { ...receipt, key: "receipt-a", project: "tied-first", foundedAt: "2026-10-01T13:00:00.123456789+01:00" },
-      { ...receipt, project: "failed", foundedAt: "2026-09-01T10:00:00Z", succeeded: false },
-    ];
-  }), { project: "tied-first", branch: "main" });
-});
-
-test("refuses missing, ambiguous, and unusable earliest founding anchors by name", async () => {
-  for (const receipts of [
-    [],
-    [receipt, receipt, { ...receipt, project: "conflicting" }],
-    [{ ...receipt, foundedAt: "1" }],
-    [{ ...receipt, mainBranch: null }, { ...receipt, foundedAt: "2026-10-02T12:00:00Z" }],
-  ]) {
-    await assert.rejects(resolveAnchor("company", undefined, async () => receipts), { message: "anchor-underivable" });
-  }
-});
-
-test("seats approved readback in E4 and reads only observed revocations in scope", async () => {
+test("seats allocated dev environments and reports no member-grain withdrawals", async () => {
   const reader = createEntitlementReader({
     readEntitlements: async organizationId => {
       const documents = [readback, {
-        organizationId: "other", revisionWitness: "revision-2", approved: [], revokedPrincipals: ["other-revoked"],
+        organizationId: "other", revisionWitness: "revision-2", environments: [],
       }];
       return documents.filter(document => organizationId === undefined || document.organizationId === organizationId);
-    },
-    readFoundingReceipts: noReceipts,
-    projectIdFor: async (organizationId, project) => {
-      assert.equal(organizationId, "company");
-      assert.equal(project, "ledger-project");
-      return "project-id";
     },
     witnessHorizonSeconds: 60,
   });
   const [allocation] = await reader.approvedAllocations();
   assert.equal(allocation.offering.revisionWitness, "revision-7");
   assert.equal(allocation.organizationId, "company");
+  assert.equal(allocation.devEnvironment, "env-7");
   assert.equal(allocation.principalId, "member");
   assert.equal(allocation.projectId, "project-id");
   assert.equal(allocation.projectName, "ledger-project");
-  assert.equal(allocation.branchName, "trunk");
-  assert.equal(allocation.allocationId, "machine:company:member:PX-42");
+  assert.equal(allocation.branchName, "dev");
+  assert.equal(allocation.allocationId, "machine:company:env-7");
   assert.deepEqual(readPolicy(allocation.configuration), {
     span_ceiling_seconds: 7200, rest_horizon_seconds: 900, dormancy_retention_seconds: 86400,
     witness_horizon_seconds: 60, release: undefined, upgrade: "hold",
   });
   const port: EntitlementReader = reader;
-  assert.deepEqual(await port.withdrawnPrincipals(), ["was-approved", "other-revoked"]);
-  assert.deepEqual(await reader.withdrawnPrincipals({ ...allocation, principalId: "was-approved" }), ["was-approved"]);
-  assert.deepEqual(await reader.withdrawnPrincipals({ ...allocation, principalId: "other-revoked" }), []);
+  assert.deepEqual(await port.withdrawnPrincipals(), []);
   assert.deepEqual(await reader.withdrawnPrincipals(allocation), []);
 });
 
@@ -188,17 +149,18 @@ const opening = {
   summoningAct: { actor_principal: "member", kind: "arrival", observed_instant: "2026-10-04T10:00:00Z" },
 } as const;
 
-test("derives all opening coordinates from approval and the component relationship", async () => {
-  const seat = await seatMachineAllocation(readback, readback.approved[0], noReceipts);
+test("derives all opening coordinates from the environment's allocation and relationship", async () => {
+  const seat = seatMachineAllocation(readback, readback.environments[0]);
   assert.equal(seat.providerBinding, "compute");
+  assert.equal(seat.devEnvironment, "env-7");
   assert.equal(seat.configuration.realization, "publisher/aws-ec2");
   assert.deepEqual(await deriveConductionOpen(seat, opening, compositionSource), {
-    reservationIdentity: "machine:company:member:PX-42",
+    reservationIdentity: "machine:company:env-7",
     payload: {
       request_id: "req-123",
       organization_id: "company",
-      machine: { offering_component: "engineering-machine", holder_principal: "member", worktopic_ref: "PX-42" },
-      anchor: { project: "ledger-project", branch: "trunk" },
+      machine: { offering_component: "engineering-machine", holder_principal: "member", dev_environment: "env-7" },
+      anchor: { project: "ledger-project", branch: "dev" },
       composition: { reference: "composition-package-t3-code:v2", digest: "a".repeat(64) },
       provider_relationship: "engineering-machine",
       allocation_evidence: { revision_witness: "revision-7" },
@@ -210,12 +172,12 @@ test("derives all opening coordinates from approval and the component relationsh
 });
 
 test("holds a predecessor pin on a successor and resolves live when the policy is current", async () => {
-  const seat = await seatMachineAllocation({
+  const seat = seatMachineAllocation({
     organizationId: "company", revisionWitness: "revision-8",
   }, {
-    ...readback.approved[0],
+    ...readback.environments[0],
     configuration: {},
-  }, noReceipts);
+  });
   const continuation = {
     taskId: "span-1",
     composition: {
@@ -227,8 +189,10 @@ test("holds a predecessor pin on a successor and resolves live when the policy i
   const held = await deriveConductionOpen(seat, { ...opening, continuation }, {
     async current() { throw new Error("live designation was read for a held pin"); },
   });
-  assert.equal(held.reservationIdentity, "machine:company:member");
-  assert.deepEqual(held.payload.machine, { offering_component: "engineering-machine", holder_principal: "member" });
+  assert.equal(held.reservationIdentity, "machine:company:env-7");
+  assert.deepEqual(held.payload.machine, {
+    offering_component: "engineering-machine", holder_principal: "member", dev_environment: "env-7",
+  });
   assert.deepEqual(held.payload.composition, { reference: "composition-package-t3-code:v1", digest: "b".repeat(64) });
   assert.equal(held.payload.lifecycle.continuation_of, "span-1");
 
@@ -255,7 +219,7 @@ test("feeds E4 the live designation's immutable artifact and refuses unresolved 
 });
 
 test("refuses a confidential cognition facet in ordinary opening inputs", async () => {
-  const seat = await seatMachineAllocation(readback, readback.approved[0], noReceipts);
+  const seat = seatMachineAllocation(readback, readback.environments[0]);
   await assert.rejects(deriveConductionOpen(seat, {
     ...opening, inputDocument: { ...opening.inputDocument, PROVIDED_COGNITION_FACET: "confidential" },
   }, compositionSource), { message: "input-refused" });

@@ -3,13 +3,11 @@ import { createCompositionSource } from "../../../../organization-integrations/d
 import { createEntitlementReader } from "../../../../organization-integrations/dev-machine/entitlement-reader.ts";
 import { offeringConfigurationSchema, memberAllocationSchema } from "../../../../organization-integrations/dev-machine/schemas.ts";
 import { PortRefusal, PortTransportFault } from "../ports.ts";
-import { PlatformHttp, textField, timestamp, z } from "./platform-http.ts";
+import { PlatformHttp, textField, z } from "./platform-http.ts";
 
 export type OfferingScope = {
   organizationId: string;
   componentName: string;
-  projectName: string;
-  projectId: string;
   witnessHorizonSeconds: number;
 };
 
@@ -17,18 +15,16 @@ const entitlementSchema = z.object({
   organization_id: textField,
   component_name: textField,
   revision_witness: z.string(),
-  standing: z.enum(["offered", "absent"]),
-  policy: offeringConfigurationSchema.optional(),
-  members: z.array(z.object({
-    principal_kind: z.literal("member"),
-    principal_id: textField,
-    standing: z.enum(["approved", "revoked", "requested", "refused", "withdrawn"]),
-    configuration: memberAllocationSchema.optional(),
-    admitted_principal_ids: z.array(textField).optional(),
-    allocation_observation: z.object({
-      revision_witness: textField,
-      observed_at: timestamp,
-    }).optional(),
+  policy: offeringConfigurationSchema.nullish(),
+  dev_environments: z.array(z.object({
+    dev_environment: textField,
+    project_id: textField,
+    project_name: textField,
+    branch_name: textField,
+    holder_principal_id: textField,
+    machine_reservation: textField,
+    standing: z.enum(["preparing", "refused", "allocated", "awaiting-offering", "offering-withdrawn", "dissolved"]),
+    configuration: memberAllocationSchema.nullish(),
   })),
 });
 
@@ -38,8 +34,9 @@ export function platformEntitlement(http: PlatformHttp, scope: OfferingScope) {
 
   async function read() {
     const result = await http.intent(path, entitlementSchema);
+    const allocated = result.dev_environments.some(environment => environment.standing === "allocated");
     if (result.organization_id !== scope.organizationId || result.component_name !== scope.componentName ||
-        (result.standing === "offered" && (!result.policy || !result.revision_witness))) {
+        (allocated && (!result.policy || !result.revision_witness))) {
       throw new PortRefusal("entitlement-scope-invalid");
     }
     return result;
@@ -49,16 +46,21 @@ export function platformEntitlement(http: PlatformHttp, scope: OfferingScope) {
   const seat = (result: Entitlement) => [{
     organizationId: scope.organizationId,
     revisionWitness: result.revision_witness,
-    approved: result.members.filter(member => member.standing === "approved").map(member => {
-      if (!result.policy || !member.configuration) throw new PortRefusal("entitlement-allocation-incomplete");
+    environments: result.dev_environments.filter(environment => environment.standing === "allocated").map(environment => {
+      if (!result.policy || !environment.configuration) throw new PortRefusal("entitlement-allocation-incomplete");
+      if (environment.machine_reservation !==
+          ["machine", scope.organizationId, environment.dev_environment].join(":")) {
+        throw new PortRefusal("entitlement-reservation-invalid");
+      }
       return {
-        member: member.principal_id, configuration: member.configuration,
+        devEnvironment: environment.dev_environment,
+        holder: environment.holder_principal_id,
+        projectId: environment.project_id,
+        machineReservation: environment.machine_reservation,
+        anchor: { project: environment.project_name, branch: environment.branch_name },
+        configuration: environment.configuration,
         offering: { name: scope.componentName, configuration: result.policy },
       };
-    }),
-    revokedPrincipals: result.members.filter(member => member.standing === "revoked").map(member => {
-      if (!member.allocation_observation) throw new PortRefusal("entitlement-withdrawal-unwitnessed");
-      return member.principal_id;
     }),
   }];
 
@@ -67,42 +69,17 @@ export function platformEntitlement(http: PlatformHttp, scope: OfferingScope) {
       if (organizationId !== scope.organizationId) throw new PortRefusal("entitlement-scope-invalid");
       return seat(result ?? await read());
     },
-    async readFoundingReceipts() {
-      throw new PortRefusal("anchor-underivable");
-    },
-    async projectIdFor(organizationId, projectName) {
-      if (organizationId !== scope.organizationId || projectName !== scope.projectName) {
-        throw new PortRefusal("anchor-project-coordinate-unconfigured");
-      }
-      return scope.projectId;
-    },
     witnessHorizonSeconds: scope.witnessHorizonSeconds,
   });
   return {
     reader: {
       async approvedAllocations() {
         const result = await read();
-        const admissions = new Map(result.members.map(member => [member.principal_id, member.admitted_principal_ids]));
         return (await reader(result).approvedAllocations()).map(allocation => ({
           ...allocation, machineReservation: allocation.allocationId,
-          admittedPrincipalIds: admissions.get(allocation.principalId),
         }));
       },
       withdrawnPrincipals: reader().withdrawnPrincipals,
-    },
-    async withdrawalEvidence(principal: string): Promise<string> {
-      const { members } = await read();
-      const observation = members.find(member =>
-        member.principal_id === principal && member.standing === "revoked",
-      )?.allocation_observation;
-      if (!observation) throw new PortRefusal("entitlement-withdrawal-unwitnessed");
-      return JSON.stringify({
-        organization_id: scope.organizationId,
-        component_name: scope.componentName,
-        principal_id: principal,
-        revision_witness: observation.revision_witness,
-        observed_at: observation.observed_at,
-      });
     },
   };
 }

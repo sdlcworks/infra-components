@@ -1,7 +1,7 @@
 import type { Command, SealedEnvelope, SupervisorTestimony } from "../../../ade-compositions/t3-code/supervisor/protocol.ts";
 import type { MachineRegistration } from "../../access-broker/src/machines.ts";
 import type {
-  Allocation, CognitionUsageFact, CompositionRelease, CustodianState, Demand, LaneAddress, MachineIdentity,
+  Allocation, CognitionUsageFact, CompositionRelease, CustodianState, LaneAddress, MachineIdentity,
   MemberAct, OpenAndDispatchInput, Outcome, Presence, RetireSignal, RetirementCause, SeatConveyance, SeatObservation,
   SpanView, SuspensionBasis,
 } from "./model.ts";
@@ -21,7 +21,6 @@ export interface TaskCustody {
   listSpans(machineKey: string, identity?: MachineIdentity): Promise<SpanView[]>;
   openAndDispatch(input: OpenAndDispatchInput, context?: { allocation: Allocation; act: MemberAct }): Promise<SpanView>;
   suspend(taskId: string, basis: SuspensionBasis): Promise<void>;
-  renewAndResume(taskId: string, demand: Demand, grantSeconds: number, act?: MemberAct): Promise<void>;
   resume(taskId: string, act?: MemberAct): Promise<void>;
   retire(taskId: string, cause: RetirementCause, act?: MemberAct): Promise<void>;
 }

@@ -13,48 +13,53 @@ import { PortRefusal, PortTransportFault } from "../src/ports.ts";
 import { fakePlatform, publishedComposition, rejection, success } from "./platform-server.ts";
 
 const scope = {
-  organizationId: "customer-1", componentName: "dev machine", projectName: "origin", projectId: "project-id",
-  witnessHorizonSeconds: 90,
+  organizationId: "customer-1", componentName: "dev machine", witnessHorizonSeconds: 90,
 };
 const entitlementPath = "/organizations/customer-1/dev-environment/entitlement?component_name=dev+machine";
 const policy = {
   realization: "aws-ec2/aws-ec2", composition_package: "composition-package-t3-code",
-  composition_version_policy: "current", anchor: { project: "origin", branch: "main" },
+  composition_version_policy: "current",
   span_ceiling_seconds: 7200, recovery_grade: "disk-only", rest_horizon_seconds: 900,
-  dormancy_retention_seconds: 86400, cognition_bindings: [],
+  dormancy_retention_seconds: 86400, cognition_bindings: [], allocation_mode: "personal-persistent",
 };
 const entitlement = {
   organization_id: "customer-1", component_name: "dev machine", revision_witness: "revision-2",
-  standing: "offered", policy,
-  members: [
-    { principal_id: "approved", principal_kind: "member", standing: "approved", configuration: {
-      cognition_standing: "provided", worktopic_ref: "PX-42",
-    } },
-    { principal_id: "requested", principal_kind: "member", standing: "requested" },
-    { principal_id: "revoked", principal_kind: "member", standing: "revoked", allocation_observation: {
-      revision_witness: "revision-1", observed_at: "2026-12-01T10:09:08Z",
-    } },
+  policy,
+  dev_environments: [
+    {
+      dev_environment: "env-1", project_id: "project-id", project_name: "origin", branch_name: "dev",
+      parent_branch_name: "main", holder_principal_id: "holder", machine_reservation: "machine:customer-1:env-1",
+      standing: "allocated", configuration: { cognition_standing: "provided" },
+      establishment: { act_id: "act-1", kind: "member", actor_principal_id: "holder", established_at: "2026-12-14T10:00:00Z" },
+    },
+    {
+      dev_environment: "env-2", project_id: "project-id", project_name: "origin", branch_name: "dev-2",
+      parent_branch_name: "main", holder_principal_id: "other", machine_reservation: "machine:customer-1:env-2",
+      standing: "preparing",
+      establishment: { act_id: "act-2", kind: "genesis", actor_principal_id: "other", established_at: "2026-12-14T10:00:00Z" },
+    },
   ],
 };
 const entitlementRead = { method: "GET", path: entitlementPath, response: success(entitlement) };
 
-test("seats approved allocations and observed withdrawals from the operator entitlement read", async t => {
-  const origin = await fakePlatform(t, [entitlementRead, entitlementRead, entitlementRead]);
-  const { reader, withdrawalEvidence } = platformEntitlement(new PlatformHttp(origin, "operator-test"), scope);
-  const [approved] = await reader.approvedAllocations();
-  assert.equal(approved.principalId, "approved");
+test("seats allocated dev environments from the operator entitlement read", async t => {
+  const origin = await fakePlatform(t, [entitlementRead]);
+  const { reader } = platformEntitlement(new PlatformHttp(origin, "operator-test"), scope);
+  const allocations = await reader.approvedAllocations();
+  assert.equal(allocations.length, 1);
+  const [approved] = allocations;
+  assert.equal(approved.principalId, "holder");
+  assert.equal(approved.devEnvironment, "env-1");
   assert.equal(approved.projectId, "project-id");
-  assert.equal(approved.branchName, "main");
-  assert.equal(approved.allocationId, "machine:customer-1:approved:PX-42");
+  assert.equal(approved.projectName, "origin");
+  assert.equal(approved.branchName, "dev");
+  assert.equal(approved.allocationId, "machine:customer-1:env-1");
+  assert.equal(approved.machineReservation, "machine:customer-1:env-1");
   assert.equal(approved.offering.revisionWitness, "revision-2");
   assert.deepEqual(approved.configuration.power_policy, {
     span_ceiling_seconds: 7200, rest_horizon_seconds: 900, dormancy_retention_seconds: 86400, witness_horizon_seconds: 90,
   });
-  assert.deepEqual(await reader.withdrawnPrincipals(), ["revoked"]);
-  assert.deepEqual(JSON.parse(await withdrawalEvidence("revoked")), {
-    organization_id: "customer-1", component_name: "dev machine", principal_id: "revoked",
-    revision_witness: "revision-1", observed_at: "2026-12-01T10:09:08Z",
-  });
+  assert.deepEqual(await reader.withdrawnPrincipals(), []);
 });
 
 test("maps named domain and identity refusals once and classifies actual transport faults as retryable", async t => {
@@ -74,17 +79,19 @@ test("maps named domain and identity refusals once and classifies actual transpo
   assert.equal((await reader.approvedAllocations()).length, 1);
 });
 
-test("refuses an unseated anchor and an approved entry without allocation evidence", async t => {
-  const { anchor, ...unseated } = policy;
+test("refuses an allocated environment without evidence or with a foreign reservation", async t => {
+  const [allocated] = entitlement.dev_environments;
   const origin = await fakePlatform(t, [
-    { ...entitlementRead, response: success({ ...entitlement, policy: unseated }) },
-    { ...entitlementRead, response: success({ ...entitlement, members: [{
-      principal_kind: "member", principal_id: "approved", standing: "approved",
+    { ...entitlementRead, response: success({ ...entitlement, dev_environments: [{
+      ...allocated, configuration: undefined,
+    }] }) },
+    { ...entitlementRead, response: success({ ...entitlement, dev_environments: [{
+      ...allocated, machine_reservation: "machine:customer-1:other-env",
     }] }) },
   ]);
   const { reader } = platformEntitlement(new PlatformHttp(origin, "operator-test"), scope);
-  await assert.rejects(reader.approvedAllocations(), { name: "PortRefusal", kind: "anchor-underivable" });
   await assert.rejects(reader.approvedAllocations(), { name: "PortRefusal", kind: "entitlement-allocation-incomplete" });
+  await assert.rejects(reader.approvedAllocations(), { name: "PortRefusal", kind: "entitlement-reservation-invalid" });
 });
 
 test("resolves a designation and verifies its TAR meaning without forwarding the operator project secret", async t => {
@@ -109,19 +116,6 @@ test("resolves a designation and verifies its TAR meaning without forwarding the
   await assert.rejects(source.current(), { name: "PortRefusal", kind: "composition-unresolvable" });
   await assert.rejects(source.current(), (error: unknown) => error instanceof PortRefusal && error.kind === "undesignated");
   assert.deepEqual(seen, [["GET", "/artifact.tar", undefined, undefined], ["GET", "/artifact.tar", undefined, undefined]]);
-});
-
-test("reads the effective admission set with its allocation revision", async t => {
-  const origin = await fakePlatform(t, [{
-    ...entitlementRead,
-    response: success({ ...entitlement, members: [
-      { ...entitlement.members[0], admitted_principal_ids: ["approved", "co-worker"] },
-      ...entitlement.members.slice(1),
-    ] }),
-  }]);
-  const { reader } = platformEntitlement(new PlatformHttp(origin, "operator-test"), scope);
-  const [allocation] = await reader.approvedAllocations();
-  assert.deepEqual(allocation.admittedPrincipalIds, ["approved", "co-worker"]);
 });
 
 test("relays sealed credentials unchanged, supersedes on renewal and retires on withdrawal", async t => {

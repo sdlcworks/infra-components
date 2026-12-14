@@ -11,12 +11,12 @@ import { PortRefusal, type PairingConveyor, type Ports } from "../src/ports.ts";
 
 export const now = Date.parse("2026-11-30T12:00:00Z");
 export const at = new Date(now).toISOString();
-export const identity = { organizationId: "org", projectId: "project", principalId: "principal" };
-export const key = machineKey("org", "project", "principal");
+export const identity = { organizationId: "org", devEnvironment: "dev-env", projectId: "project", principalId: "principal" };
+export const key = machineKey("org", "dev-env");
 export const address = { bucket: "machine-carriage", runPrefix: "carriage/run" };
 export const listen = { host: "10.0.1.5", adePort: 6768, relayPort: 6769 };
 export const allocation: Allocation = {
-  ...identity, allocationId: "allocation", projectName: "project-name", branchName: "main",
+  ...identity, allocationId: "machine:org:dev-env", projectName: "project-name", branchName: "main",
   configuration: {
     power_policy: {
       rest_horizon_seconds: 900, span_ceiling_seconds: 7200, dormancy_retention_seconds: 86400, witness_horizon_seconds: 60,
@@ -41,7 +41,7 @@ export function span(state: SpanView["state"], overrides: Partial<SpanView> = {}
   return {
     reservationKey: reservationKey(key, 1), taskId: "task-1", spanIndex: 1, state,
     terminalClass: state === "terminal" ? "cancelled" : null,
-    horizonRemainingSeconds: 300, composition: release, executingSince: at, ...overrides,
+    restingSince: state === "suspended" ? at : null, composition: release, executingSince: at, ...overrides,
   };
 }
 
@@ -108,7 +108,6 @@ export function fakes(view = world()) {
       },
       async suspend(taskId, basis) { calls.push(["suspend", taskId, basis]); },
       async resume(taskId) { calls.push(["resume", taskId]); },
-      async renewAndResume(taskId, demand, grant) { calls.push(["renew", taskId, demand, grant]); },
       async retire(taskId, cause) {
         calls.push(["retire", taskId, cause]);
         const current = view.machines[key].spans.find(row => row.taskId === taskId);

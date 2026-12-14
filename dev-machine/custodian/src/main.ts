@@ -1,10 +1,8 @@
 import { setTimeout } from "node:timers/promises";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { BrokerHttpRegistrar } from "./adapters/broker-http.ts";
 import { FileStateStore } from "./adapters/file-state.ts";
-import { createPlatformPorts, legacyScope, operatorConfig, platformConfig } from "./adapters/platform.ts";
+import { createPlatformPorts, operatorConfig, platformConfig } from "./adapters/platform.ts";
 import { PlatformHttp } from "./adapters/platform-http.ts";
 import { OfferingCustodians, OfferingRoster, discoverOfferings, offeringDirectory } from "./discovery.ts";
 import { assertPortsWired, unwiredPlatformPorts, type PlatformPorts } from "./adapters/unwired.ts";
@@ -67,19 +65,14 @@ export async function main(
   }
   const config = operatorConfig(env);
   const http = new PlatformHttp(config.url, config.apiSecret);
-  const legacyConfigured = [
-    env.CUSTODIAN_ORGANIZATION_ID, env.CUSTODIAN_OFFERING_COMPONENT,
-    env.CUSTODIAN_ANCHOR_PROJECT, env.CUSTODIAN_ANCHOR_PROJECT_ID,
-  ].some(value => value !== undefined);
-  const legacy = legacyConfigured || existsSync(join(directory, "state.json")) ? legacyScope(env) : undefined;
   const custodians = new OfferingCustodians(scope => {
     const ports = {
       ...createPlatformPorts({ ...config, ...scope }), ...shared,
-      state: new FileStateStore(offeringDirectory(directory, scope, legacy)),
+      state: new FileStateStore(offeringDirectory(directory, scope)),
     };
     return async () => { await converge(ports, await readWorld(ports, options), console.error); };
-  }, console.error, legacy);
-  const roster = new OfferingRoster(directory, legacy);
+  }, console.error);
+  const roster = new OfferingRoster(directory);
   await roster.restore(custodians);
   let discovering = false;
   for (;;) {

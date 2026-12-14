@@ -23,6 +23,7 @@ export const offeringConfigurationSchema = z.strictObject({
   dormancy_retention_seconds: seconds,
   cognition_bindings: z.array(z.strictObject({ binding: name, group: name.optional() })).default([]),
   founding_brief: z.string().min(1).max(4000).optional(),
+  allocation_mode: name.optional(),
 }).meta({
   required: ["realization", "composition_package", "span_ceiling_seconds", "rest_horizon_seconds", "dormancy_retention_seconds"],
 });

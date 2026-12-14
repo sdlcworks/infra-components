@@ -11,6 +11,7 @@ const actsSchema = z.object({
     principalId: textField,
     organizationId: textField,
     projectId: textField,
+    devEnvironment: textField,
     sessionRef: textField,
     at: timestamp,
     machineReservation: textField,
@@ -132,7 +133,7 @@ export function platformOffering(http: PlatformHttp, scope: OfferingScope): Pick
     custody: {
       async retireSignals(identity, taskId) {
         const { conductions } = await http.intent(path + "/custody-withdrawal", withdrawalSchema);
-        const reservation = identity.machineReservation ?? ["machine", identity.organizationId, identity.principalId].join(":");
+        const reservation = identity.machineReservation ?? ["machine", identity.organizationId, identity.devEnvironment].join(":");
         const standing = conductions.find(conduction => conduction.conduction_id === taskId);
         if (!standing) return [];
         if (identity.organizationId !== scope.organizationId || standing.principal_id !== identity.principalId ||

@@ -13,10 +13,10 @@ import { OfferingCustodians, OfferingRoster, discoverOfferings, offeringDirector
 import { fakePlatform, rejection, success } from "./platform-server.ts";
 
 const path = "/dev-environment/offerings?limit=100";
-const alpha = { organizationId: "org", componentName: "dev-alpha", projectId: "alpha", projectName: "A" };
-const beta = { ...alpha, componentName: "dev-beta", projectId: "beta", projectName: "B" };
+const alpha = { organizationId: "org-alpha", componentName: "dev-machine" };
+const beta = { organizationId: "org-beta", componentName: "dev-machine" };
 const wire = (s: typeof alpha) => ({
-  organization_id: s.organizationId, component_name: s.componentName, project_id: s.projectId, project_name: s.projectName,
+  organization_id: s.organizationId, component_name: s.componentName,
 });
 const get = (url: string, offerings: unknown[], cursor?: string) => ({
   method: "GET", path: url, response: success({ offerings, next_cursor: cursor }),
@@ -37,12 +37,12 @@ test("incomplete discovery keeps the previous complete set and rejects malformed
     get(path, [{ organization_id: "org" }]),
   ]), "operator-test");
   const seen: string[] = [];
-  const scopes = new OfferingCustodians(s => async () => { seen.push(s.projectId); }, () => {});
+  const scopes = new OfferingCustodians(s => async () => { seen.push(s.organizationId); }, () => {});
   scopes.replace([beta]);
   for (let i = 0; i < 3; i++) await assert.rejects(async () => scopes.replace(await discoverOfferings(http)));
   scopes.schedule();
   await scopes.settled();
-  assert.deepEqual(seen, ["beta"]);
+  assert.deepEqual(seen, ["org-beta"]);
 });
 
 test("a failed or busy offering cannot duplicate its tick or block other scopes", async () => {
@@ -51,39 +51,37 @@ test("a failed or busy offering cannot duplicate its tick or block other scopes"
   const attempts: string[] = [];
   const reports: string[] = [];
   const scopes = new OfferingCustodians(s => async () => {
-    attempts.push(s.projectId);
-    if (s.projectId === alpha.projectId) { await hold; throw new Error("offline"); }
+    attempts.push(s.organizationId);
+    if (s.organizationId === alpha.organizationId) { await hold; throw new Error("offline"); }
   }, e => reports.push(e));
   scopes.replace([alpha, beta]);
   scopes.schedule();
   scopes.schedule();
   await new Promise<void>(resolve => setImmediate(resolve));
-  assert.deepEqual(attempts, ["alpha", "beta"]);
+  assert.deepEqual(attempts, ["org-alpha", "org-beta"]);
   scopes.schedule();
   release();
   await scopes.settled();
-  assert.deepEqual(attempts, ["alpha", "beta", "beta"]);
+  assert.deepEqual(attempts, ["org-alpha", "org-beta", "org-beta"]);
   assert.ok(reports.some(e => e.startsWith("custodian-offering-retry:")));
 });
 
-test("legacy and discovered scopes keep stable isolated state and a single owner for the legacy project", async () => {
-  const legacy = { ...alpha, componentName: "dev-machine" };
+test("each discovered organization keeps its own isolated state directory", async () => {
   const root = "/var/lib/custodian";
-  assert.equal(offeringDirectory(root, legacy, legacy), root);
-  assert.notEqual(offeringDirectory(root, beta, legacy), root);
+  assert.notEqual(offeringDirectory(root, alpha), root);
   assert.notEqual(offeringDirectory(root, alpha), offeringDirectory(root, beta));
-  assert.equal(offeringDirectory(root, beta), offeringDirectory(root, { ...beta, projectName: "new" }));
+  assert.equal(offeringDirectory(root, beta), offeringDirectory(root, { ...beta }));
   const seen: string[] = [];
-  const fleet = new OfferingCustodians(s => async () => { seen.push(s.componentName); }, () => {}, legacy);
+  const fleet = new OfferingCustodians(s => async () => { seen.push(s.organizationId); }, () => {});
   fleet.replace([alpha, beta]);
   fleet.schedule();
   await fleet.settled();
-  assert.deepEqual(seen.sort(), ["dev-beta", "dev-machine"]);
+  assert.deepEqual(seen.sort(), ["org-alpha", "org-beta"]);
   seen.length = 0;
   fleet.replace([]);
   fleet.schedule();
   await fleet.settled();
-  assert.deepEqual(seen, ["dev-machine"]);
+  assert.deepEqual(seen, []);
 });
 
 test("an omitted retired project survives restart until its broker registration is removed", async t => {

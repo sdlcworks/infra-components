@@ -31,7 +31,6 @@ export class UnwiredTaskCustody extends UnwiredPort implements TaskCustody {
   async listSpans() { return this.refuse(); }
   async openAndDispatch() { return this.refuse(); }
   async suspend() { return this.refuse(); }
-  async renewAndResume() { return this.refuse(); }
   async resume() { return this.refuse(); }
   async retire() { return this.refuse(); }
 }

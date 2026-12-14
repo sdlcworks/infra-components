@@ -297,10 +297,10 @@ test("waits while the code-host facet is in flight", async () => {
 });
 
 test("does not relay a witness for a seat conveyed to another machine", async () => {
-  const otherKey = machineKey("org", "project", "intruder");
+  const otherKey = machineKey("org", "intruder-env");
   const { view, fixture } = seated();
   view.machines[otherKey] = {
-    allocation: null, identity: { ...identity, principalId: "intruder", machineReservation: "machine:org:intruder" },
+    allocation: null, identity: { ...identity, devEnvironment: "intruder-env", principalId: "intruder", machineReservation: "machine:org:intruder-env" },
     spans: [span("executing", { taskId: "task-9" })], address: { bucket: "b", runPrefix: "other" },
     testimony: guest([witness("seated")]), testimonyAgeSeconds: 0, lastAddress: null,
   };

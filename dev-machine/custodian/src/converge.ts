@@ -23,9 +23,9 @@ function without<T>(entries: Record<string, T>, key: string): Record<string, T> 
 }
 
 function identityOf(identity: MachineIdentity, allocation?: Allocation): MachineIdentity {
-  const { organizationId, projectId, principalId } = identity;
+  const { organizationId, devEnvironment, projectId, principalId } = identity;
   const machineReservation = allocation?.machineReservation ?? identity.machineReservation ?? allocation?.allocationId;
-  return { organizationId, projectId, principalId, ...(machineReservation && { machineReservation }) };
+  return { organizationId, devEnvironment, projectId, principalId, ...(machineReservation && { machineReservation }) };
 }
 
 export async function readWorld(
@@ -196,9 +196,7 @@ async function execute(ports: Ports, world: World, save: SaveState, action: Acti
       await ports.tasks.suspend(action.taskId, action.basis);
       return;
     case "Resume":
-    case "RenewAndResume":
-      if (action.kind === "Resume") await ports.tasks.resume(action.taskId, action.act);
-      else await ports.tasks.renewAndResume(action.taskId, action.demand, action.grantSeconds, action.act);
+      await ports.tasks.resume(action.taskId, action.act);
       await save({ outcomes: { ...state.outcomes, [action.act.actId]: { outcome: served, acknowledged: false } } });
       return;
     case "Retire":
@@ -317,7 +315,7 @@ async function execute(ports: Ports, world: World, save: SaveState, action: Acti
 }
 
 const LIFECYCLE_ACTIONS = new Set<Action["kind"]>([
-  "OpenAndDispatch", "Suspend", "Resume", "RenewAndResume", "Retire", "ClearUpgrade", "AckAct", "Pairing", "DiscardPairing",
+  "OpenAndDispatch", "Suspend", "Resume", "Retire", "ClearUpgrade", "AckAct", "Pairing", "DiscardPairing",
 ]);
 
 export async function converge(ports: Ports, world: World, report: Report = () => {}): Promise<void> {

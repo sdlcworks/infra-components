@@ -29,26 +29,24 @@ export function operatorConfig(env: NodeJS.ProcessEnv): OperatorConfig {
   };
 }
 
-export function legacyScope(env: NodeJS.ProcessEnv): MachineScope {
+export function configuredScope(env: NodeJS.ProcessEnv): MachineScope {
   return {
     organizationId: required(env, "CUSTODIAN_ORGANIZATION_ID"),
     componentName: required(env, "CUSTODIAN_OFFERING_COMPONENT"),
-    projectName: required(env, "CUSTODIAN_ANCHOR_PROJECT"),
-    projectId: required(env, "CUSTODIAN_ANCHOR_PROJECT_ID"),
   };
 }
 
 export function platformConfig(env: NodeJS.ProcessEnv) {
-  return { ...operatorConfig(env), ...legacyScope(env) };
+  return { ...operatorConfig(env), ...configuredScope(env) };
 }
 
 export function createPlatformPorts(config: OperatorConfig & MachineScope): PlatformPorts {
   const http = new PlatformHttp(config.url, config.apiSecret);
-  const { reader, withdrawalEvidence } = platformEntitlement(http, config);
+  const { reader } = platformEntitlement(http, config);
   return {
     entitlement: reader,
     composition: platformComposition(http, config.compositionPackage),
-    tasks: new PlatformTaskCustody(http, config.organizationId, withdrawalEvidence),
+    tasks: new PlatformTaskCustody(http, config.organizationId),
     ...platformOffering(http, config),
   };
 }
