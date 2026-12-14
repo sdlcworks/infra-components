@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { ScopeProvisionAnswer } from "./allocation.ts";
 import type { InteriorStore } from "./interior.ts";
-import { jwtExpiry, jwtSubject, type Answer, type IntentName, type PlatformClient } from "./platform.ts";
+import { IDENTITY_EXPIRED, jwtExpiry, jwtSubject, type ActOutcome, type Answer, type IntentName, type PlatformClient } from "./platform.ts";
 import {
   AttachAnswer,
   AttestAnswer,
@@ -13,7 +13,8 @@ import {
   type PendingDemand,
 } from "./wire.ts";
 
-export const IDENTITY_EXPIRED = "identity_expired";
+export { IDENTITY_EXPIRED };
+export const ACT_NOT_GRANTED = "act-not-granted";
 export const ACT_SURFACE_LACKS_ATTENTION = "act-surface-lacks-attention";
 export const EMBODIMENT_CREDENTIAL_ABSENT = "embodiment-credential-absent";
 const RENEWAL_MARGIN_MS = 60_000;
@@ -252,6 +253,16 @@ export class Embodiment {
   ): Promise<Answer<T>> {
     return retryOnExpiry(
       async () => this.client.invoke(intent, input, await this.bearer(), schema) as Promise<Answer<T>>,
+      () => this.invalidate(),
+    );
+  }
+
+  perform(act: string, input: unknown): Promise<Answer<ActOutcome>> {
+    if (!this.granted.has(act)) {
+      return Promise.resolve({ ok: false, refusal: { kind: ACT_NOT_GRANTED, message: act, status: 0 } });
+    }
+    return retryOnExpiry(
+      async () => this.client.perform(act, input, await this.bearer()),
       () => this.invalidate(),
     );
   }

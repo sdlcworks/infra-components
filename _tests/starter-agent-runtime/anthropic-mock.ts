@@ -33,3 +33,19 @@ export function mockAnthropic(respond: (call: AnthropicCall) => Response) {
   }) as typeof fetch;
   return { calls, fetcher };
 }
+
+export function anthropicToolUse(uses: { id: string; name: string; input: unknown }[], opts: { text?: string; model?: string } = {}) {
+  return new Response(JSON.stringify({
+    id: "msg_tool",
+    type: "message",
+    role: "assistant",
+    model: opts.model ?? "claude-opus-5-5",
+    content: [
+      ...(opts.text !== undefined ? [{ type: "text", text: opts.text }] : []),
+      ...uses.map((use) => ({ type: "tool_use", ...use })),
+    ],
+    stop_reason: "tool_use",
+    stop_sequence: null,
+    usage: { input_tokens: 2, output_tokens: 3 },
+  }), { status: 200, headers: { "content-type": "application/json" } });
+}

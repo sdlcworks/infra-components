@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { DeliveredEvent, TokenAnswer } from "./wire.ts";
 
@@ -16,9 +17,18 @@ export type IntentName =
 
 export type Refusal = { kind: string; message: string; status: number };
 export type Answer<T> = { ok: true; value: T } | { ok: false; refusal: Refusal };
+export type ActOutcome = { text: string; refused: boolean };
 
 export const TRANSPORT_FAULT = "transport-fault";
 export const ANSWER_NONCONFORMING = "answer-nonconforming";
+export const IDENTITY_EXPIRED = "identity_expired";
+export const ACT_CALL_REFUSED = "act-call-refused";
+const ACT_PATH = "/mcp";
+const ACT_METHOD = "tools/call";
+const ACT_ACCEPT = "application/json, text/event-stream";
+const SSE_CONTENT_TYPE = "text/event-stream";
+const HTTP_UNAUTHORIZED = 401;
+const TEXT_CONTENT = "text";
 const TRANSPORT_FAULT_STATUS = 0;
 const HTTP_SERVER_ERROR = 500;
 const TOKEN_PATH = "/oauth/token";
@@ -62,6 +72,27 @@ const RefusalBody = z.object({
   error: z.string().optional(),
   error_description: z.string().optional(),
 }).passthrough();
+
+const ActResult = z.object({
+  content: z.array(z.object({ type: z.string(), text: z.string().optional() }).passthrough()).nullable().optional(),
+  isError: z.boolean().optional(),
+}).passthrough();
+
+const ActReply = z.object({
+  id: z.union([z.string(), z.number()]).optional(),
+  result: ActResult.optional(),
+  error: z.object({ code: z.number().optional(), message: z.string().optional() }).passthrough().optional(),
+}).passthrough();
+
+export const actToolName = (act: string) => act.replace(/\./g, "_");
+
+function actReplies(body: string, streamed: boolean): unknown[] {
+  if (!streamed) return [JSON.parse(body)];
+  return body.replace(/\r\n/g, "\n").split("\n\n").flatMap((block) => {
+    const frame = parseFrame(block);
+    return frame === null || frame.data.length === 0 ? [] : [JSON.parse(frame.data)];
+  });
+}
 
 const ProtectedResource = z.object({ resource: z.string() }).passthrough();
 const StreamError = z.object({ kind: z.string().optional(), message: z.string().optional() }).passthrough();
@@ -190,6 +221,43 @@ export class PlatformClient {
       return { ok: false, refusal: fault(String(error)) };
     }
     return this.answer(response, schema);
+  }
+
+  async perform(act: string, input: unknown, bearer: string): Promise<Answer<ActOutcome>> {
+    const id = randomUUID();
+    let response: Response;
+    let body: string;
+    try {
+      response = await this.fetcher(`${this.address}${ACT_PATH}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${bearer}`, "content-type": JSON_CONTENT_TYPE, accept: ACT_ACCEPT },
+        body: JSON.stringify({ jsonrpc: "2.0", id, method: ACT_METHOD, params: { name: actToolName(act), arguments: input ?? {} } }),
+      });
+      if (response.status === HTTP_UNAUTHORIZED) {
+        return { ok: false, refusal: { kind: IDENTITY_EXPIRED, message: act, status: response.status } };
+      }
+      if (!response.ok) return { ok: false, refusal: await refusalOf(response) };
+      body = await response.text();
+    } catch (error) {
+      return { ok: false, refusal: fault(String(error)) };
+    }
+    let replies: unknown[];
+    try {
+      replies = actReplies(body, (response.headers.get("content-type") ?? "").includes(SSE_CONTENT_TYPE));
+    } catch (error) {
+      return { ok: false, refusal: fault(String(error), ANSWER_NONCONFORMING, response.status) };
+    }
+    for (const candidate of replies) {
+      const reply = ActReply.safeParse(candidate);
+      if (!reply.success || reply.data.id !== id) continue;
+      if (reply.data.error !== undefined) {
+        return { ok: false, refusal: { kind: ACT_CALL_REFUSED, message: reply.data.error.message ?? "", status: response.status } };
+      }
+      const content = reply.data.result?.content ?? [];
+      const text = content.map((item) => item.type === TEXT_CONTENT && item.text !== undefined ? item.text : JSON.stringify(item)).join("\n");
+      return { ok: true, value: { text, refused: reply.data.result?.isError === true } };
+    }
+    return { ok: false, refusal: fault(`no reply to ${act}`, ANSWER_NONCONFORMING, response.status) };
   }
 
   async *deliver(

@@ -1,12 +1,14 @@
 import { createHash } from "node:crypto";
 import { resolveCapacity, type StarterCapacity } from "../catalogue.ts";
+import { actTools } from "./acting.ts";
 import { ALLOCATED, allocationAttestation, clampCapacity, judgeAllocation, type AllocationVerdict } from "./allocation.ts";
 import type { Charge } from "./charge.ts";
-import { cognitionFor, type Cognition, type CognitionAnswer, type Material } from "./cognition.ts";
+import { cognitionFor, type Acting, type Cognition, type CognitionAnswer, type Material } from "./cognition.ts";
 import { composeTurn, CONSOLE_MESSAGE_STRUCTURE, type ReasoningTurn } from "./context.ts";
 import type { AgentInterior, InteriorStore } from "./interior.ts";
-import { TRANSPORT_FAULT, type Answer, type IntentName, type PlatformClient, type Refusal } from "./platform.ts";
+import { TRANSPORT_FAULT, type ActOutcome, type Answer, type IntentName, type PlatformClient, type Refusal } from "./platform.ts";
 import {
+  ACT_NOT_GRANTED,
   ACT_SURFACE_LACKS_ATTENTION,
   Embodiment,
   EmbodimentRefused,
@@ -252,6 +254,25 @@ class AgentRun {
     return answer;
   }
 
+  private acting(): Acting {
+    const { tools, acts } = actTools(this.envelope.available_acts ?? []);
+    return { tools, act: (tool, input) => this.perform(acts.get(tool) ?? tool, input) };
+  }
+
+  private async perform(act: string, input: unknown): Promise<ActOutcome> {
+    let answer: Answer<ActOutcome>;
+    try {
+      answer = await this.embodiment.perform(act, input);
+    } catch (error) {
+      if (error instanceof EmbodimentRefused && isStopKind(error.kind)) return this.finish();
+      throw error;
+    }
+    if (answer.ok) return answer.value;
+    if (isStopKind(answer.refusal.kind)) return this.finish();
+    if (answer.refusal.kind !== ACT_NOT_GRANTED) this.deps.log(`agent ${this.agentId} act ${act} refused: ${answer.refusal.kind}`);
+    return { text: JSON.stringify({ rejection_kind: answer.refusal.kind, message: answer.refusal.message }), refused: true };
+  }
+
   private async deliverOnce(): Promise<void> {
     if (!this.embodiment.allows("notification.deliver")) return this.fault("act-not-granted:notification.deliver");
     let backoff = BACKOFF_INITIAL_MS;
@@ -385,7 +406,7 @@ class AgentRun {
     const capacity = clampCapacity(resolved.capacity, allocation.ceiling);
     const turn = composeTurn(this.envelope.definition.charter, truth.messages, heldIdentityId, capacity);
     if (turn === null) return null;
-    const answer = await this.think(turn, capacity);
+    const answer = await this.think(turn, capacity, this.acting());
     return { ...answer, frontier: turn.includedFrontier };
   }
 
@@ -403,7 +424,7 @@ class AgentRun {
     };
   }
 
-  private async think(turn: ReasoningTurn, capacity: StarterCapacity): Promise<{ text: string; model: string }> {
+  private async think(turn: ReasoningTurn, capacity: StarterCapacity, acting: Acting): Promise<{ text: string; model: string }> {
     let redisclosed = false;
     let unavailable = 0;
     while (true) {
@@ -419,7 +440,7 @@ class AgentRun {
       const material = this.material;
       const face = this.deps.cognition(material.provider_label);
       if (face === null) return this.fault(`cognition-provider-unsupported:${material.provider_label}`);
-      const answer: CognitionAnswer = await face.think(turn, capacity, material);
+      const answer: CognitionAnswer = await face.think(turn, capacity, material, acting);
       if (answer.outcome === "answered") {
         if (answer.consumption !== undefined) {
           this.consumption = { provider_label: material.provider_label, model: answer.model, ...answer.consumption };

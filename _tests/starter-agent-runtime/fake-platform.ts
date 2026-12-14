@@ -14,7 +14,7 @@ export const RESOURCE = "https://platform.test/";
 export const CONSOLE_STRUCTURE = "application/vnd.sdlc.console.conversation-message+json";
 
 export type RecordedRequest = {
-  intent: IntentName | "token" | "resource";
+  intent: IntentName | "token" | "resource" | "act";
   bearer?: string;
   body: unknown;
   query: Record<string, string>;
@@ -48,6 +48,10 @@ export type LedgerEvent = {
 
 export type Refusal = { status: number; kind: string; message?: string };
 
+export type ActAnswer =
+  | { text: string; isError?: boolean }
+  | { rpcError: { code: number; message: string } };
+
 export type FakeWorld = {
   resource: string;
   tokens: Map<string, { sub: string; next: string; chain: "standing" | "embodiment" }>;
@@ -66,6 +70,8 @@ export type FakeWorld = {
   attachments: Set<string>;
   standingIntervalMs: number;
   tokenTtlSeconds: number;
+  acts: Map<string, (args: Record<string, unknown>) => ActAnswer>;
+  actsAnswerJson?: boolean;
 };
 
 let sequence = 0;
@@ -173,6 +179,7 @@ export function newWorld(): FakeWorld & { standingSeed: { refresh_token: string;
     attachments: new Set(),
     standingIntervalMs: 200,
     tokenTtlSeconds: 3600,
+    acts: new Map(),
   };
   return Object.assign(world, { standingSeed: { refresh_token: standingRefresh, client_id: STANDING_CLIENT }, embodimentRefresh });
 }
@@ -236,6 +243,12 @@ export function startFakePlatform(world: FakeWorld): { address: string; requests
         const access = accessToken(entry.sub, world.tokenTtlSeconds);
         world.accessChains.set(access, entry.chain);
         return json({ access_token: access, refresh_token: entry.next, expires_in: world.tokenTtlSeconds, token_type: "Bearer" });
+      }
+      if (url.pathname === "/mcp" && request.method === "POST") {
+        const rpc = await request.json() as { id: string; method: string; params: { name: string; arguments: Record<string, unknown> } };
+        requests.push({ intent: "act", bearer, body: rpc, query, path: url.pathname, headers });
+        if (bearer === undefined || !world.accessChains.has(bearer)) return new Response(null, { status: 401 });
+        return actReply(world, rpc);
       }
       const route = routeOf(request.method, url.pathname);
       if (route === null) return json({ message: "not found" }, 404);
@@ -331,6 +344,20 @@ export function startFakePlatform(world: FakeWorld): { address: string; requests
     },
   });
   return { address: `http://127.0.0.1:${server.port}`, requests, stop: () => server.stop(true) };
+}
+
+function actReply(world: FakeWorld, rpc: { id: string; params: { name: string; arguments: Record<string, unknown> } }): Response {
+  const handler = world.acts.get(rpc.params.name);
+  const answer: ActAnswer = handler === undefined
+    ? { rpcError: { code: -32602, message: `unknown tool "${rpc.params.name}"` } }
+    : handler(rpc.params.arguments);
+  const reply = "rpcError" in answer
+    ? { jsonrpc: "2.0", id: rpc.id, error: answer.rpcError }
+    : { jsonrpc: "2.0", id: rpc.id, result: { content: [{ type: "text", text: answer.text }], ...(answer.isError ? { isError: true } : {}) } };
+  if (world.actsAnswerJson) return json(reply);
+  const progress = { jsonrpc: "2.0", method: "notifications/progress", params: { progress: 1 } };
+  const frames = [progress, reply].map((frame) => `event: message\ndata: ${JSON.stringify(frame)}\n\n`).join("");
+  return new Response(frames, { status: 200, headers: { "content-type": "text/event-stream" } });
 }
 
 function subjectOf(access: string): string {
