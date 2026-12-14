@@ -11,6 +11,7 @@ export type IntentName =
   | "notification.filter_declare"
   | "notification.attach"
   | "notification.deliver"
+  | "conversation.list"
   | "conversation.read"
   | "conversation.history"
   | "conversation.append";
@@ -49,6 +50,7 @@ export const ROUTES: Record<IntentName, { verb: "GET" | "POST"; path: string }> 
   "notification.filter_declare": { verb: "POST", path: "/notifications/filters/declare" },
   "notification.attach": { verb: "POST", path: "/notifications/attachments/attach" },
   "notification.deliver": { verb: "POST", path: "/notifications/deliver" },
+  "conversation.list": { verb: "GET", path: "/projects/:project_name/conversations" },
   "conversation.read": { verb: "GET", path: "/projects/:project_name/conversations/:thread_id/read" },
   "conversation.history": { verb: "GET", path: "/projects/:project_name/conversations/:thread_id/history" },
   "conversation.append": { verb: "POST", path: "/projects/:project_name/conversations/:thread_id/messages" },

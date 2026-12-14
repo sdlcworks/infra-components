@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { z } from "zod";
 import { jwtSubject, PlatformClient, ROUTES, type DeliveryFrame } from "../../organization-integrations/starter-agent-runtime/conductor/platform";
-import { AppendAnswer, ClaimAnswer } from "../../organization-integrations/starter-agent-runtime/conductor/wire";
+import { AppendAnswer, ClaimAnswer, ThreadListAnswer } from "../../organization-integrations/starter-agent-runtime/conductor/wire";
 import { accessToken, agentEvent, messageEvent, newWorld, RESOURCE, startFakePlatform } from "./fake-platform";
 
 const EXPECTED_ROUTES = {
@@ -13,6 +13,7 @@ const EXPECTED_ROUTES = {
   "notification.filter_declare": { verb: "POST", path: "/notifications/filters/declare" },
   "notification.attach": { verb: "POST", path: "/notifications/attachments/attach" },
   "notification.deliver": { verb: "POST", path: "/notifications/deliver" },
+  "conversation.list": { verb: "GET", path: "/projects/:project_name/conversations" },
   "conversation.read": { verb: "GET", path: "/projects/:project_name/conversations/:thread_id/read" },
   "conversation.history": { verb: "GET", path: "/projects/:project_name/conversations/:thread_id/history" },
   "conversation.append": { verb: "POST", path: "/projects/:project_name/conversations/:thread_id/messages" },
@@ -43,6 +44,17 @@ async function collect(frames: AsyncGenerator<DeliveryFrame>): Promise<DeliveryF
 }
 
 describe("platform client", () => {
+  test("conversation.list places project in the path and the resume cursor in the query", async () => {
+    const { calls, fetcher } = capturing(() => json({ threads: [{ thread_id: "t1", created_at: "2026-12-14T00:00:00Z" }] }));
+    const client = new PlatformClient({ address: "http://p", fetch: fetcher });
+    const first = await client.invoke("conversation.list", { project_name: "acme" }, "tok", ThreadListAnswer);
+    expect(calls[0]!.url).toBe("http://p/projects/acme/conversations");
+    expect(calls[0]!.init!.method).toBe("GET");
+    expect(first.ok && first.value.threads?.[0]?.thread_id).toBe("t1");
+    await client.invoke("conversation.list", { project_name: "acme", after_thread_id: "t9" }, "tok", ThreadListAnswer);
+    expect(calls[1]!.url).toBe("http://p/projects/acme/conversations?after_thread_id=t9");
+  });
+
   test("routes are the versionless intent projections", () => {
     expect(ROUTES).toEqual(EXPECTED_ROUTES as typeof ROUTES);
     for (const route of Object.values(ROUTES)) expect(route.path).not.toMatch(/\/v\d+\//);

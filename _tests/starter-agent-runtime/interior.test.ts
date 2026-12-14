@@ -16,6 +16,16 @@ describe("charge and carried interior", () => {
     });
   });
 
+  test("reads the optional openrouter wire model", () => {
+    const base = { SDLC_PLATFORM_ADDRESS: "http://p", STARTER_RUNTIME: "starter-agent-runtime", STARTER_STANDING_CREDENTIAL_FILE: "/s", STARTER_INTERIOR_FILE: "/i" };
+    const set = readCharge({ ...base, STARTER_OPENROUTER_WIRE_MODEL: " z-ai/glm-5.3:free " });
+    expect(set.ok && set.charge.openrouterWireModel).toBe("z-ai/glm-5.3:free");
+    const unset = readCharge(base);
+    expect(unset.ok && "openrouterWireModel" in unset.charge).toBe(false);
+    const blank = readCharge({ ...base, STARTER_OPENROUTER_WIRE_MODEL: "  " });
+    expect(blank.ok && "openrouterWireModel" in blank.charge).toBe(false);
+  });
+
   test("defaults poll to 10", () => {
     const charge = readCharge({
       SDLC_PLATFORM_ADDRESS: "http://p",

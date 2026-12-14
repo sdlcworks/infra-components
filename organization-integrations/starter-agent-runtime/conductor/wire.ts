@@ -126,6 +126,11 @@ export const ThreadProjection = z.object({
 }).passthrough();
 export type ThreadProjection = z.infer<typeof ThreadProjection>;
 
+export const ThreadListAnswer = z.object({
+  threads: z.array(z.object({ thread_id: z.string() }).passthrough()).nullable(),
+}).passthrough();
+export type ThreadListAnswer = z.infer<typeof ThreadListAnswer>;
+
 export const HistoryAnswer = z.object({
   items: z.array(MessageView).nullable(),
   frontier: z.number(),

@@ -4,6 +4,7 @@ export type Charge = {
   standingCredentialFile: string;
   interiorFile: string;
   pollSeconds: number;
+  openrouterWireModel?: string;
 };
 
 export const DEFAULT_POLL_SECONDS = 10;
@@ -15,6 +16,7 @@ const REQUIRED = {
   interiorFile: "STARTER_INTERIOR_FILE",
 } as const;
 const POLL_VARIABLE = "STARTER_PENDING_POLL_SECONDS";
+const OPENROUTER_WIRE_MODEL_VARIABLE = "STARTER_OPENROUTER_WIRE_MODEL";
 
 export function readCharge(
   env: Record<string, string | undefined>,
@@ -22,6 +24,7 @@ export function readCharge(
   const missing = Object.values(REQUIRED).filter((name) => !env[name]);
   if (missing.length > 0) return { ok: false, missing };
   const poll = env[POLL_VARIABLE];
+  const wireModel = env[OPENROUTER_WIRE_MODEL_VARIABLE]?.trim();
   return {
     ok: true,
     charge: {
@@ -30,6 +33,7 @@ export function readCharge(
       standingCredentialFile: env[REQUIRED.standingCredentialFile]!,
       interiorFile: env[REQUIRED.interiorFile]!,
       pollSeconds: poll ? Number(poll) : DEFAULT_POLL_SECONDS,
+      ...(wireModel ? { openrouterWireModel: wireModel } : {}),
     },
   };
 }

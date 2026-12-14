@@ -161,7 +161,7 @@ export function openrouterModelId(model: string): string {
   return `anthropic/${model}`;
 }
 
-function openrouterCognition(wireFetch?: typeof fetch): Cognition {
+function openrouterCognition(wireFetch?: typeof fetch, wireModel?: string): Cognition {
   return {
     think: async (turn, capacity, material, acting) => {
       const client = new Anthropic({
@@ -172,7 +172,7 @@ function openrouterCognition(wireFetch?: typeof fetch): Cognition {
       });
       const send: Send = async (round) => {
         const answer = await client.messages.create({
-          model: openrouterModelId(capacity.model),
+          model: wireModel ?? openrouterModelId(capacity.model),
           max_tokens: Math.min(capacity.max_output_tokens, OPENROUTER_MAX_OUTPUT_TOKENS),
           system: turn.system,
           messages: round.messages,
@@ -185,9 +185,12 @@ function openrouterCognition(wireFetch?: typeof fetch): Cognition {
   };
 }
 
-export function cognitionFor(providerLabel: string, opts?: { anthropicFetch?: typeof fetch }): Cognition | null {
+export function cognitionFor(
+  providerLabel: string,
+  opts?: { anthropicFetch?: typeof fetch; openrouterWireModel?: string },
+): Cognition | null {
   if (providerLabel === STARTER_LABEL) return starterCognition;
   if (providerLabel === ANTHROPIC_LABEL) return anthropicCognition(opts?.anthropicFetch);
-  if (providerLabel === OPENROUTER_LABEL) return openrouterCognition(opts?.anthropicFetch);
+  if (providerLabel === OPENROUTER_LABEL) return openrouterCognition(opts?.anthropicFetch, opts?.openrouterWireModel);
   return null;
 }

@@ -2,6 +2,8 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { resolveCapacity, type StarterCapacity } from "../../organization-integrations/starter-agent-runtime/catalogue";
 import { cognitionFor, starterCognitionText } from "../../organization-integrations/starter-agent-runtime/conductor/cognition";
+import { readCharge } from "../../organization-integrations/starter-agent-runtime/conductor/charge";
+import { chargedCognition } from "../../organization-integrations/starter-agent-runtime/conductor/conductor";
 import type { ReasoningTurn } from "../../organization-integrations/starter-agent-runtime/conductor/context";
 import { anthropicError, anthropicMessage, mockAnthropic } from "./anthropic-mock";
 import { AGENT_ID, appendMessage, consoleMessage, newWorld, RUNTIME, startFakePlatform } from "./fake-platform";
@@ -133,6 +135,35 @@ describe("custody disclosure and cognition", () => {
     expect(call.body.thinking).toBeUndefined();
     expect(call.body.output_config).toBeUndefined();
     expect(call.body.fallbacks).toBeUndefined();
+  });
+
+  test("openrouter wire-model override is sent verbatim and the provider-reported model is kept", async () => {
+    const wire = mockAnthropic(() => anthropicMessage("ok", { model: "z-ai/glm-5.3:free" }));
+    const face = cognitionFor("openrouter", { anthropicFetch: wire.fetcher, openrouterWireModel: "z-ai/glm-5.3:free" })!;
+    const answer = await face.think(turn, capacityOf({}), { provider_label: "openrouter", revision: "r1", credential: { OPENROUTER_API_KEY: "k" } });
+    expect(wire.calls[0]!.body.model).toBe("z-ai/glm-5.3:free");
+    expect(answer).toEqual({ outcome: "answered", text: "ok", model: "z-ai/glm-5.3:free", consumption: { input_tokens: 1, output_tokens: 1 } });
+  });
+
+  test("the wire-model override does not touch the anthropic face", async () => {
+    const anthropic = mockAnthropic(() => anthropicMessage("ok"));
+    const face = cognitionFor("anthropic", { anthropicFetch: anthropic.fetcher, openrouterWireModel: "z-ai/glm-5.3:free" })!;
+    await face.think(turn, capacityOf({}), { provider_label: "anthropic", revision: "r1", credential: { ANTHROPIC_API_KEY: "k" } });
+    expect(anthropic.calls[0]!.body.model).toBe("claude-opus-5-5");
+  });
+
+  test("the charge carries STARTER_OPENROUTER_WIRE_MODEL to the openrouter wire", async () => {
+    const required = { SDLC_PLATFORM_ADDRESS: "http://p", STARTER_RUNTIME: RUNTIME, STARTER_STANDING_CREDENTIAL_FILE: "/s", STARTER_INTERIOR_FILE: "/i" };
+    const openrouterMaterial = { provider_label: "openrouter", revision: "r1", credential: { OPENROUTER_API_KEY: "k" } };
+    const wire = mockAnthropic(() => anthropicMessage("ok"));
+    const set = readCharge({ ...required, STARTER_OPENROUTER_WIRE_MODEL: "z-ai/glm-5.3:free" });
+    if (!set.ok) throw new Error("charge refused");
+    await chargedCognition(set.charge, { anthropicFetch: wire.fetcher })("openrouter")!.think(turn, capacityOf({}), openrouterMaterial);
+    expect(wire.calls[0]!.body.model).toBe("z-ai/glm-5.3:free");
+    const unset = readCharge(required);
+    if (!unset.ok) throw new Error("charge refused");
+    await chargedCognition(unset.charge, { anthropicFetch: wire.fetcher })("openrouter")!.think(turn, capacityOf({}), openrouterMaterial);
+    expect(wire.calls[1]!.body.model).toBe("anthropic/claude-opus-5.5");
   });
 
   test("openrouter credential refusal is read as credential-refused", async () => {

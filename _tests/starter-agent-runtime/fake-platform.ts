@@ -300,6 +300,20 @@ export function startFakePlatform(world: FakeWorld): { address: string; requests
         }
         case "notification.deliver":
           return deliver(world, body as { cursor?: string; within?: { seconds: number } }, request.signal);
+        case "conversation.list": {
+          const projectId = world.projects[route.params.project_name!];
+          if (projectId === undefined) return refuse({ status: 404, kind: "project_not_found" });
+          const population = [...world.threads.values()].filter((t) => t.project_id === projectId);
+          let start = 0;
+          if (query.after_thread_id !== undefined) {
+            const index = population.findIndex((t) => t.thread_id === query.after_thread_id);
+            if (index < 0) return refuse({ status: 404, kind: "conversation_thread_not_found" });
+            start = index + 1;
+          }
+          // 100 mirrors the platform's page cap for conversation.list.
+          const rows = population.slice(start, start + 100);
+          return json({ threads: rows.map((t) => ({ thread_id: t.thread_id, created_at: new Date().toISOString() })) });
+        }
         case "conversation.read": {
           const thread = world.threads.get(route.params.thread_id!);
           if (!thread || world.projects[route.params.project_name!] !== thread.project_id) return refuse({ status: 404, kind: "conversation_not_found" });

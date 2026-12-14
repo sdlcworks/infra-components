@@ -22,6 +22,7 @@ import { judgeEvent, judgeParticipation } from "./telling.ts";
 import {
   AppendAnswer,
   HistoryAnswer,
+  ThreadListAnswer,
   ThreadProjection,
   type DeliveredEvent,
   type ExecutionEnvelope,
@@ -50,6 +51,7 @@ const APPEND_KEY_PREFIX = "starter-agent-runtime";
 const LOCAL_MESSAGE_PREFIX = "starter";
 const CONCLUSION_DEMANDED = "conclusion-demanded";
 const HISTORY_PAGE_LIMIT = 200;
+const THREAD_LIST_PAGE_SIZE = 100;
 const UNAVAILABLE_ATTEMPTS = 3;
 const UNAVAILABLE_SPACING_MS = 2000;
 const BACKOFF_INITIAL_MS = 1000;
@@ -104,6 +106,10 @@ const sleep = (ms: number, signal?: AbortSignal) =>
   });
 
 class AgentStopped extends Error {}
+
+export function chargedCognition(charge: Charge, opts?: { anthropicFetch?: typeof fetch }): (label: string) => Cognition | null {
+  return (label) => cognitionFor(label, { ...opts, ...(charge.openrouterWireModel ? { openrouterWireModel: charge.openrouterWireModel } : {}) });
+}
 
 type Deps = {
   charge: Charge;
@@ -176,11 +182,35 @@ class AgentRun {
         draft.agents[this.agentId]!.attention_attached = true;
       });
     }
-    await this.allocate();
+    const verdict = await this.allocate();
     await this.beat();
     this.heartbeat = setInterval(() => {
       this.beat().catch((error) => this.deps.log(`agent ${this.agentId} heartbeat: ${String(error)}`));
     }, heartbeatSeconds(this.envelope.attest_bound_seconds) * MS_PER_SECOND);
+    if (verdict?.verdict === ALLOCATED) await this.sweep();
+  }
+
+  private async sweep(): Promise<void> {
+    if (!this.embodiment.allows("conversation.list") || !this.embodiment.allows("conversation.read")) return;
+    let after: string | undefined;
+    while (!this.stop.signal.aborted && !this.stopped) {
+      const page = await this.embodied<ThreadListAnswer>("conversation.list", {
+        project_name: this.envelope.project_name,
+        ...(after !== undefined ? { after_thread_id: after } : {}),
+      }, ThreadListAnswer);
+      if (!page.ok) {
+        this.deps.log(`agent ${this.agentId} sweep list refused: ${page.refusal.kind}`);
+        return;
+      }
+      const threads = page.value.threads ?? [];
+      for (const { thread_id } of threads) {
+        if (this.stop.signal.aborted || this.stopped) return;
+        const answered = await this.reply(thread_id);
+        if (answered !== null) await this.persistFrontier(thread_id, answered);
+      }
+      if (threads.length < THREAD_LIST_PAGE_SIZE) return;
+      after = threads[threads.length - 1]!.thread_id;
+    }
   }
 
   private async beat(): Promise<void> {
@@ -323,6 +353,14 @@ class AgentRun {
     });
   }
 
+  private persistFrontier(threadId: string, position: number): Promise<void> {
+    return this.deps.store.update((draft) => {
+      const agent = draft.agents[this.agentId];
+      if (agent === undefined) return;
+      agent.frontier[threadId] = position;
+    });
+  }
+
   private async handle(delivered: DeliveredEvent): Promise<void> {
     const agent = this.agent;
     const judgment = judgeEvent(delivered.event, {
@@ -344,22 +382,27 @@ class AgentRun {
       return this.persistCursor(delivered.cursor);
     }
     if (judgment.kind === "ignore") return this.persistCursor(delivered.cursor);
-    const reply = await this.tell(judgment.threadId);
-    if (reply === null) return this.persistCursor(delivered.cursor);
+    const answered = await this.reply(judgment.threadId);
+    return this.persistCursor(delivered.cursor, answered === null ? undefined : { threadId: judgment.threadId, position: answered });
+  }
+
+  private async reply(threadId: string): Promise<number | null> {
+    const told = await this.tell(threadId);
+    if (told === null) return null;
     const appended = await this.embodied<AppendAnswer>("conversation.append", {
-      project_name: agent.envelope.project_name,
-      thread_id: judgment.threadId,
+      project_name: this.envelope.project_name,
+      thread_id: threadId,
       body: {
-        content: replyContent(reply.text, reply.model, this.agentId, judgment.threadId, reply.frontier),
+        content: replyContent(told.text, told.model, this.agentId, threadId, told.frontier),
         content_structure: CONSOLE_MESSAGE_STRUCTURE,
-        ...replyIdentity(this.agentId, judgment.threadId, reply.frontier),
+        ...replyIdentity(this.agentId, threadId, told.frontier),
       },
     }, AppendAnswer);
     if (!appended.ok) {
       this.deps.log(`agent ${this.agentId} reply refused: ${appended.refusal.kind}`);
-      return this.persistCursor(delivered.cursor);
+      return null;
     }
-    return this.persistCursor(delivered.cursor, { threadId: judgment.threadId, position: reply.frontier });
+    return told.frontier;
   }
 
   private async readThread(threadId: string): Promise<{ thread: ThreadProjection; messages: MessageView[] } | null> {
@@ -399,6 +442,8 @@ class AgentRun {
     if (truth === null) return null;
     const heldIdentityId = this.agent.embodiment.held_identity_id;
     if (!judgeParticipation(truth.thread, heldIdentityId)) return null;
+    const answered = this.agent.frontier[threadId] ?? 0;
+    if (!truth.messages.some((m) => m.author_agent_id !== heldIdentityId && m.position > answered)) return null;
     const resolved = resolveCapacity(this.envelope.configuration);
     if (!resolved.ok) return this.fault(resolved.fact);
     const allocation = await this.allocate();
@@ -469,7 +514,7 @@ export class Conductor {
 
   constructor(deps: Deps) {
     this.deps = {
-      cognition: (label) => cognitionFor(label),
+      cognition: chargedCognition(deps.charge),
       log: (line) => console.error(line),
       ...deps,
     };
