@@ -7,34 +7,36 @@ definition: >
   externally authored, and within the platform it is that law's sole
   author — one declared policy document rendered whole from the
   organization's declared policy body together with the complete
-  effective member allocation set: groups derived from every current
-  allocation, the marker under which platform-enrolled machines stand,
+  effective member-scope configuration set: groups derived from every
+  current member-scope configuration, the marker under which
+  platform-enrolled machines stand,
   and the grants among them — validated before assertion, asserted
   whole, and guarded against concurrent assertion, a guard the single
   writer leaves meaning external authorship only; it records the
   tailnet's external identity and never claims to create the tailnet or
-  the identities within it. Member
-  allocation's desired-state resource is the member's standing and
+  the identities within it. The
+  member scope's desired-state resource is the member's standing and
   reach: identities arrive in this world only by the member's own
-  sign-in through the organization's identity provider, so allocation
-  never creates an identity — it declares, for the member named by their
+  sign-in through the organization's identity provider, so a member's
+  scope declaration never creates an identity — it declares, for the
+  member named by their
   sign-in identity, the admission of the awaited identity when it
   arrives, the tailnet role to grade it, the policy groups through which
   its reach flows, and the member's device entitlements: each live held
   identity the member holds entitled to at most one managed machine,
-  held at zero while the member's own standing is pending. The
-  allocation declares the entitlement only; enrollment grants are never
+  held at zero while the member's own standing is pending. The member's
+  scope declares the entitlement only; enrollment grants are never
   minted by the authored lifecycles — they are minted at the enacting
   platform's boundary upon the owning member's authenticated
   solicitation, one-use and bounded, the secret existing only in flight
   within that solicitation, and a machine takes its place only through
-  the member's own completing act. The policy groups an
-  allocation declares are intent for the sole policy author to render;
-  a member allocation's realization never asserts the policy document
+  the member's own completing act. The policy groups a member's scope
+  declares are intent for the sole policy author to render; the member
+  scope's provision never asserts the policy document
   itself, so member arrival and departure reach the law only through
   the whole document's re-rendering. An identity the world has not
   yet observed, and a machine not yet enrolled, are recorded as
-  observed standing of the declared allocation — awaited, never failed.
+  observed standing of the declared member-scope provision — awaited, never failed.
   This member observes the grants, the marked machines standing in the
   tailnet, and the world's registration testimony; a marking selects
   candidates and never attributes. Attribution of an enrolled machine
@@ -56,13 +58,13 @@ definition: >
   suspension expires only a previously attributed machine; this member
   is the sole remover and never touches unmarked machines or machines
   shared in from foreign networks.
-  Suspension rather than destruction expresses a ceased allocation where
+  Suspension rather than destruction expresses a ceased member-scope provision where
   reversal must stay possible; the convergence boundary, not this
   member, decides disposition. Exactly two lifecycles are authored —
-  provision and member allocation — and no removal, retention or cleanup
+  the electing scope's provision and the member scope's provision — and no removal, retention or cleanup
   authoring exists, those being the convergence boundary's law. Both
   lifecycles yield one declared output shape recording external
-  identities only; retained state carries exactly what allocation needs
+  identities only; retained state carries exactly what the member scope's provision needs
   — the tailnet's external identity and the declared policy document's
   authorship guard. Credential material appears in no configuration, no
   output, no state and no refusal. The member carries one realization,
@@ -87,25 +89,28 @@ inputs:
       inward because what shape the organization's world should have is
       the customer's declaration, judged elsewhere; this member only
       realizes it.
-  - name: member-allocation-intent
-    counterpart: environment
+  - name: scope-provision-intent
+    boundary: environment/deployment
     description: >
-      The effective allocation configuration for each current member to
-      be realized in this world: the member's sign-in identity, the
-      tailnet role, the policy groups to flow through, and the member's
-      device entitlements — the live held identities of that member,
-      each entitled to at most one managed machine, with bounds —
-      derived by the enacting platform from declared roles, overrides
-      and the identity owner's population fact. The provisioning
-      lifecycle receives
-      the complete effective allocation set — the whole image of this
-      relation — because the tailnet's one access law is rendered whole
-      from organization and member intent by one writer; each member
-      allocation receives its own slice, and no slice's realization
-      rewrites what only the whole set determines. Flows inward because
-      who is allocated and under what configuration is declared meaning
-      the platform derives; this member realizes exactly the delivered
-      set and nothing it infers.
+      The admitted scope-provision declarations of each integration entry
+      electing this member, delivered per provisioned scope with its
+      declared inputs — for this member the member scope: per current
+      member, the sign-in identity, the tailnet role, the policy groups
+      to flow through, and the member's device entitlements — the live
+      held identities of that member, each entitled to at most one
+      managed machine, with bounds — the member-scope configuration the
+      enacting platform derives from declared roles, overrides and the
+      identity owner's population fact. The electing scope's provision
+      receives the complete member-scope configuration set — the whole
+      image of this relation — because the tailnet's one access law is
+      rendered whole from organization and member intent by one writer;
+      each member scope's provision receives its own slice, and no
+      slice's realization rewrites what only the whole set determines.
+      Flows inward because which scopes stand provisioned and under what
+      inputs is declared meaning the platform derives; this member
+      realizes exactly the delivered set and nothing it infers, and no
+      de-provision is ever delivered: a scope absent from the delivered
+      set is reconciled away.
   - name: tailscale-world-relationship
     description: >
       The initialized, capability-validated relationship with the
@@ -135,7 +140,7 @@ outputs:
       The recorded external identities and observed standing this
       member's reconciliation yields: the stewarded tailnet's external
       identity, the asserted policy document's standing, and per
-      allocated member the external identity where arrived, its
+      provisioned member the external identity where arrived, its
       admission and role standing — awaited, admitted, suspended — and
       per entitled held identity the enrollment-grant standing — none,
       outstanding, lapsed, consumed — with the attributed machine's

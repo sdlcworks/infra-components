@@ -27,16 +27,45 @@ definition: >
   under ordinary platform credentials — the composition standing and
   each agent's embodiment — which are custody the platform grants, not a
   world relationship. The member obeys the family's shared law whole:
-  exactly two authored lifecycles, a realization bound by reference to
-  its declaration demanding capabilities by name — none — and credential
+  the authored lifecycles — the provision family at every scope its
+  self-description declares, each declaratively convergent because its
+  declared presence is pure declaration, the seam-served scope
+  provisions being its provisioned scopes' truth, and its category's
+  allocation unit, the agent, whose allocateAgent judgment its
+  conducting face holds, attesting each mapping and verdict as its own
+  reported account — a realization bound by reference to its
+  declaration demanding capabilities by name — none — and credential
   material in no configuration, no output, no state and no refusal; its
   worldless relationship exists exactly so that law needs no exception.
-  The family's shared law, which every member obeys and
-  none may extend: exactly two lifecycles are authored, the provisioning
-  of the organization's stewarded container in the world and the
-  realization of one member's effective allocation there; removal,
-  retention and cleanup are never authored, being the convergence
-  boundary's law; every world fact the platform cannot will into being —
+  The family's shared law, which every member obeys and none may
+  extend: the authored lifecycles are the provision family — one act
+  per scope grain the member's self-description declares a schema for,
+  each establishing one scope's provisioned presence within the
+  allocator under the delivered declared inputs: the member scope
+  always, the organization and branch scopes exactly where declared, a
+  member declaring no schema for a scope never being delivered that
+  scope's act, and the electing scope's provision establishing the
+  allocator itself, carrying the entry's configuration — and, exactly
+  where a member's category declares an act-time allocation unit, that
+  unit's one allocation judgment: the agent-runtime category's unit is
+  the agent, and allocateAgent maps one agent into the provisioned
+  scopes it stands in, judged at the member's conducting face against
+  the platform-served declared bounds — the place axis resolved by one
+  law for all members, a more specific provisioned place shadowing a
+  less specific one, branch-specific over project-positional over
+  organization — under the member's own named verdicts, its mapping
+  state the member's own and its every verdict attested to the platform
+  as the member's reported account, never judged there; what a mapped
+  scope's bounds mean, and how place and member standing compose for
+  one agent, is each member's world judgment; provider custody never
+  rides this family's scope declarations — a provider dependency has
+  exactly one home, the named requirement vocabulary, the per-agent
+  cognition lease among its fulfillments; removal, retention and
+  cleanup are never authored, being the convergence boundary's law, and
+  no de-provision or de-allocation act exists at any scope or for any
+  unit: a scope absent from the delivered set is reconciled away, its
+  absence complete information — scope death is re-convergence, never a
+  verb; every world fact the platform cannot will into being —
   an invitation awaiting acceptance, a principal whose presence only
   their own consent seats, an identity that has not yet arrived, a
   machine not yet enrolled — is observed standing of a declared
@@ -55,23 +84,33 @@ inputs:
   - name: organization-presence-intent
     boundary: environment/deployment
     description: >
-      The judged configuration of each integration entry electing a member of
-      this family: which external container the organization stewards in
-      which world, and the declared shape it is to hold, supplied by the
-      enacting platform boundary from an admitted organization stack
-      configuration. Flows inward because what shape the organization's
-      worlds should have is the customer's declaration, judged elsewhere;
-      this family only realizes it.
-  - name: member-allocation-intent
+      The judged configuration of each integration entry electing a
+      member of this family — the electing scope's provision input:
+      which external container is stewarded in which world as the
+      entry's allocator, and the declared shape it is to hold —
+      supplied by the enacting platform boundary from an admitted
+      organization stack configuration. Flows inward because what shape
+      the allocator should have is the customer's declaration, judged
+      elsewhere; this family only realizes it.
+  - name: scope-provision-intent
     boundary: environment/deployment
     description: >
-      The effective allocation configuration for each current member to
-      be realized in each world: the member's external principal
-      coordinate there and the grades, placements and entitlements to
-      hold, derived by the enacting platform from declared roles and
-      overrides. Flows inward because who is allocated and under what
-      configuration is declared meaning the platform derives; this
-      family realizes exactly the delivered set and nothing it infers.
+      The admitted scope-provision declarations of each integration entry
+      naming a member of this family, delivered per provisioned scope with
+      its declared inputs: the organization scope's declaration; each
+      branch-scope key as declared — one standing system branch by stable
+      identity, or positionally all system branches of a project — never
+      expanded over the branch population, a newborn branch covered by a
+      standing positional key without any further act; and the member
+      scope's inputs, the effective member-scope configuration derived per
+      current member — external principal coordinate, grades, placements
+      and entitlements — from declared roles and overrides. Flows inward
+      because which scopes stand provisioned and under what inputs is
+      declared meaning judged elsewhere, containment-filtered at
+      admission; the family realizes exactly the delivered set and nothing
+      it infers, each scope by its own provision lifecycle, and no
+      de-provision is ever delivered: a scope absent from the delivered
+      set is reconciled away by the convergence boundary's law.
   - name: github-world-relationship
     description: >
       The initialized, capability-validated code-host world relationship
@@ -161,25 +200,48 @@ inputs:
       The cognition provider's answer to one composed reasoning turn of
       a conducted agent. Flows inward because judgment capacity is
       conveyed, never held; the platform never sees this relation.
+  - name: scope-provision-disclosure
+    boundary: environment/platform-intent-surface
+    description: >
+      The current scope-provision declarations of the runtime member's own
+      integration entry — the organization scope's declaration, the
+      branch-scope map with inert keys marked, the effective member-scope
+      configurations, and, for a branch-elected entry, its electing place
+      and standing, an entry whose electing place has ceased answered as
+      inert whole — answered at the conduction seam to the runtime's
+      composition standing, confined to its runtime coordinate, on the
+      runtime's own initiative. Flows inward because the conducting face
+      judges each agent allocation — the agent's place resolved under the
+      family's shadowing law, its member's configuration beside it —
+      against exactly these declared bounds; for the member whose
+      provision realizes no world resources the platform's admitted
+      declaration is the provisioned scopes' truth, re-read as living
+      standing rather than carried so no second copy can drift.
 outputs:
   - name: external-organization-standing
     boundary: environment/deployment
     description: >
       The recorded external identities and observed standing each
       member's reconciliation yields: per world, the stewarded
-      container's external identity, and per allocated member the
-      external principal identity with the grades, placements and
+      container's external identity; per provisioned scope the standing
+      its provision yields in the allocator; and per provisioned member
+      the external principal identity with the grades, placements and
       presence the world actually observes. Flows outward because the
       enacting platform records convergence standing faithfully and
       renders it on readback, and world-originated pendency is fact the
-      platform must show, never a failure of allocation.
+      platform must show, never a failure of provision.
   - name: composition-self-description
     boundary: environment/deployment
     description: >
       The starter member's portable self-description within this
-      composition's built package and sidecar: its configuration,
-      member-allocation and bind-configuration schemas — the model-meta
-      catalogue — its realization presence with each realization's
+      composition's built package and sidecar: its configuration and
+      bind-configuration schemas and its per-scope provision schemas —
+      the member scope always, the organization and branch scopes
+      exactly where the member declares them, an undeclared scope
+      admitting no scope-provision declaration — the model-meta
+      catalogue, where the member's category declares one its act-time
+      allocation unit, carried opaquely and consumed by no platform
+      judgment, its realization presence with each realization's
       declared provider requirements, and its declaration binding.
       Flows outward because the platform judges binds against authored
       self-description it carries opaquely and never executes.
@@ -187,10 +249,11 @@ outputs:
     boundary: environment/platform-intent-surface
     description: >
       The seam acts of the starter member's composition standing,
-      confined to its runtime coordinate: pending, claim, attest,
-      custody-disclose. Flows outward because conduction is redeemed
-      only on the runtime's initiative — the platform cannot address
-      it.
+      confined to its runtime coordinate: pending, claim, attest —
+      bearing its consumption and agent-allocation attestations where
+      volunteered — custody-disclose, and the scope-provision read of
+      its own entry. Flows outward because conduction is redeemed only
+      on the runtime's initiative — the platform cannot address it.
   - name: agent-embodied-act
     boundary: environment/platform-intent-surface
     description: >

@@ -8,24 +8,25 @@ definition: >
   which stewarded accounts live, declares the named access groupings the
   organization owns there, and records the domain's and each grouping's
   external identity; the domain's existence and verification are the
-  customer's establishment, never this member's claim. Member
-  allocation's desired-state resource is the member's working existence
+  customer's establishment, never this member's claim. The
+  member scope's desired-state resource is the member's working existence
   itself — this is the one world in this family where the platform holds
-  whole custody of the account: allocation brings the account into
+  whole custody of the account: the member scope's provision brings the
+  account into
   existence under the member's primary address within the domain's
   verified names, places it in its policy container so the container's
   law governs it, asserts its access-grouping memberships, grants its
-  declared entitlements, and expresses a ceased allocation as suspension
+  declared entitlements, and expresses a ceased member-scope provision as suspension
   — reversible, data-preserving — leaving destruction and handoff to the
   convergence boundary's recorded disposition. Because existence is
   billed in this world, bringing an account into existence is reported
   as the commercial fact it is. The account, once created, is recorded
   under the world's own immutable principal coordinate, never only its
-  mutable address. Exactly two lifecycles are authored — provision and
-  member allocation — and no removal, retention or cleanup authoring
+  mutable address. Exactly two lifecycles are authored — the electing
+  scope's provision and the member scope's provision — and no removal, retention or cleanup authoring
   exists, those being the convergence boundary's law. Both lifecycles
   yield one declared output shape recording external identities only;
-  retained state carries exactly what allocation needs — the domain
+  retained state carries exactly what the member scope's provision needs — the domain
   coordinate, the base policy container, and the owned groupings'
   external identities. Credential material appears in no configuration,
   no output, no state and no refusal. The member carries one
@@ -46,17 +47,22 @@ inputs:
       organization stack configuration. Flows inward because what shape
       the organization's world should have is the customer's
       declaration, judged elsewhere; this member only realizes it.
-  - name: member-allocation-intent
+  - name: scope-provision-intent
     boundary: environment/deployment
     description: >
-      The effective allocation configuration for each current member to
-      be realized in this world: the member's primary address and name,
-      the policy container placement, the access-grouping memberships,
-      the entitlements to hold, and whether the account stands suspended,
-      derived by the enacting platform from declared roles and
-      overrides. Flows inward because who is allocated and under what
-      configuration is declared meaning the platform derives; this
-      member realizes exactly the delivered set and nothing it infers.
+      The admitted scope-provision declarations of each integration entry
+      electing this member, delivered per provisioned scope with its
+      declared inputs — for this member the member scope: per current
+      member, the primary address and name, the policy container
+      placement, the access-grouping memberships, the entitlements to
+      hold, and whether the account stands suspended, the member-scope
+      configuration the enacting platform derives from declared roles and
+      overrides. Flows inward because which scopes stand provisioned and
+      under what inputs is declared meaning the platform derives; this
+      member realizes exactly the delivered set and nothing it infers,
+      each scope by its own provision lifecycle, and no de-provision is
+      ever delivered: a scope absent from the delivered set is reconciled
+      away.
   - name: google-workspace-world-relationship
     description: >
       The initialized, capability-validated relationship with the
@@ -71,7 +77,7 @@ outputs:
     description: >
       The recorded external identities and observed standing this
       member's reconciliation yields: the stewarded domain's and owned
-      groupings' external identities, and per allocated member the
+      groupings' external identities, and per provisioned member the
       account's external principal identity, its working standing —
       active or suspended — its policy container, the grouping
       memberships and entitlements actually held, and the commercial

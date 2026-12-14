@@ -38,7 +38,16 @@ definition: >
   interior: context is re-derived from thread truth at every telling —
   the charter as standing instruction, the thread history read whole,
   the bound configuration as capacity — because the thread is the one
-  durable conversation memory and a second copy could drift. It answers
+  durable conversation memory and a second copy could drift. The scope
+  provisions of its own entry are likewise re-derived — read at the
+  seam on the conductor's initiative, never carried beyond need.
+  Against them the conductor judges each allocateAgent: the agent
+  mapped into the provisioned scopes it stands in, its place resolved
+  under the family's shadowing law and its member's configuration
+  beside it, each mapping and its named verdict attested within the
+  attest bound as this member's own reported account — the mapping's
+  state and judgment this member's alone, a scope heard inert at the
+  next read releasing its mapped agents to the same named verdicts. It answers
   only in threads where it stands as participant and never answers
   itself. Cognition material arrives only through act-scoped custody
   disclosure of the one leased binding — the agent's fulfillment of the
@@ -108,22 +117,45 @@ inputs:
       The cognition provider's answer to one composed reasoning turn.
       Flows inward because judgment capacity is conveyed, never held;
       the platform never sees this relation.
+  - name: scope-provision-disclosure
+    boundary: environment/platform-intent-surface
+    description: >
+      The current scope-provision declarations of this member's own
+      integration entry — with, for a branch-elected entry, its electing
+      place and standing, an entry whose electing place has ceased answered
+      as inert whole — answered at the conduction seam to the conductor's
+      confined composition standing on its own initiative. Flows inward
+      because the conductor judges each allocateAgent — the agent's place,
+      carried by its envelope's project and branch identity, resolved
+      under the family's shadowing law, its member's configuration beside
+      it — against these declared bounds, and governs each mapped agent's
+      conduct by them, re-deriving them from platform truth exactly as it
+      re-derives thread context, because a carried copy could drift.
 outputs:
   - name: composition-self-description
     boundary: environment/deployment
     description: >
       The built package and its portable sidecar: the entity's
-      configuration, member-allocation and bind-configuration schemas —
-      the model-meta catalogue — realization presence with each
-      realization's declared provider requirements, and the provider
-      declarations. Flows outward because the platform judges binds and
-      bindings against authored self-description it carries opaquely.
+      configuration and bind-configuration schemas — the model-meta
+      catalogue — its per-scope provision schemas, declared for all three
+      scopes because the bounds the conducting face judges each agent
+      allocation against may be declared at any of them: the member
+      scope, the organization scope and the branch scope; its category's
+      declared act-time allocation unit, the agent, carried opaquely and
+      consumed by no platform judgment — the one allocation judgment it
+      names being this member's own, at its conducting face; realization
+      presence with each realization's declared provider requirements;
+      and the provider declarations. Flows outward because the platform
+      judges binds and bindings against authored self-description it
+      carries opaquely.
   - name: agent-conduction-act
     boundary: environment/platform-intent-surface
     description: >
       The seam acts of the conductor's composition standing, confined to
-      its coordinate: pending, claim, attest, custody-disclose. Flows
-      outward because conduction is redeemed only on the runtime's
+      its coordinate: pending, claim, attest — bearing its consumption
+      and agent-allocation attestations where volunteered —
+      custody-disclose, and the scope-provision read of its own entry.
+      Flows outward because conduction is redeemed only on the runtime's
       initiative — the platform cannot address it.
   - name: agent-embodied-act
     boundary: environment/platform-intent-surface

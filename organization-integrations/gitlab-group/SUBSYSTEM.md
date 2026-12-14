@@ -8,7 +8,7 @@ definition: >
   member takes the configured group coordinate, brings the group's
   declared shape under engine management, and records its external
   identity; it manages the declared shape of a group that already
-  exists, never the group's existence. Member allocation's desired-state
+  exists, never the group's existence. The member scope's desired-state
   resources are the memberships themselves: the member's attachment to
   the group under the lowest viable of the world's own access grades,
   taking effect by the world's law immediately and without the
@@ -16,13 +16,13 @@ definition: >
   elevation of that principal's access — the world permits raising,
   never lowering, what the group confers, so fine-grained access is
   realized as a low grade at the group and declared elevations per
-  project, and no allocation may pretend to subtract. The allocated
+  project, and no member-scope provision may pretend to subtract. The provisioned
   principal is named by the world's own immutable principal coordinate,
   never by a mutable display name. Exactly two lifecycles are authored —
-  provision and member allocation — and no removal, retention or cleanup
+  the electing scope's provision and the member scope's provision — and no removal, retention or cleanup
   authoring exists, those being the convergence boundary's law. Both
   lifecycles yield one declared output shape recording external
-  identities only; retained state carries exactly what allocation needs
+  identities only; retained state carries exactly what the member scope's provision needs
   — the group's external identity. Credential material appears in no
   configuration, no output, no state and no refusal. The member carries
   one realization, bound by reference to this composition's gitlab
@@ -41,17 +41,21 @@ inputs:
       because what shape the organization's world should have is the
       customer's declaration, judged elsewhere; this member only
       realizes it.
-  - name: member-allocation-intent
+  - name: scope-provision-intent
     boundary: environment/deployment
     description: >
-      The effective allocation configuration for each current member to
-      be realized in this world: the member's external principal
-      coordinate, the group grade, and the per-project elevations, drawn
-      from the world's own grades, derived by the enacting platform from
-      declared roles and overrides. Flows inward because who is
-      allocated and under what configuration is declared meaning the
+      The admitted scope-provision declarations of each integration entry
+      electing this member, delivered per provisioned scope with its
+      declared inputs — for this member the member scope: per current
+      member, the external principal coordinate, the group grade, and the
+      per-project elevations, drawn from the world's own grades, the
+      member-scope configuration the enacting platform derives from
+      declared roles and overrides. Flows inward because which scopes
+      stand provisioned and under what inputs is declared meaning the
       platform derives; this member realizes exactly the delivered set
-      and nothing it infers.
+      and nothing it infers, each scope by its own provision lifecycle,
+      and no de-provision is ever delivered: a scope absent from the
+      delivered set is reconciled away.
   - name: gitlab-world-relationship
     description: >
       The initialized, capability-validated relationship with the
@@ -66,7 +70,7 @@ outputs:
     description: >
       The recorded external identities and observed standing this
       member's reconciliation yields: the stewarded group's external
-      identity, and per allocated member the external principal
+      identity, and per provisioned member the external principal
       identity, the group membership identity with its grade, and each
       project elevation with its grade. Flows outward because the
       enacting platform records convergence standing faithfully and
