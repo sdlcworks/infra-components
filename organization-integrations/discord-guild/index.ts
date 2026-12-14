@@ -39,7 +39,7 @@ const configurationSchema = z.strictObject({
   managedRoles: z.array(managedRoleSchema).superRefine(uniqueNames),
 });
 
-const memberAllocationSchema = z.strictObject({
+const memberScopeSchema = z.strictObject({
   userId: snowflakeSchema,
   roles: z.array(z.string().trim().min(1)).superRefine((roles, context) => {
     const seen = new Set<string>();
@@ -573,7 +573,7 @@ const integration = new OrganizationIntegration({
     member_allocation: "consent-gated-presence-with-direct-authority",
   },
   configurationSchema,
-  memberAllocationSchema,
+  memberScopeSchema,
   outputSchema,
 });
 
@@ -600,7 +600,7 @@ integration.implement(
         externalHeldRoleIds: pulumi.output([]),
       };
     },
-    allocateMember: async ({ $, allocation, state, provider }) => {
+    provisionMember: async ({ $, memberScope: allocation, state, provider }) => {
       const roleResolution = pulumi.all([
         pulumi.output(state.managedRoles),
         pulumi.output(allocation.roles),

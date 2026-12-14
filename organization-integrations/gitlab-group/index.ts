@@ -28,7 +28,7 @@ const projectAllocationSchema = z.object({
   accessLevel: accessLevelSchema,
 });
 
-const memberAllocationSchema = z.object({
+const memberScopeSchema = z.object({
   userId: gitlabId,
   groupAccessLevel: accessLevelSchema,
   projects: z.array(projectAllocationSchema).default([]),
@@ -87,7 +87,7 @@ const integration = new OrganizationIntegration({
   configurationSchema: z.object({
     groupPath: z.string().refine(validGroupPath),
   }),
-  memberAllocationSchema,
+  memberScopeSchema,
   outputSchema: z.strictObject({
     externalGroupId: gitlabId,
     externalGroupPath: z.string().min(1),
@@ -121,7 +121,7 @@ integration.implement(
       groupId: gitlabId,
       groupPath: z.string().min(1),
     }),
-    provision: async ({ $, configuration, state, provider, memberAllocations }) => {
+    provision: async ({ $, configuration, state, provider, memberScopes }) => {
       const { groupPath } = configuration;
       if (typeof groupPath !== "string") throw new Error("gitlab-stewarded-group-mismatch");
       const deadline = AbortSignal.timeout(20000);
@@ -130,8 +130,8 @@ integration.implement(
         (state.groupPath !== undefined && state.groupPath !== group.path)) {
         throw new Error("gitlab-stewarded-group-mismatch");
       }
-      const allocations = Object.values(memberAllocations).map(
-        allocation => memberAllocationSchema.parse(allocation),
+      const allocations = Object.values(memberScopes).map(
+        allocation => memberScopeSchema.parse(allocation),
       );
       const paths = Array.from(new Set(
         allocations.flatMap(allocation => allocation.projects.map(project => project.path)),
@@ -153,8 +153,8 @@ integration.implement(
         convergenceReason: pulumi.output("gitlab-standing-matches" as const),
       };
     },
-    allocateMember: async ({ $, allocation, state, provider }) => {
-      const parsed = memberAllocationSchema.parse(allocation);
+    provisionMember: async ({ $, memberScope: allocation, state, provider }) => {
+      const parsed = memberScopeSchema.parse(allocation);
       const deadline = AbortSignal.timeout(20000);
       if (typeof state.groupPath !== "string") throw new Error("gitlab-stewarded-group-mismatch");
       const group = await resolveTopLevelGroup(provider, state.groupPath, deadline);

@@ -51,7 +51,7 @@ export const configurationSchema = z.object({
   }).strict()).superRefine(uniqueBy((group) => group.email.toLowerCase(), "owned group emails must be unique")).default([]),
 }).strict();
 
-export const memberAllocationSchema = z.object({
+export const memberScopeSchema = z.object({
   primaryEmail: emailAddress(), givenName: z.string().min(1), familyName: z.string().min(1),
   orgUnitPath: orgUnitPathSchema,
   groups: z.array(emailAddress()).superRefine(uniqueBy((email) => email.toLowerCase(), "groups must be unique")).default([]),
@@ -413,7 +413,7 @@ export class GoogleWorkspaceAccountResource extends pulumi.dynamic.Resource {
 }
 
 const integration = new OrganizationIntegration({ metadata: { category: "productivity-suite", external_container: "verified-domain", member_allocation: "account-custody" },
-  configurationSchema, memberAllocationSchema, outputSchema });
+  configurationSchema, memberScopeSchema, outputSchema });
 
 integration.implement(declaration, { stateSchema,
   provision: async ({ $, configuration, state, provider }) => {
@@ -431,7 +431,7 @@ integration.implement(declaration, { stateSchema,
       orgUnitPath: pulumi.output(null), groupMemberships: pulumi.output([]), licenseAssignments: pulumi.output([]), commercialStanding: pulumi.output(null),
       convergenceStanding: domain.convergenceStanding, convergenceReason: pulumi.output(domain.convergenceReason).apply((reason) => reason ?? undefined) };
   },
-  allocateMember: async ({ $, allocation, state, provider }) => {
+  provisionMember: async ({ $, memberScope: allocation, state, provider }) => {
     const account = new GoogleWorkspaceAccountResource($`member`, { domain: state.domain, customerId: state.customerId,
       orgUnitBase: state.orgUnitBase, ownedGroupEmails: pulumi.output(state.ownedGroupIds).apply((groupIds) => Object.keys(groupIds)),
       primaryEmail: pulumi.output(allocation.primaryEmail).apply(normalizeEmail),

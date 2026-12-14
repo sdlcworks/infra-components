@@ -56,24 +56,24 @@ describe("github organization integration", () => {
       billingEmail: "billing@example.com",
       displayName: "Systemsway",
     });
-    expect(integration.opts.memberAllocationSchema.parse({
+    expect(integration.opts.memberScopeSchema.parse({
       username: "octocat",
     })).toEqual({ username: "octocat", role: "member", repositories: [] });
     for (const permission of ["pull", "triage", "push", "maintain", "admin"] as const) {
-      expect(integration.opts.memberAllocationSchema.parse({
+      expect(integration.opts.memberScopeSchema.parse({
         username: "octocat",
         repositories: [{ name: `repo-${permission}`, permission }],
       }).repositories?.[0]).toEqual({ name: `repo-${permission}`, permission });
     }
-    expect(() => integration.opts.memberAllocationSchema.parse({
+    expect(() => integration.opts.memberScopeSchema.parse({
       username: "octocat",
       role: "outside-collaborator",
     })).toThrow();
-    expect(() => integration.opts.memberAllocationSchema.parse({
+    expect(() => integration.opts.memberScopeSchema.parse({
       username: "octocat",
       repositories: [{ name: "docs", permission: "write" }],
     })).toThrow();
-    expect(() => integration.opts.memberAllocationSchema.parse({
+    expect(() => integration.opts.memberScopeSchema.parse({
       username: "octocat",
       repositories: [
         { name: "docs", permission: "pull" },
@@ -97,8 +97,8 @@ describe("github organization integration", () => {
       mode: "nonexclusive-floor",
       repositories: [{ name: "docs", permission: "pull", mode: "nonexclusive-floor" }],
     } as const;
-    expect(integration.opts.memberAllocationSchema.parse(floor) as unknown).toEqual(floor);
-    expect(integration.opts.memberAllocationSchema.safeParse({ ...floor, mode: "exclusive" }).success).toBe(false);
+    expect(integration.opts.memberScopeSchema.parse(floor) as unknown).toEqual(floor);
+    expect(integration.opts.memberScopeSchema.safeParse({ ...floor, mode: "exclusive" }).success).toBe(false);
     const schemas = integration.getPortableSchemas().schemas;
     expect(schemas.configuration).toMatchObject({
       required: ["organizationLogin"],
@@ -165,19 +165,19 @@ describe("github organization integration", () => {
     try {
       await expect(realization.provision({
         ...context, configuration: { organizationLogin: "systemsway" }, state, provider,
-        memberAllocations: { [context.memberId]: { ...allocation, repositories: [
+        memberScopes: { [context.memberId]: { ...allocation, repositories: [
           allocation.repositories[0], { ...allocation.repositories[0], name: "MAIN" },
         ] } },
       })).rejects.toThrow("github-observation-provision-refused");
       expect(requests).toEqual(["/user", "/user", "/user"]);
       const provisioned = await realization.provision({
         ...context, configuration: { organizationLogin: "systemsway" }, state, provider,
-        memberAllocations: { [context.memberId]: allocation },
+        memberScopes: { [context.memberId]: allocation },
       });
       expect(integration.opts.outputSchema.parse(resolveOutput(provisioned))).toMatchObject({
         externalOrganizationId: "456", externalMembershipId: null,
       });
-      const observed = integration.opts.outputSchema.parse(resolveOutput(await realization.allocateMember({ ...context, state, allocation, provider })));
+      const observed = integration.opts.outputSchema.parse(resolveOutput(await realization.provisionMember({ ...context, state, memberScope: allocation, provider })));
       expect(observed).toMatchObject({
         externalPrincipalLogin: subject.login, externalMembershipId: null, convergenceStanding: standing,
         observation: { subject: { id: String(subjectId) }, repositories: repositories.map(({ name }) => ({
@@ -222,6 +222,11 @@ describe("github organization integration", () => {
     const integration = (await loadGithubOrganization()).default;
     const declaration = (await loadGithubProvider()).default;
     expect(Object.keys(integration.realizations)).toEqual(["github"]);
+    expect(typeof integration.realizations["github"]!.provision).toBe("function");
+    expect(typeof integration.realizations["github"]!.provisionMember).toBe("function");
+    expect(integration.realizations["github"]!.provisionBranch).toBeUndefined();
+    expect(integration.opts.organizationScopeSchema).toBeUndefined();
+    expect(integration.opts.branchScopeSchema).toBeUndefined();
     expect(integration.realizations.github?.declaration).toBe(declaration);
     expect(integration.realizations.github?.demandedCapabilities).toEqual([
       "organization-membership-invitations",
@@ -319,7 +324,7 @@ describe("github organization integration", () => {
       },
       state,
       provider: providerWorld,
-      memberAllocations: {},
+      memberScopes: {},
     } as never);
 
     expect(captured.githubProviders).toHaveLength(1);
@@ -347,12 +352,12 @@ describe("github organization integration", () => {
   test("allocates membership and one repository standing per declared grant", async () => {
     const integration = (await loadGithubOrganization()).default;
     const realization = integration.realizations.github!;
-    const outputs = await realization.allocateMember({
+    const outputs = await realization.provisionMember({
       organizationId: "platform-org",
       integrationName: "source-control",
       memberId: "principal-123",
       $: namingTag,
-      allocation: {
+      memberScope: {
         username: "octocat",
         role: "admin",
         repositories: [
@@ -428,13 +433,13 @@ describe("github organization integration", () => {
   test("allocates no repository standing when repositories default to empty", async () => {
     const integration = (await loadGithubOrganization()).default;
     const realization = integration.realizations.github!;
-    const allocation = integration.opts.memberAllocationSchema.parse({ username: "hubot" });
-    const outputs = await realization.allocateMember({
+    const allocation = integration.opts.memberScopeSchema.parse({ username: "hubot" });
+    const outputs = await realization.provisionMember({
       organizationId: "platform-org",
       integrationName: "source-control",
       memberId: "principal-456",
       $: namingTag,
-      allocation,
+      memberScope: allocation,
       state: {
         organizationLogin: "systemsway",
         organizationSettingsId: "settings-123",

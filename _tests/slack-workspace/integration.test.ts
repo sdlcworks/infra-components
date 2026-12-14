@@ -62,17 +62,17 @@ describe("slack workspace integration", () => {
         { name: "incidents", private: true },
       ],
     });
-    expect(integration.opts.memberAllocationSchema.parse({
+    expect(integration.opts.memberScopeSchema.parse({
       email: "member@example.com",
     })).toEqual({
       email: "member@example.com",
       channels: [],
       userGroups: [],
     });
-    expect(() => integration.opts.memberAllocationSchema.parse({
+    expect(() => integration.opts.memberScopeSchema.parse({
       email: "not-email",
     })).toThrow();
-    expect(() => integration.opts.memberAllocationSchema.parse({
+    expect(() => integration.opts.memberScopeSchema.parse({
       email: "a@example.com",
       deactivateOnRemoval: false,
     })).toThrow();
@@ -80,11 +80,11 @@ describe("slack workspace integration", () => {
       teamId: "T",
       managedChannels: [{ name: "same" }, { name: "same" }],
     })).toThrow("duplicate-managed-channel:same");
-    expect(() => integration.opts.memberAllocationSchema.parse({
+    expect(() => integration.opts.memberScopeSchema.parse({
       email: "a@example.com",
       channels: ["same", "same"],
     })).toThrow("duplicate-channel-placement:same");
-    expect(() => integration.opts.memberAllocationSchema.parse({
+    expect(() => integration.opts.memberScopeSchema.parse({
       email: "a@example.com",
       userGroups: ["same", "same"],
     })).toThrow("duplicate-user-group-placement:same");
@@ -94,6 +94,11 @@ describe("slack workspace integration", () => {
     const integration = (await loadSlackWorkspace()).default;
     const declaration = (await loadSlackProvider()).default;
     expect(Object.keys(integration.realizations)).toEqual(["slack"]);
+    expect(typeof integration.realizations["slack"]!.provision).toBe("function");
+    expect(typeof integration.realizations["slack"]!.provisionMember).toBe("function");
+    expect(integration.realizations["slack"]!.provisionBranch).toBeUndefined();
+    expect(integration.opts.organizationScopeSchema).toBeUndefined();
+    expect(integration.opts.branchScopeSchema).toBeUndefined();
     expect(integration.realizations.slack?.declaration).toBe(declaration);
     expect(integration.realizations.slack?.demandedCapabilities).toEqual([
       "channel-placement",
@@ -160,12 +165,12 @@ describe("slack workspace integration", () => {
   test("allocation constructs lifecycle standing and both placement resources", async () => {
     const integration = (await loadSlackWorkspace()).default;
     const { output } = await import("@pulumi/pulumi");
-    const outputs = await integration.realizations.slack!.allocateMember({
+    const outputs = await integration.realizations.slack!.provisionMember({
       organizationId: "platform-org",
       integrationName: "chat",
       memberId: "principal-1",
       $: namingTag,
-      allocation: {
+      memberScope: {
         email: "member@example.com",
         channels: ["engineering"],
         userGroups: ["platform"],
@@ -216,12 +221,12 @@ describe("slack workspace integration", () => {
 
   test("bot-only allocation creates standing without lifecycle credentials", async () => {
     const integration = (await loadSlackWorkspace()).default;
-    await integration.realizations.slack!.allocateMember({
+    await integration.realizations.slack!.provisionMember({
       organizationId: "platform-org",
       integrationName: "chat",
       memberId: "principal-2",
       $: namingTag,
-      allocation: {
+      memberScope: {
         email: "member@example.com",
         channels: [],
         userGroups: [],
@@ -243,12 +248,12 @@ describe("slack workspace integration", () => {
 
   test("rejects unmanaged channels without inventing a placement ID", async () => {
     const integration = (await loadSlackWorkspace()).default;
-    await expect(integration.realizations.slack!.allocateMember({
+    await expect(integration.realizations.slack!.provisionMember({
       organizationId: "platform-org",
       integrationName: "chat",
       memberId: "principal-3",
       $: namingTag,
-      allocation: {
+      memberScope: {
         email: "member@example.com",
         channels: ["outside"],
         userGroups: [],

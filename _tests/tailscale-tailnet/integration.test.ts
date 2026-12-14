@@ -30,17 +30,22 @@ describe("tailscale tailnet integration", () => {
       tailnet: "example.com", managedTag: "tag:sdlc",
       policyOwnership: "external", policy: {},
     });
-    expect(integration.opts.memberAllocationSchema.parse({
+    expect(integration.opts.memberScopeSchema.parse({
       loginEmail: "alice@example.com",
     })).toEqual({
       loginEmail: "alice@example.com", role: "member", approved: true, groups: [],
       deviceEnrollment: { expirySeconds: 86_400 },
     });
-    expect(() => integration.opts.memberAllocationSchema.parse({
+    expect(() => integration.opts.memberScopeSchema.parse({
       loginEmail: "alice@example.com",
       deviceEnrollment: { expirySeconds: module.MAX_AUTH_KEY_EXPIRY_SECONDS + 1 },
     })).toThrow();
     expect(Object.keys(integration.realizations)).toEqual(["tailscale"]);
+    expect(typeof integration.realizations["tailscale"]!.provision).toBe("function");
+    expect(typeof integration.realizations["tailscale"]!.provisionMember).toBe("function");
+    expect(integration.realizations["tailscale"]!.provisionBranch).toBeUndefined();
+    expect(integration.opts.organizationScopeSchema).toBeUndefined();
+    expect(integration.opts.branchScopeSchema).toBeUndefined();
     expect(integration.realizations.tailscale?.declaration)
       .toBe((await loadTailscaleProvider()).default);
     expect(integration.realizations.tailscale?.demandedCapabilities).toEqual([
@@ -61,7 +66,7 @@ describe("tailscale tailnet integration", () => {
         policy: { grants: [{ src: ["*"], dst: ["*"] }] },
       },
       state,
-      memberAllocations: {},
+      memberScopes: {},
       provider: providerWorld,
     } as never);
 
@@ -148,10 +153,10 @@ describe("tailscale tailnet integration", () => {
 
   test("allocates standing without registering a grant", async () => {
     const integration = (await loadTailscaleTailnet()).default;
-    const outputs = await integration.realizations.tailscale!.allocateMember({
+    const outputs = await integration.realizations.tailscale!.provisionMember({
       organizationId: "platform-org", integrationName: "private-network",
       memberId: "principal-123", $: namingTag,
-      allocation: {
+      memberScope: {
         loginEmail: "alice@example.com", role: "network-admin", approved: true,
         groups: ["group:engineering"], deviceEnrollment: { expirySeconds: 3_600 },
       },

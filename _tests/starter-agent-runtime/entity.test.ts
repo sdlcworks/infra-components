@@ -72,15 +72,15 @@ describe("starter agent-runtime entity", () => {
       configuration: {},
       state: {},
       provider: {},
-      memberAllocations: {},
+      memberScopes: {},
     } as never);
     expect(resolveOutput(provisioned)).toEqual(CONVERGED);
-    const allocated = await realization.allocateMember({
+    const allocated = await realization.provisionMember({
       organizationId: "o",
       integrationName: "starter-agent-runtime",
       memberId: "m",
       $: namingTag,
-      allocation: {},
+      memberScope: {},
       state: {},
       provider: {},
     } as never);
@@ -91,7 +91,7 @@ describe("starter agent-runtime entity", () => {
   test("configuration schema admits the seeded empty instance", async () => {
     const integration = (await loadStarterEntity()).default;
     expect(integration.opts.configurationSchema.safeParse({}).success).toBe(true);
-    expect(integration.opts.memberAllocationSchema.safeParse({}).success).toBe(true);
+    expect(integration.opts.memberScopeSchema.safeParse({}).success).toBe(true);
     expect((integration.getPortableSchemas().schemas.configuration as Record<string, unknown>).required).toBeUndefined();
   });
 

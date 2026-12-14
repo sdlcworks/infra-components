@@ -22,7 +22,7 @@ const integration = new OrganizationIntegration({
     member_allocation: "none",
   },
   configurationSchema: z.object({}).strict(),
-  memberAllocationSchema: z.object({}).strict(),
+  memberScopeSchema: z.object({}).strict(),
   outputSchema: z.object({
     convergenceStanding: z.literal("converged"),
     convergenceReason: z.string(),
@@ -34,7 +34,7 @@ integration.implement(
   starterDeclaration,
   {
     provision: async () => convergedOutputs(),
-    allocateMember: async () => convergedOutputs(),
+    provisionMember: async () => convergedOutputs(),
   },
   [] as const,
   { cognition: { grain: "bind", capabilities: ["reasoning"], labels: ["anthropic", "openrouter", "starter"] } },

@@ -57,7 +57,7 @@ describe("discord guild schemas and declaration", () => {
       nickname: "Ada",
     };
     expect(integration.opts.configurationSchema.parse(configuration)).toEqual(configuration);
-    expect(integration.opts.memberAllocationSchema.parse(allocation)).toEqual(allocation);
+    expect(integration.opts.memberScopeSchema.parse(allocation)).toEqual(allocation);
     for (const invalid of [
       { ...configuration, guildId: 123 },
       { ...configuration, managedRoles: [{ name: "", permissions: "8" }] },
@@ -69,13 +69,18 @@ describe("discord guild schemas and declaration", () => {
       { ...allocation, userId: 123 },
       { ...allocation, roles: ["maintainer", "maintainer"] },
       { ...allocation, unknown: true },
-    ]) expect(integration.opts.memberAllocationSchema.safeParse(invalid).success).toBe(false);
+    ]) expect(integration.opts.memberScopeSchema.safeParse(invalid).success).toBe(false);
   });
 
   test("binds only discord and demands the exact capabilities", async () => {
     const integration = (await loadDiscordGuild()).default;
     const declaration = (await loadDiscordProvider()).default;
     expect(Object.keys(integration.realizations)).toEqual(["discord"]);
+    expect(typeof integration.realizations["discord"]!.provision).toBe("function");
+    expect(typeof integration.realizations["discord"]!.provisionMember).toBe("function");
+    expect(integration.realizations["discord"]!.provisionBranch).toBeUndefined();
+    expect(integration.opts.organizationScopeSchema).toBeUndefined();
+    expect(integration.opts.branchScopeSchema).toBeUndefined();
     expect(integration.realizations.discord?.declaration).toBe(declaration);
     expect(integration.realizations.discord?.demandedCapabilities).toEqual([
       "guild-membership-stewardship",
@@ -305,12 +310,12 @@ describe("discord integration resource declarations", () => {
 
   test("allocation constructs one complete member role-set resource", async () => {
     const integration = (await loadDiscordGuild()).default;
-    const outputs = await integration.realizations.discord!.allocateMember({
+    const outputs = await integration.realizations.discord!.provisionMember({
       organizationId: "platform-org",
       integrationName: "community",
       memberId: "principal-123",
       $: namingTag,
-      allocation: {
+      memberScope: {
         userId: "234567890123456789",
         roles: ["maintainer"],
         nickname: "Ada",
@@ -346,12 +351,12 @@ describe("discord integration resource declarations", () => {
 
   test("rejects an allocation grade absent from retained ownership before construction", async () => {
     const integration = (await loadDiscordGuild()).default;
-    await expect(integration.realizations.discord!.allocateMember({
+    await expect(integration.realizations.discord!.provisionMember({
       organizationId: "platform-org",
       integrationName: "community",
       memberId: "principal-123",
       $: namingTag,
-      allocation: { userId: "234567890123456789", roles: ["unknown"] },
+      memberScope: { userId: "234567890123456789", roles: ["unknown"] },
       state: {
         guildId: "123456789012345678",
         managedRoles: [{ name: "maintainer", id: "345678901234567890" }],

@@ -40,7 +40,7 @@ const repositoryGrantsSchema = z.array(repositoryGrantSchema)
   .default([])
   .optional();
 
-const memberAllocationSchema = z.object({
+const memberScopeSchema = z.object({
   username: z.string().min(1),
   role: z.enum(["member", "admin"]).default("member"),
   repositories: repositoryGrantsSchema,
@@ -67,7 +67,7 @@ const configurationSchema = z.strictObject({
 });
 
 function admitsObservation(
-  allocation: z.infer<typeof memberAllocationSchema>, world: GitHubObservationWorld,
+  allocation: z.infer<typeof memberScopeSchema>, world: GitHubObservationWorld,
 ) {
   const { subject, repositories } = world.observation.scope;
   const requested = allocation.repositories ?? [];
@@ -84,7 +84,7 @@ const integration = new OrganizationIntegration({
     member_allocation: "invitation-backed-membership",
   },
   configurationSchema,
-  memberAllocationSchema,
+  memberScopeSchema,
   outputSchema: z.object({
     externalOrganizationLogin: z.string(),
     externalOrganizationId: z.string(),
@@ -150,16 +150,16 @@ integration.implement(
         return { refusal: "target-unavailable" };
       }
     },
-    provision: async ({ $, configuration, state, provider, organizationId, integrationName, memberAllocations }) => {
+    provision: async ({ $, configuration, state, provider, organizationId, integrationName, memberScopes }) => {
       const world = provider as GitHubWorld | GitHubObservationWorld;
       if (isObservationWorld(world)) {
         const { scope } = world.observation;
-        const allocation = memberAllocations?.[scope.memberId];
+        const allocation = memberScopes?.[scope.memberId];
         if (world.GH_TOKEN !== undefined || scope.organizationId !== organizationId ||
             scope.integrationName !== integrationName || configuration.organizationLogin !== scope.target.login ||
             configuration.billingEmail !== undefined || configuration.displayName !== undefined ||
-            !allocation || Object.keys(memberAllocations).length !== 1 ||
-            !admitsObservation(allocation as z.infer<typeof memberAllocationSchema>, world)) {
+            !allocation || Object.keys(memberScopes).length !== 1 ||
+            !admitsObservation(allocation as z.infer<typeof memberScopeSchema>, world)) {
           throw new Error("github-observation-provision-refused");
         }
         const organization = await observeOrganization(world);
@@ -176,8 +176,8 @@ integration.implement(
         };
       }
       if (configuration.billingEmail === undefined || configuration.displayName === undefined ||
-          Object.values(memberAllocations ?? {}).some(allocation => {
-            const member = allocation as z.infer<typeof memberAllocationSchema>;
+          Object.values(memberScopes ?? {}).some(allocation => {
+            const member = allocation as z.infer<typeof memberScopeSchema>;
             return member.mode !== undefined || member.repositories?.some(repo => repo.mode !== undefined);
           })) throw new Error("github-observation-context-required");
       const billingEmail = requiredGitHubInput(configuration.billingEmail, "github-settings-configuration-incomplete");
@@ -201,8 +201,8 @@ integration.implement(
         externalMembershipId: pulumi.output(null),
       };
     },
-    allocateMember: async ({ $, allocation, state, provider, organizationId, integrationName, memberId }) => {
-      const admitted = allocation as unknown as z.infer<typeof memberAllocationSchema>;
+    provisionMember: async ({ $, memberScope: allocation, state, provider, organizationId, integrationName, memberId }) => {
+      const admitted = allocation as unknown as z.infer<typeof memberScopeSchema>;
       const world = provider as GitHubWorld | GitHubObservationWorld;
       if (isObservationWorld(world)) {
         const { scope } = world.observation;

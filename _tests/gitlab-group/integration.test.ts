@@ -83,9 +83,9 @@ describe("gitlab group integration", () => {
         { path: "systemsway/product/api", accessLevel: "developer" },
         { path: "systemsway/website", accessLevel: "maintainer" },
       ],
-    } satisfies ReturnType<typeof integration.opts.memberAllocationSchema.parse>;
-    expect(integration.opts.memberAllocationSchema.parse(admitted)).toEqual(admitted);
-    expect(integration.opts.memberAllocationSchema.parse({
+    } satisfies ReturnType<typeof integration.opts.memberScopeSchema.parse>;
+    expect(integration.opts.memberScopeSchema.parse(admitted)).toEqual(admitted);
+    expect(integration.opts.memberScopeSchema.parse({
       userId: 42,
       groupAccessLevel: "minimal",
     }).projects).toEqual([]);
@@ -99,7 +99,7 @@ describe("gitlab group integration", () => {
       "maintainer",
       "owner",
     ]) {
-      expect(integration.opts.memberAllocationSchema.safeParse({
+      expect(integration.opts.memberScopeSchema.safeParse({
         userId: 42,
         groupAccessLevel: level,
       }).success).toBe(true);
@@ -124,13 +124,13 @@ describe("gitlab group integration", () => {
       { userId: 42, groupAccessLevel: "developer", projects: [{ path: "systemsway/api", accessLevel: "reporter" }] },
       { userId: 42, groupAccessLevel: "owner", projects: [{ path: "systemsway/api", accessLevel: "maintainer" }] },
     ]) {
-      expect(integration.opts.memberAllocationSchema.safeParse(allocation).success).toBe(false);
+      expect(integration.opts.memberScopeSchema.safeParse(allocation).success).toBe(false);
     }
     for (const [groupAccessLevel, accessLevel] of [
       ["minimal", "guest"],
       ["reporter", "developer"],
     ]) {
-      expect(integration.opts.memberAllocationSchema.safeParse({
+      expect(integration.opts.memberScopeSchema.safeParse({
         userId: 42,
         groupAccessLevel,
         projects: [{ path: "systemsway/api", accessLevel }],
@@ -142,6 +142,11 @@ describe("gitlab group integration", () => {
     const integration = (await loadGitlabGroup()).default;
     const declaration = (await loadGitlabProvider()).default;
     expect(Object.keys(integration.realizations)).toEqual(["gitlab"]);
+    expect(typeof integration.realizations["gitlab"]!.provision).toBe("function");
+    expect(typeof integration.realizations["gitlab"]!.provisionMember).toBe("function");
+    expect(integration.realizations["gitlab"]!.provisionBranch).toBeUndefined();
+    expect(integration.opts.organizationScopeSchema).toBeUndefined();
+    expect(integration.opts.branchScopeSchema).toBeUndefined();
     expect(integration.realizations.gitlab?.declaration).toBe(declaration);
     expect(integration.realizations.gitlab?.demandedCapabilities).toEqual([
       "group-membership-administration",
@@ -153,7 +158,7 @@ describe("gitlab group integration", () => {
     const integration = (await loadGitlabGroup()).default;
     const state = {};
     const outputs = await integration.realizations.gitlab!.provision({
-      ...context, configuration: { groupPath: "systemsway" }, state, memberAllocations: {},
+      ...context, configuration: { groupPath: "systemsway" }, state, memberScopes: {},
     });
     expect(requests).toEqual(["groups/systemsway"]);
     expect(state).toEqual({ groupId: 321, groupPath: "systemsway" });
@@ -164,7 +169,7 @@ describe("gitlab group integration", () => {
     });
     await expect(integration.realizations.gitlab!.provision({
       ...context, configuration: { groupPath: "systemsway" },
-      state: { groupId: 320, groupPath: "systemsway" }, memberAllocations: {},
+      state: { groupId: 320, groupPath: "systemsway" }, memberScopes: {},
     })).rejects.toThrow("gitlab-stewarded-group-mismatch");
   });
 
@@ -172,7 +177,7 @@ describe("gitlab group integration", () => {
     const integration = (await loadGitlabGroup()).default;
     await expect(integration.realizations.gitlab!.provision({
       ...context, configuration: { groupPath: "systemsway" }, state: {},
-      memberAllocations: {
+      memberScopes: {
         first: allocation,
         last: { ...allocation, projects: [{ path: "systemsway-other/api", accessLevel: "developer" }] },
       },
@@ -189,8 +194,8 @@ describe("gitlab group integration", () => {
       },
       "groups/700": { id: 700, full_path: "foreign", parent_id: null },
     });
-    await expect(integration.realizations.gitlab!.allocateMember({
-      ...allocationContext, allocation,
+    await expect(integration.realizations.gitlab!.provisionMember({
+      ...allocationContext, memberScope: allocation,
     })).rejects.toThrow("gitlab-project-outside-group");
     expect(captured.gitlabResources).toEqual([]);
   });
@@ -201,9 +206,9 @@ describe("gitlab group integration", () => {
       "systemsway/../api", "systemsway/a%2Fb", "systemsway/a\\b",
       "systemsway//api", "systemsway/api?x", "systemsway/api#x", "systemsway/api\n",
     ]) {
-      await expect(integration.realizations.gitlab!.allocateMember({
+      await expect(integration.realizations.gitlab!.provisionMember({
         ...allocationContext,
-        allocation: { ...allocation, projects: [{ path, accessLevel: "developer" }] },
+        memberScope: { ...allocation, projects: [{ path, accessLevel: "developer" }] },
       })).rejects.toThrow();
     }
     expect(requests).toEqual([]);
@@ -212,12 +217,12 @@ describe("gitlab group integration", () => {
         ...routes["projects/systemsway%2Fwebsite"], id: 44,
       },
     });
-    await expect(integration.realizations.gitlab!.allocateMember({
-      ...allocationContext, allocation,
+    await expect(integration.realizations.gitlab!.provisionMember({
+      ...allocationContext, memberScope: allocation,
     })).rejects.toThrow("gitlab-project-duplicate");
     mockGitLab({ "groups/322": { id: 322, full_path: "systemsway/product", parent_id: 999 } });
-    await expect(integration.realizations.gitlab!.allocateMember({
-      ...allocationContext, allocation,
+    await expect(integration.realizations.gitlab!.provisionMember({
+      ...allocationContext, memberScope: allocation,
     })).rejects.toThrow("gitlab-project-scope-unavailable");
     expect(captured.gitlabResources).toEqual([]);
   });
@@ -236,8 +241,8 @@ describe("gitlab group integration", () => {
     });
     for (const declarations of [projects, [...projects].reverse()]) {
       resetCaptured();
-      const outputs = await integration.realizations.gitlab!.allocateMember({
-        ...allocationContext, allocation: { ...allocation, projects: declarations },
+      const outputs = await integration.realizations.gitlab!.provisionMember({
+        ...allocationContext, memberScope: { ...allocation, projects: declarations },
       });
       const evidence = integration.opts.outputSchema.parse(await testimony(outputs));
       expect(captured.gitlabResources.map(({ name }) => name)).toEqual([

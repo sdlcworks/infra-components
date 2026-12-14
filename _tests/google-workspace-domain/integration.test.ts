@@ -24,7 +24,7 @@ describe("google workspace domain integration", () => {
     const integration = (await loadGoogleWorkspaceDomain()).default;
     expect(integration.opts.configurationSchema.parse({ domain: "Example.COM" }))
       .toEqual({ domain: "Example.COM", orgUnitBase: "/SDLC", ownedGroups: [] });
-    expect(integration.opts.memberAllocationSchema.parse({
+    expect(integration.opts.memberScopeSchema.parse({
       primaryEmail: "Person@Example.com", givenName: "Person",
       familyName: "Example", orgUnitPath: "/SDLC",
     })).toMatchObject({ groups: [], licenseSkus: [], suspended: false });
@@ -32,6 +32,11 @@ describe("google workspace domain integration", () => {
       expect(() => integration.opts.configurationSchema.parse({ domain })).toThrow();
     }
     expect(Object.keys(integration.realizations)).toEqual(["google-workspace"]);
+    expect(typeof integration.realizations["google-workspace"]!.provision).toBe("function");
+    expect(typeof integration.realizations["google-workspace"]!.provisionMember).toBe("function");
+    expect(integration.realizations["google-workspace"]!.provisionBranch).toBeUndefined();
+    expect(integration.opts.organizationScopeSchema).toBeUndefined();
+    expect(integration.opts.branchScopeSchema).toBeUndefined();
     expect(integration.realizations["google-workspace"]?.declaration)
       .toBe((await loadGoogleWorkspaceProvider()).default);
     expect(integration.realizations["google-workspace"]?.demandedCapabilities).toEqual([
@@ -86,10 +91,10 @@ describe("google workspace domain integration", () => {
       ownedGroupIds: { "engineering@example.com": "g1", "security@example.com": "g2" },
     };
     const originalState = structuredClone(state);
-    const outputs = await integration.realizations["google-workspace"]!.allocateMember({
+    const outputs = await integration.realizations["google-workspace"]!.provisionMember({
       organizationId: "org", integrationName: "workspace", memberId: "member-1", $: namingTag,
       state, provider: world,
-      allocation: {
+      memberScope: {
         primaryEmail: "Person@Example.com", givenName: "Person", familyName: "Example",
         orgUnitPath: "/SDLC/Engineering",
         groups: ["security@example.com", "engineering@example.com"],

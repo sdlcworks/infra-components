@@ -48,7 +48,7 @@ const configurationSchema = z.object({
   managedChannels: managedChannelsSchema,
 });
 
-const memberAllocationSchema = z.object({
+const memberScopeSchema = z.object({
   email: emailAddress(),
   channels: uniqueNames("duplicate-channel-placement"),
   userGroups: uniqueNames("duplicate-user-group-placement"),
@@ -86,7 +86,7 @@ const integration = new OrganizationIntegration({
     member_allocation: "lifecycle-custody-and-placement",
   },
   configurationSchema,
-  memberAllocationSchema,
+  memberScopeSchema,
   outputSchema,
 });
 
@@ -540,8 +540,8 @@ integration.implement(
       return { convergenceStanding: evidence.apply(value => value.convergenceStanding),
         convergenceReason: evidence.apply(value => value.convergenceReason), externalWorkspaceId: pulumi.output(admitted.teamId), stewardedChannels: managedChannels, externalPrincipalId: pulumi.output(null), accountStanding: pulumi.output(null), channelPlacements: pulumi.output([]), userGroupPlacements: pulumi.output([]) };
     },
-    allocateMember: async ({ $, allocation, state, provider, memberId }) => {
-      const admitted = allocation as unknown as z.infer<typeof memberAllocationSchema>;
+    provisionMember: async ({ $, memberScope: allocation, state, provider, memberId }) => {
+      const admitted = allocation as unknown as z.infer<typeof memberScopeSchema>;
       const retained = state as unknown as z.infer<typeof stateSchema>;
       const channels = [...admitted.channels].sort();
       const groups = [...admitted.userGroups].sort();

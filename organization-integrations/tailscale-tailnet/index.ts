@@ -229,7 +229,7 @@ const integration = new OrganizationIntegration({
     policyOwnership: z.literal("external"),
     policy: z.record(z.string(), z.json()),
   }),
-  memberAllocationSchema: z.object({
+  memberScopeSchema: z.object({
     loginEmail: emailAddress(),
     role: z.enum(["member", "admin", "it-admin", "network-admin", "auditor"]).default("member"),
     approved: z.literal(true).default(true),
@@ -271,8 +271,8 @@ integration.implement(declaration, {
     }, signal);
   },
   stateSchema: z.object({ tailnet: z.string(), managedTag: z.string(), policyEtag: z.string().nullable() }),
-  provision: async ({ $, configuration, state, provider, memberAllocations }) => {
-    if (memberAllocations === undefined) throw new Error("tailscale-policy-allocations-required");
+  provision: async ({ $, configuration, state, provider, memberScopes }) => {
+    if (memberScopes === undefined) throw new Error("tailscale-policy-allocations-required");
     const providerResource = new tailscale.Provider($`provider`, {
       oauthClientId: pulumi.secret(provider.TS_OAUTH_CLIENT_ID),
       oauthClientSecret: pulumi.secret(provider.TS_OAUTH_CLIENT_SECRET),
@@ -289,7 +289,7 @@ integration.implement(declaration, {
       policyJson: pulumi.all([
         pulumi.output(configuration.policy),
         pulumi.output(configuration.managedTag),
-        pulumi.output(Object.values(memberAllocations)),
+        pulumi.output(Object.values(memberScopes)),
       ]).apply(([policy, managedTag, allocations]) => renderBasePolicy(policy, managedTag, allocations)),
       clientId: provider.TS_OAUTH_CLIENT_ID, clientSecret: provider.TS_OAUTH_CLIENT_SECRET,
     });
@@ -304,7 +304,7 @@ integration.implement(declaration, {
       principalStanding: pulumi.output("not-applicable" as const), externalEnrollmentGrantIds: pulumi.output([]),
       observedEnrolledDeviceIds: pulumi.output([]), enrollmentPolicyStanding: pulumi.output("containment-pending" as const) };
   },
-  allocateMember: async ({ $, allocation, state, provider }) => {
+  provisionMember: async ({ $, memberScope: allocation, state, provider }) => {
     const shared = { tailnet: state.tailnet, clientId: provider.TS_OAUTH_CLIENT_ID,
       clientSecret: provider.TS_OAUTH_CLIENT_SECRET };
     const standing = new MemberStandingResource($`standing`, {
