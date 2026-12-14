@@ -33,8 +33,8 @@ const entitlement = {
       establishment: { act_id: "act-1", kind: "member", actor_principal_id: "holder", established_at: "2026-12-14T10:00:00Z" },
     },
     {
-      dev_environment: "env-2", project_id: "project-id", project_name: "origin", branch_name: "dev-2",
-      parent_branch_name: "main", holder_principal_id: "other", machine_reservation: "machine:customer-1:env-2",
+      dev_environment: "", project_id: "project-id", project_name: "origin", branch_name: "",
+      parent_branch_name: "main", holder_principal_id: "other", machine_reservation: "",
       standing: "preparing",
       establishment: { act_id: "act-2", kind: "genesis", actor_principal_id: "other", established_at: "2026-12-14T10:00:00Z" },
     },

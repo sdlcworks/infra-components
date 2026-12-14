@@ -17,12 +17,12 @@ const entitlementSchema = z.object({
   revision_witness: z.string(),
   policy: offeringConfigurationSchema.nullish(),
   dev_environments: z.array(z.object({
-    dev_environment: textField,
+    dev_environment: z.string(),
     project_id: textField,
     project_name: textField,
-    branch_name: textField,
+    branch_name: z.string(),
     holder_principal_id: textField,
-    machine_reservation: textField,
+    machine_reservation: z.string(),
     standing: z.enum(["preparing", "refused", "allocated", "awaiting-offering", "offering-withdrawn", "dissolved"]),
     configuration: memberAllocationSchema.nullish(),
   })),
@@ -47,7 +47,9 @@ export function platformEntitlement(http: PlatformHttp, scope: OfferingScope) {
     organizationId: scope.organizationId,
     revisionWitness: result.revision_witness,
     environments: result.dev_environments.filter(environment => environment.standing === "allocated").map(environment => {
-      if (!result.policy || !environment.configuration) throw new PortRefusal("entitlement-allocation-incomplete");
+      if (!result.policy || !environment.configuration || !environment.dev_environment || !environment.branch_name) {
+        throw new PortRefusal("entitlement-allocation-incomplete");
+      }
       if (environment.machine_reservation !==
           ["machine", scope.organizationId, environment.dev_environment].join(":")) {
         throw new PortRefusal("entitlement-reservation-invalid");
