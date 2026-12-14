@@ -39,6 +39,7 @@ const withdrawalSchema = z.object({
 });
 const presenceSchema = z.object({
   conductionId: textField,
+  devEnvironment: textField,
   machineName: textField,
   machineKey: textField,
   standing: z.enum(["summoning", "ready", "running", "resting", "waking", "retiring", "retired"]),

@@ -296,7 +296,7 @@ function appendPresence(
   const firstWake = last?.conductionId !== latest.taskId || last.wakingProgress === "upgrading";
   const upgrading = Boolean(world.state.upgrades[key]) || (successor && firstWake);
   const presence: Presence = {
-    conductionId: latest.taskId, machineName: name, machineKey: key, standing,
+    conductionId: latest.taskId, devEnvironment: identity.devEnvironment, machineName: name, machineKey: key, standing,
     brokerAddress: world.brokerAddress ?? (world.brokerMachineDomain ? `https://${name}.${world.brokerMachineDomain}` : ""),
     pairingStanding: pending ? "pending" : minted ? "minted" : "none",
     wakingProgress: standing === "running" ? "ready" : standing === "waking" ?

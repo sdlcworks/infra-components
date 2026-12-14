@@ -58,6 +58,7 @@ export type OpenAndDispatchInput = {
 };
 export type Presence = {
   conductionId: string;
+  devEnvironment: string;
   machineName: string;
   machineKey: string;
   standing: Standing;

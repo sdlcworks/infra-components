@@ -269,7 +269,7 @@ const pairingPath = offeringPath + "/pairing/deliver";
 const usagePath = offeringPath + "/cognition-usage/attest";
 const address = { bucket: "carrier", runPrefix: "machine/run" };
 const presence: Presence = {
-  conductionId: "span-1", machineName: machineName(key), machineKey: key, standing: "running",
+  conductionId: "span-1", devEnvironment, machineName: machineName(key), machineKey: key, standing: "running",
   brokerAddress: "https://machines.example", pairingStanding: "pending", wakingProgress: "ready",
 };
 const fact: CognitionUsageFact = {
