@@ -4,8 +4,9 @@ import { actTools } from "./acting.ts";
 import { ALLOCATED, allocationAttestation, clampCapacity, judgeAllocation, type AllocationVerdict } from "./allocation.ts";
 import type { Charge } from "./charge.ts";
 import { cognitionFor, type Acting, type Cognition, type CognitionAnswer, type Material } from "./cognition.ts";
-import { addressedAbove, composeTurn, CONSOLE_MESSAGE_STRUCTURE, type ReasoningTurn } from "./context.ts";
+import { addressedAbove, composeTurn, CONSOLE_MESSAGE_STRUCTURE, occasionAbove, type ReasoningTurn } from "./context.ts";
 import type { AgentInterior, InteriorStore } from "./interior.ts";
+import { actHeadline, Presence } from "./presence.ts";
 import { TRANSPORT_FAULT, type ActOutcome, type Answer, type IntentName, type PlatformClient, type Refusal } from "./platform.ts";
 import {
   ACT_NOT_GRANTED,
@@ -25,6 +26,7 @@ import {
   ThreadListAnswer,
   ThreadProjection,
   type DeliveredEvent,
+  type CarriageFrame,
   type ExecutionEnvelope,
   type MessageView,
   type PendingDemand,
@@ -61,6 +63,7 @@ const DETAIL_LIMIT = 240;
 const SLOW_SWEEP_MS = 10_000;
 const PASSED_CURSOR_PERSIST_MS = 60_000;
 const ELSEWHERE_HELD_MS = 600_000;
+const SUBSCRIBE_ACT = "conversation.subscribe";
 
 export type ThreadMessageContent = {
   schema: typeof CONSOLE_MESSAGE_STRUCTURE;
@@ -135,6 +138,7 @@ class AgentRun {
   private passedCursor: string | undefined;
   private cursorPersistedAt = 0;
   private readonly elsewhere = new Map<string, number>();
+  private presence: Presence | undefined;
 
   constructor(
     private readonly agentId: string,
@@ -166,6 +170,7 @@ class AgentRun {
       this.stopped = true;
       if (this.heartbeat !== undefined) clearInterval(this.heartbeat);
       this.material = undefined;
+      this.presence?.close();
     }
   }
 
@@ -179,6 +184,7 @@ class AgentRun {
       return this.finish();
     }
     this.embodiment = redeemed.value;
+    this.presence = this.carriedPresence();
     if (!agent.attention_attached) {
       const duty = await performAttentionDuty(this.deps.client, this.embodiment, this.envelope);
       if (!duty.ok) {
@@ -200,6 +206,28 @@ class AgentRun {
       const took = Date.now() - began;
       if (took > SLOW_SWEEP_MS) this.deps.log(`agent ${this.agentId} sweep took ${took}ms over ${swept} threads`);
     }
+  }
+
+  private carriedPresence(): Presence | undefined {
+    if (!this.embodiment.allows(SUBSCRIBE_ACT)) {
+      this.deps.log(`agent ${this.agentId} presence: withheld (${SUBSCRIBE_ACT} not granted)`);
+      return undefined;
+    }
+    const carry = async (send: (bearer: string) => Promise<Answer<void>>): Promise<Answer<void>> => {
+      try {
+        return await this.embodiment.carry(send);
+      } catch (error) {
+        if (error instanceof EmbodimentRefused) return { ok: false, refusal: { kind: error.kind, message: "", status: 0 } };
+        throw error;
+      }
+    };
+    this.deps.log(`agent ${this.agentId} presence: carried`);
+    return new Presence({
+      relay: (frame: CarriageFrame) =>
+        carry((bearer) => this.deps.client.relayFrame(this.envelope.project_name, frame, bearer)),
+      establish: (threadId: string, after: number) =>
+        carry((bearer) => this.deps.client.establishStanding(this.envelope.project_name, threadId, after, bearer, this.stop.signal)),
+    }, { log: (line) => this.deps.log(`agent ${this.agentId} ${line}`) });
   }
 
   private async sweep(): Promise<number> {
@@ -309,9 +337,23 @@ class AgentRun {
     return answer;
   }
 
-  private acting(): Acting {
-    const { tools, acts } = actTools(this.envelope.available_acts ?? []);
-    return { tools, act: (tool, input) => this.perform(acts.get(tool) ?? tool, input) };
+  private acting(threadId: string, anchor: number | undefined): Acting {
+    const available = this.envelope.available_acts ?? [];
+    const { tools, acts } = actTools(available);
+    return {
+      tools,
+      act: async (tool, input) => {
+        const actName = acts.get(tool);
+        const granted = actName === undefined ? undefined : available.find((act) => act.name === actName);
+        if (granted === undefined) return this.perform(actName ?? tool, input);
+        this.presence?.engage(threadId, "acting", { headline: actHeadline(granted), anchor });
+        try {
+          return await this.perform(granted.name, input);
+        } finally {
+          this.presence?.engage(threadId, "thinking", { anchor });
+        }
+      },
+    };
   }
 
   private async perform(act: string, input: unknown): Promise<ActOutcome> {
@@ -422,22 +464,26 @@ class AgentRun {
   }
 
   private async reply(threadId: string): Promise<number | null> {
-    const told = await this.tell(threadId);
-    if (told === null) return null;
-    const appended = await this.embodied<AppendAnswer>("conversation.append", {
-      project_name: this.envelope.project_name,
-      thread_id: threadId,
-      body: {
-        content: replyContent(told.text, told.model, this.agentId, threadId, told.frontier),
-        content_structure: CONSOLE_MESSAGE_STRUCTURE,
-        ...replyIdentity(this.agentId, threadId, told.frontier),
-      },
-    }, AppendAnswer);
-    if (!appended.ok) {
-      this.deps.log(`agent ${this.agentId} reply refused: ${appended.refusal.kind}`);
-      return null;
+    try {
+      const told = await this.tell(threadId);
+      if (told === null) return null;
+      const appended = await this.embodied<AppendAnswer>("conversation.append", {
+        project_name: this.envelope.project_name,
+        thread_id: threadId,
+        body: {
+          content: replyContent(told.text, told.model, this.agentId, threadId, told.frontier),
+          content_structure: CONSOLE_MESSAGE_STRUCTURE,
+          ...replyIdentity(this.agentId, threadId, told.frontier),
+        },
+      }, AppendAnswer);
+      if (!appended.ok) {
+        this.deps.log(`agent ${this.agentId} reply refused: ${appended.refusal.kind}`);
+        return null;
+      }
+      return told.frontier;
+    } finally {
+      this.presence?.end(threadId);
     }
-    return told.frontier;
   }
 
   private async readThread(threadId: string): Promise<{ thread: ThreadProjection; messages: MessageView[] } | null> {
@@ -481,6 +527,8 @@ class AgentRun {
       return null;
     }
     this.elsewhere.delete(threadId);
+    const read = truth.messages.reduce((max, message) => Math.max(max, message.position), 0);
+    if (read > 0) this.presence?.acknowledge(threadId, read);
     const answered = this.agent.frontier[threadId] ?? 0;
     if (!addressedAbove(truth.messages, heldIdentityId, answered)) return null;
     const resolved = resolveCapacity(this.envelope.configuration);
@@ -490,7 +538,9 @@ class AgentRun {
     const capacity = clampCapacity(resolved.capacity, allocation.ceiling);
     const turn = composeTurn(this.envelope.definition.charter, truth.messages, heldIdentityId, capacity, answered);
     if (turn === null) return null;
-    const answer = await this.think(turn, capacity, this.acting());
+    const anchor = occasionAbove(truth.messages, heldIdentityId, answered) ?? undefined;
+    this.presence?.engage(threadId, "thinking", { anchor });
+    const answer = await this.think(turn, capacity, this.acting(threadId, anchor));
     return { ...answer, frontier: turn.includedFrontier };
   }
 

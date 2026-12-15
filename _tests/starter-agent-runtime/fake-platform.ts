@@ -14,7 +14,7 @@ export const RESOURCE = "https://platform.test/";
 export const CONSOLE_STRUCTURE = "application/vnd.sdlc.console.conversation-message+json";
 
 export type RecordedRequest = {
-  intent: IntentName | "token" | "resource" | "act";
+  intent: IntentName | "token" | "resource" | "act" | "observe" | "relay";
   bearer?: string;
   body: unknown;
   query: Record<string, string>;
@@ -72,6 +72,11 @@ export type FakeWorld = {
   tokenTtlSeconds: number;
   acts: Map<string, (args: Record<string, unknown>) => ActAnswer>;
   actsAnswerJson?: boolean;
+  actDelayMs?: number;
+  subscriptions: Set<string>;
+  carried: { subject: string; frame: Record<string, unknown> }[];
+  acked: Map<string, number>;
+  relayRefusals: Refusal[];
 };
 
 let sequence = 0;
@@ -180,6 +185,10 @@ export function newWorld(): FakeWorld & { standingSeed: { refresh_token: string;
     standingIntervalMs: 200,
     tokenTtlSeconds: 3600,
     acts: new Map(),
+    subscriptions: new Set(),
+    carried: [],
+    acked: new Map(),
+    relayRefusals: [],
   };
   return Object.assign(world, { standingSeed: { refresh_token: standingRefresh, client_id: STANDING_CLIENT }, embodimentRefresh });
 }
@@ -248,7 +257,31 @@ export function startFakePlatform(world: FakeWorld): { address: string; requests
         const rpc = await request.json() as { id: string; method: string; params: { name: string; arguments: Record<string, unknown> } };
         requests.push({ intent: "act", bearer, body: rpc, query, path: url.pathname, headers });
         if (bearer === undefined || !world.accessChains.has(bearer)) return new Response(null, { status: 401 });
+        await Bun.sleep(world.actDelayMs ?? 0);
         return actReply(world, rpc);
+      }
+      if (url.pathname === "/realtime/observe" && request.method === "POST") {
+        const body = await request.json() as { project_name: string; thread_id: string; after_position: number };
+        requests.push({ intent: "observe", bearer, body, query, path: url.pathname, headers });
+        if (bearer === undefined || !world.accessChains.has(bearer)) return refuse({ status: 401, kind: "identity_expired" });
+        return observe(world, body.thread_id, subjectOf(bearer), request.signal);
+      }
+      if (url.pathname === "/realtime/observe/frames" && request.method === "POST") {
+        const body = await request.json() as { project_name: string; frame: Record<string, unknown> };
+        requests.push({ intent: "relay", bearer, body, query, path: url.pathname, headers });
+        if (bearer === undefined || !world.accessChains.has(bearer)) return refuse({ status: 401, kind: "identity_expired" });
+        const injected = world.relayRefusals.shift();
+        if (injected) return refuse(injected);
+        const subject = subjectOf(bearer);
+        const key = `${String(body.frame.thread_id)}|${subject}`;
+        if (!world.subscriptions.has(key)) return refuse({ status: 409, kind: "subscription_not_standing" });
+        if (body.frame.type === "ack") {
+          const position = Number(body.frame.position);
+          if (position < (world.acked.get(key) ?? 0)) return refuse({ status: 409, kind: "cursor_regression" });
+          world.acked.set(key, position);
+        }
+        world.carried.push({ subject, frame: body.frame });
+        return new Response(null, { status: 204 });
       }
       const route = routeOf(request.method, url.pathname);
       if (route === null) return json({ message: "not found" }, 404);
@@ -372,6 +405,29 @@ function actReply(world: FakeWorld, rpc: { id: string; params: { name: string; a
   const progress = { jsonrpc: "2.0", method: "notifications/progress", params: { progress: 1 } };
   const frames = [progress, reply].map((frame) => `event: message\ndata: ${JSON.stringify(frame)}\n\n`).join("");
   return new Response(frames, { status: 200, headers: { "content-type": "text/event-stream" } });
+}
+
+function observe(world: FakeWorld, threadId: string, subject: string, signal: AbortSignal): Response {
+  const encoder = new TextEncoder();
+  const thread = world.threads.get(threadId);
+  if (thread === undefined || !thread.participant_agent_ids.includes(subject)) {
+    const rejection = { type: "rejection", thread_id: threadId, detail: { kind: "conversation_principal_not_participant", message: "m" } };
+    return new Response(`data: ${JSON.stringify(rejection)}\n\n`, { status: 200, headers: { "content-type": "text/event-stream" } });
+  }
+  world.subscriptions.add(`${threadId}|${subject}`);
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "result", thread_id: threadId })}\n\n`));
+      signal.addEventListener("abort", () => {
+        try {
+          controller.close();
+        } catch {
+          return;
+        }
+      }, { once: true });
+    },
+  });
+  return new Response(stream, { status: 200, headers: { "content-type": "text/event-stream" } });
 }
 
 function subjectOf(access: string): string {
