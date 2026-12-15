@@ -3,9 +3,10 @@ import { resolveCapacity, type StarterCapacity } from "../catalogue.ts";
 import { actTools } from "./acting.ts";
 import { ALLOCATED, allocationAttestation, clampCapacity, judgeAllocation, type AllocationVerdict } from "./allocation.ts";
 import type { Charge } from "./charge.ts";
-import { cognitionFor, type Acting, type Cognition, type CognitionAnswer, type Material } from "./cognition.ts";
+import { cognitionFor, openConversation, type Acting, type Cognition, type CognitionAnswer, type Material } from "./cognition.ts";
 import { addressedAbove, composeTurn, CONSOLE_MESSAGE_STRUCTURE, occasionAbove, type ReasoningTurn } from "./context.ts";
 import type { AgentInterior, InteriorStore } from "./interior.ts";
+import { PACING, retryDelayMs, type Pacing } from "./pacing.ts";
 import { actHeadline, Presence } from "./presence.ts";
 import { TRANSPORT_FAULT, type ActOutcome, type Answer, type IntentName, type PlatformClient, type Refusal } from "./platform.ts";
 import {
@@ -54,8 +55,6 @@ const LOCAL_MESSAGE_PREFIX = "starter";
 const CONCLUSION_DEMANDED = "conclusion-demanded";
 const HISTORY_PAGE_LIMIT = 200;
 const THREAD_LIST_PAGE_SIZE = 100;
-const UNAVAILABLE_ATTEMPTS = 3;
-const UNAVAILABLE_SPACING_MS = 2000;
 const BACKOFF_INITIAL_MS = 1000;
 const BACKOFF_CEILING_MS = 30_000;
 const MS_PER_SECOND = 1000;
@@ -124,7 +123,10 @@ type Deps = {
   store: InteriorStore;
   cognition?: (label: string) => Cognition | null;
   log?: (line: string) => void;
+  pacing?: Partial<Pacing>;
 };
+
+type RunDeps = Required<Omit<Deps, "pacing">> & { pacing: Pacing };
 
 class AgentRun {
   private readonly stop = new AbortController();
@@ -142,7 +144,7 @@ class AgentRun {
 
   constructor(
     private readonly agentId: string,
-    private readonly deps: Required<Deps>,
+    private readonly deps: RunDeps,
     private readonly standing: Standing,
     shutdown: AbortSignal,
   ) {
@@ -559,46 +561,69 @@ class AgentRun {
   }
 
   private async think(turn: ReasoningTurn, capacity: StarterCapacity, acting: Acting): Promise<{ text: string; model: string }> {
+    const { pacing } = this.deps;
+    const began = Date.now();
+    const conversation = openConversation(turn);
+    const notice = { text: COGNITION_UNAVAILABLE_NOTICE, model: NOTICE_MODEL };
     let redisclosed = false;
-    let unavailable = 0;
-    while (true) {
-      if (this.material === undefined) {
-        const disclosed = await this.disclose();
-        if ("refusal" in disclosed) {
-          return disclosed.refusal.kind === LEASE_WITHDRAWN
-            ? { text: LEASE_WITHDRAWN_NOTICE, model: NOTICE_MODEL }
-            : { text: COGNITION_UNAVAILABLE_NOTICE, model: NOTICE_MODEL };
+    let failed = 0;
+    let deadline: AbortController | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const concluded = () => {
+      this.deps.log(`agent ${this.agentId} cognition concluded unavailable after ${failed} failed call(s) in ${Date.now() - began}ms`);
+      return notice;
+    };
+    try {
+      while (true) {
+        if (this.material === undefined) {
+          const disclosed = await this.disclose();
+          if ("refusal" in disclosed) {
+            return disclosed.refusal.kind === LEASE_WITHDRAWN ? { text: LEASE_WITHDRAWN_NOTICE, model: NOTICE_MODEL } : notice;
+          }
+          this.material = disclosed;
         }
-        this.material = disclosed;
-      }
-      const material = this.material;
-      const face = this.deps.cognition(material.provider_label);
-      if (face === null) return this.fault(`cognition-provider-unsupported:${material.provider_label}`);
-      const answer: CognitionAnswer = await face.think(turn, capacity, material, acting);
-      if (answer.outcome === "answered") {
-        if (answer.consumption !== undefined) {
-          this.consumption = { provider_label: material.provider_label, model: answer.model, ...answer.consumption };
+        const material = this.material;
+        const face = this.deps.cognition(material.provider_label);
+        if (face === null) return this.fault(`cognition-provider-unsupported:${material.provider_label}`);
+        const answer: CognitionAnswer = await face.think(turn, capacity, material, acting, {
+          conversation,
+          ...(deadline ? { signal: deadline.signal } : {}),
+        });
+        if (answer.outcome === "answered") {
+          if (answer.consumption !== undefined) {
+            this.consumption = { provider_label: material.provider_label, model: answer.model, ...answer.consumption };
+          }
+          return { text: answer.text, model: answer.model };
         }
-        return { text: answer.text, model: answer.model };
+        if (answer.outcome === "refused-by-model") return { text: MODEL_REFUSAL_NOTICE, model: NOTICE_MODEL };
+        if (answer.outcome === "credential-refused") {
+          this.material = undefined;
+          if (redisclosed) return notice;
+          redisclosed = true;
+          continue;
+        }
+        failed += 1;
+        this.deps.log(`agent ${this.agentId} cognition unavailable (${failed}/${pacing.failedCallLimit}) at round ${conversation.rounds}: ${answer.detail.slice(0, DETAIL_LIMIT)}`);
+        const remaining = began + pacing.turnBudgetMs - Date.now();
+        if (failed >= pacing.failedCallLimit || remaining <= 0) return concluded();
+        if (this.stop.signal.aborted) return notice;
+        const delay = retryDelayMs(failed, pacing);
+        if (delay >= remaining) return concluded();
+        if (deadline === undefined) {
+          const controller = new AbortController();
+          deadline = controller;
+          timer = setTimeout(() => controller.abort(), remaining);
+        }
+        await sleep(delay, this.stop.signal);
       }
-      if (answer.outcome === "refused-by-model") return { text: MODEL_REFUSAL_NOTICE, model: NOTICE_MODEL };
-      if (answer.outcome === "credential-refused") {
-        this.material = undefined;
-        if (redisclosed) return { text: COGNITION_UNAVAILABLE_NOTICE, model: NOTICE_MODEL };
-        redisclosed = true;
-        continue;
-      }
-      unavailable += 1;
-      this.deps.log(`agent ${this.agentId} cognition unavailable (${unavailable}): ${answer.detail.slice(0, DETAIL_LIMIT)}`);
-      if (unavailable > UNAVAILABLE_ATTEMPTS) return { text: COGNITION_UNAVAILABLE_NOTICE, model: NOTICE_MODEL };
-      if (this.stop.signal.aborted) return { text: COGNITION_UNAVAILABLE_NOTICE, model: NOTICE_MODEL };
-      await sleep(UNAVAILABLE_SPACING_MS, this.stop.signal);
+    } finally {
+      clearTimeout(timer);
     }
   }
 }
 
 export class Conductor {
-  private readonly deps: Required<Deps>;
+  private readonly deps: RunDeps;
   private readonly standing: Standing;
   private readonly running = new Map<string, Promise<void>>();
 
@@ -607,6 +632,7 @@ export class Conductor {
       cognition: chargedCognition(deps.charge),
       log: (line) => console.error(`${new Date().toISOString()} ${line}`),
       ...deps,
+      pacing: { ...PACING, ...deps.pacing },
     };
     this.standing = new Standing(deps.client, deps.store, deps.charge.runtime);
   }

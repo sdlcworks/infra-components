@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Cognition } from "../../organization-integrations/starter-agent-runtime/conductor/cognition";
 import { Conductor } from "../../organization-integrations/starter-agent-runtime/conductor/conductor";
+import type { Pacing } from "../../organization-integrations/starter-agent-runtime/conductor/pacing";
 import { InteriorStore } from "../../organization-integrations/starter-agent-runtime/conductor/interior";
 import { PlatformClient } from "../../organization-integrations/starter-agent-runtime/conductor/platform";
 import { RUNTIME, startFakePlatform, type FakeWorld, type RecordedRequest } from "./fake-platform";
@@ -30,7 +31,7 @@ export async function runConductor(
   address: string,
   world: FakeWorld & { standingSeed: { refresh_token: string; client_id: string } },
   file: string,
-  opts: { cognition?: (label: string) => Cognition | null; store?: InteriorStore } = {},
+  opts: { cognition?: (label: string) => Cognition | null; store?: InteriorStore; pacing?: Partial<Pacing> } = {},
 ): Promise<Running> {
   const store = opts.store ?? await InteriorStore.open(file, world.standingSeed);
   const logs: string[] = [];
@@ -40,6 +41,7 @@ export async function runConductor(
     client: new PlatformClient({ address }),
     store,
     ...(opts.cognition ? { cognition: opts.cognition } : {}),
+    ...(opts.pacing ? { pacing: opts.pacing } : {}),
     log: (line) => logs.push(line),
   });
   const done = conductor.run(controller.signal);
