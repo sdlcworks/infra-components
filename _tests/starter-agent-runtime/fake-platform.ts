@@ -33,7 +33,14 @@ export type Message = {
   append_meaning_identity?: string;
 };
 
-export type Thread = { thread_id: string; project_id: string; participant_agent_ids: string[]; messages: Message[] };
+export type Thread = {
+  thread_id: string;
+  project_id: string;
+  participant_agent_ids: string[];
+  messages: Message[];
+  created_at?: string;
+  last_activity_at?: string;
+};
 
 export type LedgerEvent = {
   cursor: string;
@@ -345,7 +352,13 @@ export function startFakePlatform(world: FakeWorld): { address: string; requests
           }
           // 100 mirrors the platform's page cap for conversation.list.
           const rows = population.slice(start, start + 100);
-          return json({ threads: rows.map((t) => ({ thread_id: t.thread_id, created_at: new Date().toISOString() })) });
+          return json({
+            threads: rows.map((t) => ({
+              thread_id: t.thread_id,
+              created_at: t.created_at ?? new Date().toISOString(),
+              ...(t.last_activity_at !== undefined ? { last_activity_at: t.last_activity_at } : {}),
+            })),
+          });
         }
         case "conversation.read": {
           const thread = world.threads.get(route.params.thread_id!);

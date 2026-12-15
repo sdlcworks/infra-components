@@ -111,6 +111,17 @@ const sleep = (ms: number, signal?: AbortSignal) =>
 
 class AgentStopped extends Error {}
 
+type SweptRow = { thread_id: string; created_at?: string; last_activity_at?: string };
+
+const recencyOf = (row: SweptRow) => {
+  const stamp = Date.parse(row.last_activity_at ?? row.created_at ?? "");
+  return Number.isNaN(stamp) ? Number.NEGATIVE_INFINITY : stamp;
+};
+
+export function sweepOrder(rows: SweptRow[]): string[] {
+  return [...rows].reverse().sort((a, b) => recencyOf(b) - recencyOf(a)).map((row) => row.thread_id);
+}
+
 export function chargedCognition(charge: Charge, opts?: { anthropicFetch?: typeof fetch }): (label: string) => Cognition | null {
   return (label) => cognitionFor(label, { ...opts, ...(charge.openrouterWireModel ? { openrouterWireModel: charge.openrouterWireModel } : {}) });
 }
@@ -237,7 +248,7 @@ class AgentRun {
     if (agent.cursor !== undefined && known.length > 0) return this.sweepThreads(known);
     if (!this.embodiment.allows("conversation.list")) return 0;
     let after: string | undefined;
-    let swept = 0;
+    const rows: SweptRow[] = [];
     while (!this.stop.signal.aborted && !this.stopped) {
       const page = await this.embodied<ThreadListAnswer>("conversation.list", {
         project_name: this.envelope.project_name,
@@ -245,14 +256,14 @@ class AgentRun {
       }, ThreadListAnswer);
       if (!page.ok) {
         this.deps.log(`agent ${this.agentId} sweep list refused: ${page.refusal.kind}`);
-        return swept;
+        break;
       }
       const threads = page.value.threads ?? [];
-      swept += await this.sweepThreads(threads.map(({ thread_id }) => thread_id));
-      if (threads.length < THREAD_LIST_PAGE_SIZE) return swept;
+      rows.push(...threads);
+      if (threads.length < THREAD_LIST_PAGE_SIZE) break;
       after = threads[threads.length - 1]!.thread_id;
     }
-    return swept;
+    return this.sweepThreads(sweepOrder(rows));
   }
 
   private async sweepThreads(threadIds: string[]): Promise<number> {

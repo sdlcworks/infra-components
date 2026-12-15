@@ -26,14 +26,14 @@ describe("charge and carried interior", () => {
     expect(blank.ok && "openrouterWireModel" in blank.charge).toBe(false);
   });
 
-  test("defaults poll to 10", () => {
+  test("defaults poll to 2", () => {
     const charge = readCharge({
       SDLC_PLATFORM_ADDRESS: "http://p",
       STARTER_RUNTIME: "starter-agent-runtime",
       STARTER_STANDING_CREDENTIAL_FILE: "/s",
       STARTER_INTERIOR_FILE: "/i",
     });
-    expect(charge.ok && charge.charge.pollSeconds).toBe(10);
+    expect(charge.ok && charge.charge.pollSeconds).toBe(2);
   });
 
   test("open seeds once and prefers stored state", async () => {

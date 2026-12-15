@@ -16,6 +16,7 @@ import {
   type FakeWorld,
   type RecordedRequest,
 } from "./fake-platform";
+import { sweepOrder } from "../../organization-integrations/starter-agent-runtime/conductor/conductor";
 import { attests, interiorFile, of, runConductor, until } from "./harness";
 
 let cleanups: (() => unknown)[] = [];
@@ -156,7 +157,7 @@ describe("at-claim participation sweep", () => {
   test("a refused thread read skips that thread and the sweep continues", async () => {
     const world = sweepingWorld();
     const t1 = world.threads.get("t1")!;
-    world.threads = new Map([["t0", { thread_id: "t0", project_id: PROJECT_ID, participant_agent_ids: ["person-1", HELD_IDENTITY_ID], messages: [] }], ["t1", t1]]);
+    world.threads = new Map([["t1", t1], ["t0", { thread_id: "t0", project_id: PROJECT_ID, participant_agent_ids: ["person-1", HELD_IDENTITY_ID], messages: [] }]]);
     seedPreAdmission(world, "t0", "first");
     seedPreAdmission(world, "t1", "hello");
     world.refusals["conversation.read"] = [{ status: 404, kind: "conversation_not_found" }];
@@ -167,6 +168,36 @@ describe("at-claim participation sweep", () => {
     await until(() => appendsTo(fake.requests, "t1").length === 1);
     expect(appendsTo(fake.requests, "t0").length).toBe(0);
     expect(attests(fake.requests, "faulted").length).toBe(0);
+  });
+
+  test("sweep order puts the most recently active thread first", () => {
+    expect(sweepOrder([
+      { thread_id: "a", created_at: "2026-12-01T00:00:00Z" },
+      { thread_id: "b", created_at: "2026-12-02T00:00:00Z" },
+      { thread_id: "c", created_at: "2026-11-30T00:00:00Z" },
+    ])).toEqual(["b", "a", "c"]);
+    expect(sweepOrder([
+      { thread_id: "a", created_at: "2026-12-01T00:00:00Z", last_activity_at: "2026-12-10T00:00:00Z" },
+      { thread_id: "b", created_at: "2026-12-02T00:00:00Z", last_activity_at: "2026-12-05T00:00:00Z" },
+    ])).toEqual(["a", "b"]);
+    expect(sweepOrder([{ thread_id: "a" }, { thread_id: "b" }, { thread_id: "c" }])).toEqual(["c", "b", "a"]);
+  });
+
+  test("the first-claim sweep reads the demanding thread first", async () => {
+    const world = sweepingWorld();
+    const t1 = world.threads.get("t1")!;
+    const hourAgo = new Date(Date.now() - 3_600_000).toISOString();
+    world.threads = new Map([["t1", { ...t1, last_activity_at: new Date().toISOString() }]]);
+    for (const id of ["o1", "o2", "o3"]) {
+      world.threads.set(id, { thread_id: id, project_id: PROJECT_ID, participant_agent_ids: ["person-1"], messages: [], last_activity_at: hourAgo });
+    }
+    seedPreAdmission(world, "t1", "hello");
+    const fake = startFakePlatform(world);
+    cleanups.push(fake.stop);
+    const running = await runConductor(fake.address, world, await interiorFile());
+    cleanups.push(running.stop);
+    await until(() => appendsTo(fake.requests, "t1").length === 1);
+    expect(of(fake.requests, "conversation.read")[0]!.path).toContain("/conversations/t1/");
   });
 
   test("a message landing mid-sweep is answered by delivery", async () => {

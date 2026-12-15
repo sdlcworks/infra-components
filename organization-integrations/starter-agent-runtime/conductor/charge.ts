@@ -7,7 +7,7 @@ export type Charge = {
   openrouterWireModel?: string;
 };
 
-export const DEFAULT_POLL_SECONDS = 10;
+export const DEFAULT_POLL_SECONDS = 2;
 
 const REQUIRED = {
   address: "SDLC_PLATFORM_ADDRESS",

@@ -127,7 +127,11 @@ export const ThreadProjection = z.object({
 export type ThreadProjection = z.infer<typeof ThreadProjection>;
 
 export const ThreadListAnswer = z.object({
-  threads: z.array(z.object({ thread_id: z.string() }).passthrough()).nullable(),
+  threads: z.array(z.object({
+    thread_id: z.string(),
+    created_at: z.string().optional(),
+    last_activity_at: z.string().optional(),
+  }).passthrough()).nullable(),
 }).passthrough();
 export type ThreadListAnswer = z.infer<typeof ThreadListAnswer>;
 
