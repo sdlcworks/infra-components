@@ -502,7 +502,8 @@ class AgentRun {
       unavailable += 1;
       this.deps.log(`agent ${this.agentId} cognition unavailable (${unavailable})`);
       if (unavailable > UNAVAILABLE_ATTEMPTS) return { text: COGNITION_UNAVAILABLE_NOTICE, model: NOTICE_MODEL };
-      await sleep(UNAVAILABLE_SPACING_MS);
+      if (this.stop.signal.aborted) return { text: COGNITION_UNAVAILABLE_NOTICE, model: NOTICE_MODEL };
+      await sleep(UNAVAILABLE_SPACING_MS, this.stop.signal);
     }
   }
 }
