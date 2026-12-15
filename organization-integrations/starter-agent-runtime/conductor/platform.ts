@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { DeliveredEvent, TokenAnswer } from "./wire.ts";
+import { DeliveredEvent, ObservationFrame, TokenAnswer, type CarriageFrame } from "./wire.ts";
 
 export type IntentName =
   | "agent.conduction.pending"
@@ -24,6 +24,13 @@ export const TRANSPORT_FAULT = "transport-fault";
 export const ANSWER_NONCONFORMING = "answer-nonconforming";
 export const IDENTITY_EXPIRED = "identity_expired";
 export const ACT_CALL_REFUSED = "act-call-refused";
+export const OBSERVE_PATH = "/realtime/observe";
+export const CARRIAGE_RELAY_PATH = "/realtime/observe/frames";
+export const SUBSCRIPTION_NOT_STANDING = "subscription_not_standing";
+export const CURSOR_REGRESSION = "cursor_regression";
+export const ESTABLISH_TIMEOUT_MS = 10_000;
+const OBSERVATION_RESULT = "result";
+const OBSERVATION_REJECTION = "rejection";
 const ACT_PATH = "/mcp";
 const ACT_METHOD = "tools/call";
 const ACT_ACCEPT = "application/json, text/event-stream";
@@ -260,6 +267,80 @@ export class PlatformClient {
       return { ok: true, value: { text, refused: reply.data.result?.isError === true } };
     }
     return { ok: false, refusal: fault(`no reply to ${act}`, ANSWER_NONCONFORMING, response.status) };
+  }
+
+  async relayFrame(projectName: string, frame: CarriageFrame, bearer: string): Promise<Answer<void>> {
+    let response: Response;
+    try {
+      response = await this.fetcher(`${this.address}${CARRIAGE_RELAY_PATH}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${bearer}`, "content-type": JSON_CONTENT_TYPE },
+        body: JSON.stringify({ project_name: projectName, frame }),
+      });
+    } catch (error) {
+      return { ok: false, refusal: fault(String(error)) };
+    }
+    if (response.ok) return { ok: true, value: undefined };
+    return { ok: false, refusal: await refusalOf(response) };
+  }
+
+  async establishStanding(
+    projectName: string,
+    threadId: string,
+    afterPosition: number,
+    bearer: string,
+    signal?: AbortSignal,
+  ): Promise<Answer<void>> {
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    signal?.addEventListener("abort", abort, { once: true });
+    if (signal?.aborted) controller.abort();
+    const timer = setTimeout(abort, ESTABLISH_TIMEOUT_MS);
+    let reader: ReadableStreamDefaultReader<string> | undefined;
+    try {
+      const response = await this.fetcher(`${this.address}${OBSERVE_PATH}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${bearer}`, "content-type": JSON_CONTENT_TYPE, accept: SSE_CONTENT_TYPE },
+        body: JSON.stringify({ project_name: projectName, thread_id: threadId, after_position: afterPosition }),
+        signal: controller.signal,
+      });
+      if (!response.ok || response.body === null) return { ok: false, refusal: await refusalOf(response) };
+      reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+      let buffer = "";
+      while (true) {
+        const chunk = await reader.read();
+        if (chunk.done) return { ok: false, refusal: fault("observation ended before result") };
+        buffer = (buffer + chunk.value).replace(/\r\n/g, "\n");
+        let boundary = buffer.indexOf("\n\n");
+        while (boundary >= 0) {
+          const block = parseFrame(buffer.slice(0, boundary));
+          buffer = buffer.slice(boundary + 2);
+          boundary = buffer.indexOf("\n\n");
+          if (block === null || block.data.length === 0) continue;
+          const parsed = ObservationFrame.safeParse(JSON.parse(block.data));
+          if (!parsed.success) return { ok: false, refusal: fault(parsed.error.message) };
+          if (parsed.data.type === OBSERVATION_RESULT) return { ok: true, value: undefined };
+          if (parsed.data.type === OBSERVATION_REJECTION) {
+            return {
+              ok: false,
+              refusal: {
+                kind: parsed.data.detail?.kind ?? TRANSPORT_FAULT,
+                message: parsed.data.detail?.message ?? "",
+                status: response.status,
+              },
+            };
+          }
+          if (parsed.data.type === SSE_ERROR) return { ok: false, refusal: fault(block.data) };
+        }
+      }
+    } catch (error) {
+      return { ok: false, refusal: fault(String(error)) };
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", abort);
+      reader?.cancel().catch(() => undefined);
+      controller.abort();
+    }
   }
 
   async *deliver(

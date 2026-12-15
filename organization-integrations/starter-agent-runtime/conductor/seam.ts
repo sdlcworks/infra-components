@@ -242,7 +242,11 @@ export class Embodiment {
     this.held = undefined;
   }
 
-  allows(intent: IntentName): boolean {
+  carry<T>(send: (bearer: string) => Promise<Answer<T>>): Promise<Answer<T>> {
+    return retryOnExpiry(async () => send(await this.bearer()), () => this.invalidate());
+  }
+
+  allows(intent: IntentName | "conversation.subscribe"): boolean {
     return this.granted.has(intent);
   }
 

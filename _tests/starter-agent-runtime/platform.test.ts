@@ -157,3 +157,62 @@ describe("platform client", () => {
     expect(jwtSubject(accessToken("hid-1", 60))).toBe("hid-1");
   });
 });
+
+const stream = (blocks: string[], close: boolean) => new ReadableStream<Uint8Array>({
+  start(controller) {
+    for (const block of blocks) controller.enqueue(new TextEncoder().encode(block));
+    if (close) controller.close();
+  },
+});
+const sse = (blocks: string[], close: boolean) =>
+  new Response(stream(blocks, close), { status: 200, headers: { "content-type": "text/event-stream" } });
+
+describe("carriage transport", () => {
+  test("relayFrame posts the project and the frame verbatim and reads 204 as accepted", async () => {
+    const { calls, fetcher } = capturing(() => new Response(null, { status: 204 }));
+    const client = new PlatformClient({ address: "http://p", fetch: fetcher });
+    const answer = await client.relayFrame("acme", { type: "ack", thread_id: "t", position: 3 }, "tok");
+    expect(calls[0]!.url).toBe("http://p/realtime/observe/frames");
+    expect(calls[0]!.init!.method).toBe("POST");
+    expect((calls[0]!.init!.headers as Record<string, string>).authorization).toBe("Bearer tok");
+    expect(JSON.parse(String(calls[0]!.init!.body))).toEqual({ project_name: "acme", frame: { type: "ack", thread_id: "t", position: 3 } });
+    expect(answer).toEqual({ ok: true, value: undefined });
+  });
+
+  test("relayFrame names the platform's refusal", async () => {
+    const { fetcher } = capturing(() => json({ detail: { kind: "subscription_not_standing", message: "There is no standing subscription to this thread." } }, 409));
+    const client = new PlatformClient({ address: "http://p", fetch: fetcher });
+    const answer = await client.relayFrame("acme", { type: "ack", thread_id: "t", position: 3 }, "tok");
+    expect(answer.ok).toBe(false);
+    if (answer.ok) return;
+    expect(answer.refusal.kind).toBe("subscription_not_standing");
+    expect(answer.refusal.status).toBe(409);
+  });
+
+  test("establishStanding stops at the result frame of a stream that stays open", async () => {
+    const { calls, fetcher } = capturing(() => sse(['data: {"type":"result","thread_id":"t"}\n\n'], false));
+    const client = new PlatformClient({ address: "http://p", fetch: fetcher });
+    const answer = await Promise.race([
+      client.establishStanding("acme", "t", 4, "tok"),
+      Bun.sleep(1000).then(() => "timeout" as const),
+    ]);
+    expect(answer).toEqual({ ok: true, value: undefined });
+    expect(calls[0]!.url.endsWith("/realtime/observe")).toBe(true);
+    expect(JSON.parse(String(calls[0]!.init!.body))).toEqual({ project_name: "acme", thread_id: "t", after_position: 4 });
+    expect(calls[0]!.init!.signal!.aborted).toBe(true);
+  });
+
+  test("establishStanding names a rejection frame's kind", async () => {
+    const { fetcher } = capturing(() => sse(['data: {"type":"rejection","thread_id":"t","detail":{"kind":"conversation_principal_not_participant","message":"m"}}\n\n'], false));
+    const client = new PlatformClient({ address: "http://p", fetch: fetcher });
+    const answer = await client.establishStanding("acme", "t", 4, "tok");
+    expect(!answer.ok && answer.refusal.kind).toBe("conversation_principal_not_participant");
+  });
+
+  test("establishStanding without a result is a transport fault", async () => {
+    const { fetcher } = capturing(() => sse(['data: {"type":"standing","thread_id":"t"}\n\n'], true));
+    const client = new PlatformClient({ address: "http://p", fetch: fetcher });
+    const answer = await client.establishStanding("acme", "t", 4, "tok");
+    expect(!answer.ok && answer.refusal.kind).toBe("transport-fault");
+  });
+});

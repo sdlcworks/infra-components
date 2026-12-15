@@ -152,3 +152,24 @@ export type TokenAnswer = z.infer<typeof TokenAnswer>;
 
 export const StandingSeed = z.object({ refresh_token: z.string(), client_id: z.string() }).passthrough();
 export type StandingSeed = z.infer<typeof StandingSeed>;
+
+export type ConductorEngagementKind = "thinking" | "acting";
+export type ReceptionAcknowledgementFrame = { type: "ack"; thread_id: string; position: number };
+export type EngagementAssertionFrame =
+  | {
+    type: "engagement";
+    thread_id: string;
+    state: "engaged";
+    kind: ConductorEngagementKind;
+    headline?: string;
+    anchor_position?: number;
+    horizon_ms: number;
+  }
+  | { type: "engagement"; thread_id: string; state: "ended" };
+export type CarriageFrame = ReceptionAcknowledgementFrame | EngagementAssertionFrame;
+
+export const ObservationFrame = z.object({
+  type: z.string(),
+  detail: z.object({ kind: z.string().optional(), message: z.string().optional() }).passthrough().optional(),
+}).passthrough();
+export type ObservationFrame = z.infer<typeof ObservationFrame>;
