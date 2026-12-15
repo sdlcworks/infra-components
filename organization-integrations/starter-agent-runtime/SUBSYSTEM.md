@@ -49,7 +49,15 @@ definition: >
   state and judgment this member's alone, a scope heard inert at the
   next read releasing its mapped agents to the same named verdicts. It answers
   only in threads where it stands as participant and never answers
-  itself. Cognition material arrives only through act-scoped custody
+  itself.
+  While it works a telling it says so: it claims durable receipt of the
+  thread truth it has actually read once its participation is confirmed,
+  and asserts its own expiring engagement — thinking while it composes
+  with cognition, acting under a public step headline while it embodies
+  an elected act — ending the assertion with the turn. Presence is said,
+  never kept: no presence fact joins the carried interior, a crash
+  lapses into silence, and no presence refusal delays, blocks or faults
+  a turn. Cognition material arrives only through act-scoped custody
   disclosure of the one leased binding — the agent's fulfillment of the
   declared cognition requirement — redisclosed on rotation or
   refusal, never retained beyond need. It attests its own truth within
@@ -169,7 +177,9 @@ outputs:
       The agent's ordinary platform acts under the embodiment
       credential, judged at every use against the frozen ceiling and
       live derivation chain: the at-claim attention declaration and
-      attachment, thread reads, the acts the reasoning elects from the
+      attachment, thread reads, the once-per-need establishment of the
+      agent's own subscription standing that its receipt and engagement
+      claims presuppose, the acts the reasoning elects from the
       envelope's granted repertoire — embodied by the conductor on the
       election, their answers and named refusals alike carried back
       into the reasoning as information, never faults — and the
@@ -178,6 +188,35 @@ outputs:
       there is no agent-act seam — and an elected act is the agent's
       own act: the same credential, the same ceiling, the same
       judgment at every use.
+  - name: engagement-assertion
+    boundary: environment/platform-intent-surface
+    description: >
+      The conducted agent's expiring self-assertion of present processing
+      in a thread it works, sent under its own embodiment credential:
+      thinking while the conductor composes with cognition, acting while
+      it embodies an elected act, anchored at the expression occasioning
+      the turn, with a bounded horizon renewed while the work continues
+      and a stated end when the turn ends. An acting headline is public
+      step wording derived only from the granted act's catalogue name and
+      kind — never message content, model text, act arguments or results.
+      Flows outward because processing truth exists only where the
+      processing happens. It is current standing, not history: nothing of
+      it joins the carried interior, a crash lapses into silence rather
+      than a stated end, no refusal of it blocks or faults a turn, and it
+      is never acknowledgement and never a fact.
+  - name: delivery-acknowledgement
+    boundary: environment/platform-intent-surface
+    description: >
+      The conducted agent's own claim of durable receipt over its
+      subscription standing: the high-water position of the thread truth
+      the conductor actually read at a telling, claimed only after the
+      agent's participation in that thread is confirmed, with no
+      reception exceptions. Flows outward because only the subscriber may
+      claim what it has received. The claim is grounded in reading thread
+      truth, never derived from notification delivery or observation
+      motion — being told is not having read — and the runtime, holding
+      no fact-processing carriage, produces no delivered standing. A
+      refused claim is dropped without disturbing the turn.
   - name: provider-cognition-demand
     boundary: environment/cognition-world
     description: >

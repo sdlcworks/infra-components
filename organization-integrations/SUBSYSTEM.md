@@ -265,7 +265,9 @@ outputs:
       A conducted agent's ordinary platform acts under its embodiment
       credential, judged at every use against the frozen ceiling and
       live derivation chain: the at-claim attention declaration and
-      attachment, thread reads, the acts its reasoning elects from the
+      attachment, thread reads, the once-per-need establishment of the
+      agent's own subscription standing that its receipt and engagement
+      claims presuppose, the acts its reasoning elects from the
       envelope's granted repertoire — embodied by the conducting face
       on the election, answers and named refusals alike carried back
       into the reasoning as information, never faults — and the
@@ -273,6 +275,32 @@ outputs:
       outward because an agent's acts are ordinary catalogue intents —
       there is no agent-act seam — and an elected act is the agent's
       own act under the same credential, ceiling and judgment.
+  - name: engagement-assertion
+    boundary: environment/platform-intent-surface
+    description: >
+      A conducted agent's expiring self-assertion of present processing
+      in a thread the starter member's conducting face works, sent under
+      the agent's own embodiment credential: thinking while composing
+      with cognition, acting under a public step headline — wording
+      derived only from the granted act's catalogue name and kind, never
+      message content or model text — anchored at the occasioning
+      expression, renewed within its bounded horizon, ended with the
+      turn. Flows outward because processing truth exists only where the
+      processing happens; it is current standing, never carried interior,
+      never acknowledgement, never a fact, and a crash lapses into
+      silence without faulting any turn.
+  - name: delivery-acknowledgement
+    boundary: environment/platform-intent-surface
+    description: >
+      A conducted agent's own claim of durable receipt over its
+      subscription standing: the high-water position of thread truth the
+      conducting face actually read at a telling, claimed only after
+      confirmed participation, with no reception exceptions. Flows
+      outward because only the subscriber may claim what it has
+      received; the claim is grounded in reading thread truth, never in
+      notification delivery or observation motion, the member produces
+      no delivered standing, and a refused claim is dropped without
+      disturbing the turn.
   - name: provider-cognition-demand
     boundary: environment/cognition-world
     description: >
