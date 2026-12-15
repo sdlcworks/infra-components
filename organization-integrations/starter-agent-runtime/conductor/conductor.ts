@@ -516,7 +516,7 @@ export class Conductor {
   constructor(deps: Deps) {
     this.deps = {
       cognition: chargedCognition(deps.charge),
-      log: (line) => console.error(line),
+      log: (line) => console.error(`${new Date().toISOString()} ${line}`),
       ...deps,
     };
     this.standing = new Standing(deps.client, deps.store, deps.charge.runtime);

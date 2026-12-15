@@ -8,7 +8,7 @@ import { StandingSeed } from "./wire.ts";
 const EXIT_CHARGE_INCOMPLETE = 2;
 const EXIT_UNACCOUNTED_FAULT = 1;
 
-const account = (line: string) => console.error(`conductor: ${line}`);
+const account = (line: string) => console.error(`${new Date().toISOString()} conductor: ${line}`);
 
 async function main(): Promise<void> {
   const charged = readCharge(process.env);
