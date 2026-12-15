@@ -36,6 +36,14 @@ export function addressedAbove(messages: MessageView[], heldIdentityId: string, 
   );
 }
 
+export function occasionAbove(messages: MessageView[], heldIdentityId: string, answered: number): number | null {
+  return messages.reduce<number | null>((occasion, message) =>
+    message.position > answered && turnMessage(message, heldIdentityId)?.role === "user" &&
+      message.position > (occasion ?? answered)
+      ? message.position
+      : occasion, null);
+}
+
 export function composeTurn(
   charter: string,
   messages: MessageView[],
