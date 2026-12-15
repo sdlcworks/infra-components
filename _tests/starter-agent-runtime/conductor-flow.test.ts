@@ -132,4 +132,21 @@ describe("conductor flow", () => {
     appendMessage(world, "t1", consoleMessage("t1", 0, "person-1", "again"));
     await until(() => of(fake.requests, "conversation.append").length === 1);
   });
+
+  test("a delivery stream that connected resets the reconnection backoff", async () => {
+    const world = newWorld();
+    world.refusals["notification.deliver"] = Array.from({ length: 5 }, () => ({ status: 503, kind: "transport-fault" }));
+    const fake = startFakePlatform(world);
+    cleanups.push(fake.stop);
+    const running = await runConductor(fake.address, world, await interiorFile(), { pacing: { deliveryBackoffInitialMs: 40, deliveryBackoffCeilingMs: 1_600 } });
+    cleanups.push(running.stop);
+    await until(() => of(fake.requests, "notification.deliver").length === 6);
+    await Bun.sleep(world.standingIntervalMs + 100);
+    world.streamError = { kind: "transport-fault", message: "dropped" };
+    const dropped = Date.now();
+    await until(() => of(fake.requests, "notification.deliver").length === 7);
+    const gap = Date.now() - dropped;
+    world.streamError = undefined;
+    expect(gap).toBeLessThan(600);
+  });
 });

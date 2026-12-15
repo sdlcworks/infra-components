@@ -55,8 +55,6 @@ const LOCAL_MESSAGE_PREFIX = "starter";
 const CONCLUSION_DEMANDED = "conclusion-demanded";
 const HISTORY_PAGE_LIMIT = 200;
 const THREAD_LIST_PAGE_SIZE = 100;
-const BACKOFF_INITIAL_MS = 1000;
-const BACKOFF_CEILING_MS = 30_000;
 const MS_PER_SECOND = 1000;
 const DETAIL_LIMIT = 240;
 const SLOW_SWEEP_MS = 10_000;
@@ -374,7 +372,8 @@ class AgentRun {
 
   private async deliverOnce(): Promise<void> {
     if (!this.embodiment.allows("notification.deliver")) return this.fault("act-not-granted:notification.deliver");
-    let backoff = BACKOFF_INITIAL_MS;
+    const { deliveryBackoffInitialMs, deliveryBackoffCeilingMs } = this.deps.pacing;
+    let backoff = deliveryBackoffInitialMs;
     while (!this.stop.signal.aborted && !this.stopped) {
       const cursor = this.passedCursor ?? this.agent.cursor;
       let bearer: string;
@@ -387,8 +386,10 @@ class AgentRun {
       const input = { ...(cursor !== undefined ? { cursor } : {}), within: { seconds: DELIVERY_WINDOW_SECONDS } };
       let faulted = false;
       for await (const frame of this.deps.client.deliver(input, bearer, this.stop.signal)) {
-        if (frame.type === "event") {
-          backoff = BACKOFF_INITIAL_MS;
+        if (frame.type === "standing") {
+          backoff = deliveryBackoffInitialMs;
+        } else if (frame.type === "event") {
+          backoff = deliveryBackoffInitialMs;
           await this.handle(frame.delivered);
           if (this.stopped) return;
         } else if (frame.type === "refused") {
@@ -409,7 +410,7 @@ class AgentRun {
       }
       if (faulted) {
         await sleep(backoff, this.stop.signal);
-        backoff = Math.min(backoff * 2, BACKOFF_CEILING_MS);
+        backoff = Math.min(backoff * 2, deliveryBackoffCeilingMs);
       }
     }
   }
