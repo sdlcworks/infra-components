@@ -25,6 +25,7 @@ import {
   type AwsRunCarriageState,
 } from "../aws-common";
 import { ordinaryEc2Input, packageEc2Program } from "./delivery";
+import { pinnedEc2Configuration } from "./pinned";
 import { awsCloudInitProgram, awsGuestCarriageProgram } from "./guest";
 import type { AwsEc2Dependencies } from "./index";
 import type { AwsEc2AllocationState, AwsEc2Configuration, AwsEc2Credentials, AwsEc2RunState } from "./schemas";
@@ -161,6 +162,9 @@ export function createLaunch(dependencies: AwsEc2Dependencies) {
     if (!context.allocationState)
       return { ...base, outcome: taskProviderRefusal("ec2-allocation-state-required", null) };
     try {
+      const pinned = pinnedEc2Configuration(context.configuration, context.inputDocument);
+      if (pinned.kind === "refusal")
+        return { ...base, outcome: taskProviderRefusal(pinned.name, pinned.detail) };
       const volume = context.configuration.attachedVolume;
       const keyedVolume = volume.mode === "persistent-keyed"
         ? context.runState?.attachedVolumeId ?? await persistentVolumeId(dependencies, context, volume)
@@ -185,7 +189,7 @@ export function createLaunch(dependencies: AwsEc2Dependencies) {
           fetchContent: dependencies.fetchContent,
         });
       }
-      const input = buildRunInstancesInput(context, carriage);
+      const input = buildRunInstancesInput({ ...context, configuration: pinned.configuration }, carriage);
       let output: any;
       try {
         output = await dependencies.ec2.send(new RunInstancesCommand(input));
