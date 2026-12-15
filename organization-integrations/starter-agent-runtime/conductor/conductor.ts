@@ -57,6 +57,8 @@ const UNAVAILABLE_SPACING_MS = 2000;
 const BACKOFF_INITIAL_MS = 1000;
 const BACKOFF_CEILING_MS = 30_000;
 const MS_PER_SECOND = 1000;
+const DETAIL_LIMIT = 240;
+const SLOW_SWEEP_MS = 10_000;
 
 export type ThreadMessageContent = {
   schema: typeof CONSOLE_MESSAGE_STRUCTURE;
@@ -187,12 +189,18 @@ class AgentRun {
     this.heartbeat = setInterval(() => {
       this.beat().catch((error) => this.deps.log(`agent ${this.agentId} heartbeat: ${String(error)}`));
     }, heartbeatSeconds(this.envelope.attest_bound_seconds) * MS_PER_SECOND);
-    if (verdict?.verdict === ALLOCATED) await this.sweep();
+    if (verdict?.verdict === ALLOCATED) {
+      const began = Date.now();
+      const swept = await this.sweep();
+      const took = Date.now() - began;
+      if (took > SLOW_SWEEP_MS) this.deps.log(`agent ${this.agentId} sweep took ${took}ms over ${swept} threads`);
+    }
   }
 
-  private async sweep(): Promise<void> {
-    if (!this.embodiment.allows("conversation.list") || !this.embodiment.allows("conversation.read")) return;
+  private async sweep(): Promise<number> {
+    if (!this.embodiment.allows("conversation.list") || !this.embodiment.allows("conversation.read")) return 0;
     let after: string | undefined;
+    let swept = 0;
     while (!this.stop.signal.aborted && !this.stopped) {
       const page = await this.embodied<ThreadListAnswer>("conversation.list", {
         project_name: this.envelope.project_name,
@@ -200,17 +208,19 @@ class AgentRun {
       }, ThreadListAnswer);
       if (!page.ok) {
         this.deps.log(`agent ${this.agentId} sweep list refused: ${page.refusal.kind}`);
-        return;
+        return swept;
       }
       const threads = page.value.threads ?? [];
       for (const { thread_id } of threads) {
-        if (this.stop.signal.aborted || this.stopped) return;
+        if (this.stop.signal.aborted || this.stopped) return swept;
+        swept += 1;
         const answered = await this.reply(thread_id);
         if (answered !== null) await this.persistFrontier(thread_id, answered);
       }
-      if (threads.length < THREAD_LIST_PAGE_SIZE) return;
+      if (threads.length < THREAD_LIST_PAGE_SIZE) return swept;
       after = threads[threads.length - 1]!.thread_id;
     }
+    return swept;
   }
 
   private async beat(): Promise<void> {
@@ -500,7 +510,7 @@ class AgentRun {
         continue;
       }
       unavailable += 1;
-      this.deps.log(`agent ${this.agentId} cognition unavailable (${unavailable})`);
+      this.deps.log(`agent ${this.agentId} cognition unavailable (${unavailable}): ${answer.detail.slice(0, DETAIL_LIMIT)}`);
       if (unavailable > UNAVAILABLE_ATTEMPTS) return { text: COGNITION_UNAVAILABLE_NOTICE, model: NOTICE_MODEL };
       if (this.stop.signal.aborted) return { text: COGNITION_UNAVAILABLE_NOTICE, model: NOTICE_MODEL };
       await sleep(UNAVAILABLE_SPACING_MS, this.stop.signal);
