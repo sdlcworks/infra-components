@@ -59,6 +59,8 @@ const BACKOFF_CEILING_MS = 30_000;
 const MS_PER_SECOND = 1000;
 const DETAIL_LIMIT = 240;
 const SLOW_SWEEP_MS = 10_000;
+const PASSED_CURSOR_PERSIST_MS = 60_000;
+const ELSEWHERE_HELD_MS = 600_000;
 
 export type ThreadMessageContent = {
   schema: typeof CONSOLE_MESSAGE_STRUCTURE;
@@ -130,6 +132,9 @@ class AgentRun {
   private embodiment!: Embodiment;
   private heartbeat: ReturnType<typeof setInterval> | undefined;
   private stopped = false;
+  private passedCursor: string | undefined;
+  private cursorPersistedAt = 0;
+  private readonly elsewhere = new Map<string, number>();
 
   constructor(
     private readonly agentId: string,
@@ -327,7 +332,7 @@ class AgentRun {
     if (!this.embodiment.allows("notification.deliver")) return this.fault("act-not-granted:notification.deliver");
     let backoff = BACKOFF_INITIAL_MS;
     while (!this.stop.signal.aborted && !this.stopped) {
-      const cursor = this.agent.cursor;
+      const cursor = this.passedCursor ?? this.agent.cursor;
       let bearer: string;
       try {
         bearer = await this.embodiment.bearer();
@@ -346,6 +351,7 @@ class AgentRun {
           const { kind } = frame.refusal;
           if (isStopKind(kind)) return this.finish();
           if (kind === CURSOR_INVALID) {
+            this.passedCursor = undefined;
             await this.deps.store.update((draft) => {
               delete draft.agents[this.agentId]!.cursor;
             });
@@ -364,7 +370,15 @@ class AgentRun {
     }
   }
 
+  private passCursor(cursor: string): Promise<void> | void {
+    this.passedCursor = cursor;
+    if (Date.now() - this.cursorPersistedAt < PASSED_CURSOR_PERSIST_MS) return;
+    return this.persistCursor(cursor);
+  }
+
   private persistCursor(cursor: string, frontier?: { threadId: string; position: number }): Promise<void> {
+    this.passedCursor = cursor;
+    this.cursorPersistedAt = Date.now();
     return this.deps.store.update((draft) => {
       const agent = draft.agents[this.agentId];
       if (agent === undefined) return;
@@ -402,6 +416,7 @@ class AgentRun {
       return this.persistCursor(delivered.cursor);
     }
     if (judgment.kind === "ignore") return this.persistCursor(delivered.cursor);
+    if ((this.elsewhere.get(judgment.threadId) ?? 0) > Date.now()) return this.passCursor(delivered.cursor);
     const answered = await this.reply(judgment.threadId);
     return this.persistCursor(delivered.cursor, answered === null ? undefined : { threadId: judgment.threadId, position: answered });
   }
@@ -461,7 +476,11 @@ class AgentRun {
     const truth = await this.readThread(threadId);
     if (truth === null) return null;
     const heldIdentityId = this.agent.embodiment.held_identity_id;
-    if (!judgeParticipation(truth.thread, heldIdentityId)) return null;
+    if (!judgeParticipation(truth.thread, heldIdentityId)) {
+      this.elsewhere.set(threadId, Date.now() + ELSEWHERE_HELD_MS);
+      return null;
+    }
+    this.elsewhere.delete(threadId);
     const answered = this.agent.frontier[threadId] ?? 0;
     if (!addressedAbove(truth.messages, heldIdentityId, answered)) return null;
     const resolved = resolveCapacity(this.envelope.configuration);

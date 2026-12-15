@@ -34,6 +34,16 @@ async function writeDurably(file: string, interior: Interior): Promise<void> {
   await rename(temp, file);
 }
 
+function draftOf(state: Interior): Interior {
+  return {
+    ...state,
+    standing: { ...state.standing },
+    agents: Object.fromEntries(
+      Object.entries(state.agents).map(([id, agent]) => [id, { ...agent, frontier: { ...agent.frontier } }]),
+    ),
+  };
+}
+
 export class InteriorStore {
   private state: Interior;
   private chain: Promise<void> = Promise.resolve();
@@ -58,13 +68,13 @@ export class InteriorStore {
     return new InteriorStore(file, seeded);
   }
 
-  read(): Interior {
-    return structuredClone(this.state);
+  read(): Readonly<Interior> {
+    return this.state;
   }
 
   update(mutate: (draft: Interior) => void): Promise<void> {
     const next = this.chain.then(async () => {
-      const draft = structuredClone(this.state);
+      const draft = draftOf(this.state);
       mutate(draft);
       await writeDurably(this.file, draft);
       this.state = draft;

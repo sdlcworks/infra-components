@@ -123,6 +123,22 @@ describe("telling judgment and context", () => {
     expect(judgeParticipation(thread, HELD_IDENTITY_ID)).toBe(false);
   });
 
+  test("a thread the agent does not stand in is read once, not at every message", async () => {
+    const world = newWorld();
+    world.threads.set("t2", { thread_id: "t2", project_id: PROJECT_ID, participant_agent_ids: ["person-1"], messages: [] });
+    const fake = startFakePlatform(world);
+    cleanups.push(fake.stop);
+    const running = await runConductor(fake.address, world, await interiorFile());
+    cleanups.push(running.stop);
+    await until(() => of(fake.requests, "notification.deliver").length > 0);
+    appendMessage(world, "t2", consoleMessage("t2", 0, "person-1", "one"));
+    appendMessage(world, "t2", consoleMessage("t2", 0, "person-1", "two"));
+    appendMessage(world, "t1", consoleMessage("t1", 0, "person-1", "mine"));
+    await until(() => of(fake.requests, "conversation.append").length === 1);
+    expect(of(fake.requests, "conversation.read").filter((r) => r.path.includes("/conversations/t2/")).length).toBe(1);
+    expect(of(fake.requests, "conversation.append")[0]!.path).toContain("/conversations/t1/");
+  });
+
   test("delivery resumes from the held cursor", async () => {
     const world = newWorld();
     const fake = startFakePlatform(world);
