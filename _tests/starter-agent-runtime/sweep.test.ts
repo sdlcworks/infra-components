@@ -209,7 +209,8 @@ describe("at-claim participation sweep", () => {
     const second = await runConductor(fake.address, world, file);
     await until(() => of(fake.requests.slice(before), "notification.deliver").length > 0);
     const slice = fake.requests.slice(before);
-    expect(of(slice, "conversation.list").length).toBeGreaterThanOrEqual(1);
+    expect(of(slice, "conversation.list").length).toBe(0);
+    expect(of(slice, "conversation.read").some((r) => r.path.includes("/conversations/t1/"))).toBe(true);
     expect(of(slice, "conversation.append").length).toBe(0);
     expect(of(slice, "agent.custody.disclose").length).toBe(0);
     await second.stop();

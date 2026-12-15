@@ -198,7 +198,11 @@ class AgentRun {
   }
 
   private async sweep(): Promise<number> {
-    if (!this.embodiment.allows("conversation.list") || !this.embodiment.allows("conversation.read")) return 0;
+    if (!this.embodiment.allows("conversation.read")) return 0;
+    const agent = this.agent;
+    const known = Object.keys(agent.frontier);
+    if (agent.cursor !== undefined && known.length > 0) return this.sweepThreads(known);
+    if (!this.embodiment.allows("conversation.list")) return 0;
     let after: string | undefined;
     let swept = 0;
     while (!this.stop.signal.aborted && !this.stopped) {
@@ -211,14 +215,20 @@ class AgentRun {
         return swept;
       }
       const threads = page.value.threads ?? [];
-      for (const { thread_id } of threads) {
-        if (this.stop.signal.aborted || this.stopped) return swept;
-        swept += 1;
-        const answered = await this.reply(thread_id);
-        if (answered !== null) await this.persistFrontier(thread_id, answered);
-      }
+      swept += await this.sweepThreads(threads.map(({ thread_id }) => thread_id));
       if (threads.length < THREAD_LIST_PAGE_SIZE) return swept;
       after = threads[threads.length - 1]!.thread_id;
+    }
+    return swept;
+  }
+
+  private async sweepThreads(threadIds: string[]): Promise<number> {
+    let swept = 0;
+    for (const threadId of threadIds) {
+      if (this.stop.signal.aborted || this.stopped) return swept;
+      swept += 1;
+      const answered = await this.reply(threadId);
+      if (answered !== null) await this.persistFrontier(threadId, answered);
     }
     return swept;
   }
