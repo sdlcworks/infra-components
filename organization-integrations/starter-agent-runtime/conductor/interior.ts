@@ -44,28 +44,47 @@ function draftOf(state: Interior): Interior {
   };
 }
 
+export type StoreOptions = {
+  log?: (line: string) => void;
+  write?: (file: string, interior: Interior) => Promise<void>;
+};
+
 export class InteriorStore {
   private state: Interior;
-  private chain: Promise<void> = Promise.resolve();
+  private durable: Interior | undefined;
+  private writing: Promise<void> | undefined;
+  private lastError: unknown;
 
-  private constructor(private readonly file: string, state: Interior) {
+  private constructor(
+    private readonly file: string,
+    state: Interior,
+    private readonly write: (file: string, interior: Interior) => Promise<void>,
+    private readonly log: (line: string) => void,
+  ) {
     this.state = state;
+    this.durable = state;
   }
 
-  static async open(file: string, standingSeed: { refresh_token: string; client_id: string }): Promise<InteriorStore> {
+  static async open(
+    file: string,
+    standingSeed: { refresh_token: string; client_id: string },
+    options: StoreOptions = {},
+  ): Promise<InteriorStore> {
+    const write = options.write ?? writeDurably;
+    const log = options.log ?? ((line: string) => console.error(line));
     let existing: string | undefined;
     try {
       existing = await readFile(file, "utf8");
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
-    if (existing !== undefined) return new InteriorStore(file, JSON.parse(existing) as Interior);
+    if (existing !== undefined) return new InteriorStore(file, JSON.parse(existing) as Interior, write, log);
     const seeded: Interior = {
       standing: { refresh_token: standingSeed.refresh_token, client_id: standingSeed.client_id },
       agents: {},
     };
-    await writeDurably(file, seeded);
-    return new InteriorStore(file, seeded);
+    await write(file, seeded);
+    return new InteriorStore(file, seeded, write, log);
   }
 
   read(): Readonly<Interior> {
@@ -73,13 +92,40 @@ export class InteriorStore {
   }
 
   update(mutate: (draft: Interior) => void): Promise<void> {
-    const next = this.chain.then(async () => {
-      const draft = draftOf(this.state);
+    const draft = draftOf(this.state);
+    try {
       mutate(draft);
-      await writeDurably(this.file, draft);
-      this.state = draft;
-    });
-    this.chain = next.catch(() => undefined);
-    return next;
+    } catch (error) {
+      return Promise.reject(error);
+    }
+    this.state = draft;
+    this.writing ??= this.drain();
+    return Promise.resolve();
+  }
+
+  async flush(): Promise<void> {
+    while (this.writing !== undefined) await this.writing;
+    if (this.state === this.durable) return;
+    this.writing = this.drain();
+    await this.writing;
+    if (this.state !== this.durable) throw this.lastError;
+  }
+
+  private async drain(): Promise<void> {
+    try {
+      while (this.state !== this.durable) {
+        const latest = this.state;
+        try {
+          await this.write(this.file, latest);
+        } catch (error) {
+          this.lastError = error;
+          this.log(`interior write failed: ${String(error)}`);
+          return;
+        }
+        this.durable = latest;
+      }
+    } finally {
+      this.writing = undefined;
+    }
   }
 }

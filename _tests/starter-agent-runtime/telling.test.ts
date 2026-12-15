@@ -160,6 +160,7 @@ describe("telling judgment and context", () => {
     await second.store.update((draft) => {
       draft.agents[AGENT_ID]!.cursor = "unknown-cursor";
     });
+    await second.store.flush();
     const reconnectFrom = fake.requests.length;
     const third = await runConductor(fake.address, world, file);
     cleanups.push(third.stop);

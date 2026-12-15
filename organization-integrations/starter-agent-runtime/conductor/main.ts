@@ -18,7 +18,7 @@ async function main(): Promise<void> {
   }
   const { charge } = charged;
   const seed = StandingSeed.parse(JSON.parse(await readFile(charge.standingCredentialFile, "utf8")));
-  const store = await InteriorStore.open(charge.interiorFile, seed);
+  const store = await InteriorStore.open(charge.interiorFile, seed, { log: account });
   const controller = new AbortController();
   for (const signal of ["SIGINT", "SIGTERM"] as const) {
     process.once(signal, () => {

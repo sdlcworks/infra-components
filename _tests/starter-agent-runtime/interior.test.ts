@@ -8,6 +8,14 @@ import { InteriorStore } from "../../organization-integrations/starter-agent-run
 const tempFile = async () => path.join(await mkdtemp(path.join(tmpdir(), "starter-interior-")), "interior.json");
 const seed = { refresh_token: "seed-1", client_id: "c" };
 
+function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}
+
 describe("charge and carried interior", () => {
   test("readCharge names every missing variable", () => {
     expect(readCharge({})).toEqual({
@@ -42,16 +50,18 @@ describe("charge and carried interior", () => {
     await first.update((draft) => {
       draft.standing.refresh_token = "rotated";
     });
+    await first.flush();
     const second = await InteriorStore.open(file, { refresh_token: "other", client_id: "c" });
     expect(second.read().standing.refresh_token).toBe("rotated");
   });
 
-  test("persists rotated refresh token before first use", async () => {
+  test("persists the rotated refresh token once flushed", async () => {
     const file = await tempFile();
     const store = await InteriorStore.open(file, seed);
     await store.update((draft) => {
       draft.standing.refresh_token = "rotated-2";
     });
+    await store.flush();
     expect(JSON.parse(await readFile(file, "utf8")).standing.refresh_token).toBe("rotated-2");
   });
 
@@ -68,6 +78,43 @@ describe("charge and carried interior", () => {
       frontier.t = (frontier.t ?? 0) + 1;
     })));
     expect(store.read().agents.a!.frontier.t).toBe(50);
+  });
+
+  test("an update is visible at once and does not wait for the durable write", async () => {
+    const gate = deferred();
+    const written: string[] = [];
+    const store = await InteriorStore.open(await tempFile(), seed, {
+      write: async (_file, interior) => {
+        written.push(interior.standing.refresh_token);
+        if (written.length === 2) await gate.promise;
+      },
+    });
+    await store.update((draft) => { draft.standing.refresh_token = "r1"; });
+    expect(store.read().standing.refresh_token).toBe("r1");
+    for (let i = 2; i <= 51; i++) await store.update((draft) => { draft.standing.refresh_token = `r${i}`; });
+    gate.resolve();
+    await store.flush();
+    expect(written).toEqual(["seed-1", "r1", "r51"]);
+  });
+
+  test("a failed write is reported, not thrown at the updater, and retried", async () => {
+    let fail = false;
+    const durable: string[] = [];
+    const logs: string[] = [];
+    const store = await InteriorStore.open(await tempFile(), seed, {
+      log: (line) => logs.push(line),
+      write: async (_file, interior) => {
+        if (fail) throw new Error("disk full");
+        durable.push(interior.standing.refresh_token);
+      },
+    });
+    fail = true;
+    await store.update((draft) => { draft.standing.refresh_token = "r1"; });
+    await expect(store.flush()).rejects.toThrow("disk full");
+    expect(logs.some((line) => line.includes("disk full"))).toBe(true);
+    fail = false;
+    await store.flush();
+    expect(durable[durable.length - 1]).toBe("r1");
   });
 
   test("interior file is private", async () => {

@@ -664,6 +664,7 @@ export class Conductor {
       await sleep(this.deps.charge.pollSeconds * MS_PER_SECOND, signal);
     }
     await Promise.all(this.running.values());
+    await this.deps.store.flush().catch((error) => this.deps.log(`interior flush: ${String(error)}`));
   }
 
   private start(agentId: string, signal: AbortSignal): void {
