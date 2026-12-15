@@ -20,7 +20,7 @@ export function anthropicError(status: number, type: string) {
   });
 }
 
-export function mockAnthropic(respond: (call: AnthropicCall) => Response) {
+export function mockAnthropic(respond: (call: AnthropicCall, init?: RequestInit) => Response | Promise<Response>) {
   const calls: AnthropicCall[] = [];
   const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const headers: Record<string, string> = {};
@@ -29,7 +29,7 @@ export function mockAnthropic(respond: (call: AnthropicCall) => Response) {
     });
     const call = { url: String(input), headers, body: JSON.parse(String(init?.body ?? "{}")) };
     calls.push(call);
-    return respond(call);
+    return respond(call, init);
   }) as typeof fetch;
   return { calls, fetcher };
 }
@@ -48,4 +48,12 @@ export function anthropicToolUse(uses: { id: string; name: string; input: unknow
     stop_sequence: null,
     usage: { input_tokens: 2, output_tokens: 3 },
   }), { status: 200, headers: { "content-type": "application/json" } });
+}
+
+export function hangUntilAborted(signal?: AbortSignal | null): Promise<Response> {
+  return new Promise((_resolve, reject) => {
+    const abort = () => reject(signal?.reason ?? new DOMException("aborted", "AbortError"));
+    if (signal?.aborted) return abort();
+    signal?.addEventListener("abort", abort, { once: true });
+  });
 }

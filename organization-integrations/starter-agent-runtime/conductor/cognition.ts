@@ -11,6 +11,24 @@ export type CognitionAnswer =
   | { outcome: "credential-refused" }
   | { outcome: "unavailable"; detail: string };
 
+export type Exchange = { role: "user" | "assistant"; content: unknown };
+
+export type Conversation = {
+  exchanges: Exchange[];
+  rounds: number;
+  consumption: { input_tokens: number; output_tokens: number };
+};
+
+export type ThinkOptions = { conversation?: Conversation; signal?: AbortSignal };
+
+export function openConversation(turn: ReasoningTurn): Conversation {
+  return {
+    exchanges: turn.messages.map((message) => ({ role: message.role, content: message.text })),
+    rounds: 0,
+    consumption: { input_tokens: 0, output_tokens: 0 },
+  };
+}
+
 export type ModelTool = {
   name: string;
   description: string;
@@ -24,7 +42,7 @@ export type Acting = {
 };
 
 export interface Cognition {
-  think(turn: ReasoningTurn, capacity: StarterCapacity, material: Material, acting?: Acting): Promise<CognitionAnswer>;
+  think(turn: ReasoningTurn, capacity: StarterCapacity, material: Material, acting?: Acting, options?: ThinkOptions): Promise<CognitionAnswer>;
 }
 
 export const ANTHROPIC_LABEL = "anthropic";
@@ -38,7 +56,8 @@ const OPENROUTER_MAX_OUTPUT_TOKENS = 16000;
 const SERVER_SIDE_FALLBACK_BETA = "server-side-fallback-2026-07-01";
 const DEFAULT_FALLBACKS = "default" as const;
 const STREAMING_THRESHOLD_TOKENS = 16000;
-const MAX_RETRIES = 2;
+const SDK_RETRIES = 0;
+export const COGNITION_REQUEST_TIMEOUT_MS = 90_000;
 const REFUSAL_STOP_REASON = "refusal";
 const LAST_USER_TEXT_LIMIT = 200;
 const TOOL_USE = "tool_use";
@@ -63,9 +82,8 @@ type ModelAnswer = {
   usage: { input_tokens: number; output_tokens: number };
 };
 
-type Exchange = { role: "user" | "assistant"; content: unknown };
 type Round = { messages: Exchange[]; tools?: ModelTool[] };
-type Send = (round: Round) => Promise<ModelAnswer>;
+type Send = (round: Round, signal?: AbortSignal) => Promise<ModelAnswer>;
 type CreateParams = Parameters<Anthropic["messages"]["create"]>[0];
 type StreamParams = Parameters<Anthropic["messages"]["stream"]>[0];
 type BetaCreateParams = Parameters<Anthropic["beta"]["messages"]["create"]>[0];
@@ -77,14 +95,13 @@ const textOf = (answer: ModelAnswer) =>
 const bounded = (text: string) =>
   text.length > ACT_RESULT_CHARACTER_LIMIT ? `${text.slice(0, ACT_RESULT_CHARACTER_LIMIT)}${TRUNCATION_MARK}` : text;
 
-async function converse(turn: ReasoningTurn, send: Send, acting?: Acting): Promise<CognitionAnswer> {
-  const messages: Exchange[] = turn.messages.map((message) => ({ role: message.role, content: message.text }));
+async function converse(turn: ReasoningTurn, send: Send, acting?: Acting, options?: ThinkOptions): Promise<CognitionAnswer> {
+  const conversation = options?.conversation ?? openConversation(turn);
   const tools = acting !== undefined && acting.tools.length > 0 ? acting.tools : undefined;
-  const consumption = { input_tokens: 0, output_tokens: 0 };
-  for (let round = 0; ; round += 1) {
+  for (;;) {
     let response: ModelAnswer;
     try {
-      response = await send({ messages, ...(tools ? { tools } : {}) });
+      response = await send({ messages: [...conversation.exchanges], ...(tools ? { tools } : {}) }, options?.signal);
     } catch (error) {
       if (error instanceof Anthropic.AuthenticationError || error instanceof Anthropic.PermissionDeniedError) {
         return { outcome: "credential-refused" };
@@ -92,19 +109,19 @@ async function converse(turn: ReasoningTurn, send: Send, acting?: Acting): Promi
       if (error instanceof Anthropic.APIError) return { outcome: "unavailable", detail: error.message };
       throw error;
     }
-    consumption.input_tokens += response.usage.input_tokens;
-    consumption.output_tokens += response.usage.output_tokens;
+    conversation.consumption.input_tokens += response.usage.input_tokens;
+    conversation.consumption.output_tokens += response.usage.output_tokens;
+    const consumption = { ...conversation.consumption };
     if (response.stop_reason === REFUSAL_STOP_REASON) return { outcome: "refused-by-model" };
     const uses = response.content.filter((block) => block.type === TOOL_USE);
     if (acting === undefined || response.stop_reason !== TOOL_USE || uses.length === 0) {
       return { outcome: "answered", text: textOf(response), model: response.model, consumption };
     }
-    if (round >= ACT_ROUNDS_LIMIT) {
+    if (conversation.rounds >= ACT_ROUNDS_LIMIT) {
       const partial = textOf(response).trim();
       const text = partial.length > 0 ? `${partial}\n\n${ACT_ROUNDS_EXHAUSTED_NOTICE}` : ACT_ROUNDS_EXHAUSTED_NOTICE;
       return { outcome: "answered", text, model: response.model, consumption };
     }
-    messages.push({ role: "assistant", content: response.content });
     const results = [];
     for (const use of uses) {
       const outcome = await acting.act(String(use.name), use.input ?? {});
@@ -115,20 +132,22 @@ async function converse(turn: ReasoningTurn, send: Send, acting?: Acting): Promi
         ...(outcome.refused ? { is_error: true } : {}),
       });
     }
-    messages.push({ role: "user", content: results });
+    conversation.exchanges.push({ role: "assistant", content: response.content }, { role: "user", content: results });
+    conversation.rounds += 1;
   }
 }
 
-function anthropicCognition(anthropicFetch?: typeof fetch): Cognition {
+function anthropicCognition(anthropicFetch: typeof fetch | undefined, requestTimeoutMs: number): Cognition {
   return {
-    think: async (turn, capacity, material, acting) => {
+    think: async (turn, capacity, material, acting, options) => {
       const client = new Anthropic({
         apiKey: String(material.credential?.[ANTHROPIC_KEY_ELEMENT]),
         fetch: anthropicFetch,
-        maxRetries: MAX_RETRIES,
+        maxRetries: SDK_RETRIES,
+        timeout: requestTimeoutMs,
       });
       const streamed = capacity.max_output_tokens > STREAMING_THRESHOLD_TOKENS;
-      const send: Send = async (round) => {
+      const send: Send = async (round, signal) => {
         const request = {
           model: capacity.model,
           max_tokens: capacity.max_output_tokens,
@@ -141,16 +160,16 @@ function anthropicCognition(anthropicFetch?: typeof fetch): Cognition {
         if (capacity.refusal_fallback) {
           const params = { ...request, betas: [SERVER_SIDE_FALLBACK_BETA], fallbacks: DEFAULT_FALLBACKS };
           const answer = streamed
-            ? await client.beta.messages.stream(params as unknown as BetaStreamParams).finalMessage()
-            : await client.beta.messages.create(params as unknown as BetaCreateParams);
+            ? await client.beta.messages.stream(params as unknown as BetaStreamParams, { signal }).finalMessage()
+            : await client.beta.messages.create(params as unknown as BetaCreateParams, { signal });
           return answer as unknown as ModelAnswer;
         }
         const answer = streamed
-          ? await client.messages.stream(request as unknown as StreamParams).finalMessage()
-          : await client.messages.create(request as unknown as CreateParams);
+          ? await client.messages.stream(request as unknown as StreamParams, { signal }).finalMessage()
+          : await client.messages.create(request as unknown as CreateParams, { signal });
         return answer as unknown as ModelAnswer;
       };
-      return converse(turn, send, acting);
+      return converse(turn, send, acting, options);
     },
   };
 }
@@ -161,36 +180,38 @@ export function openrouterModelId(model: string): string {
   return `anthropic/${model}`;
 }
 
-function openrouterCognition(wireFetch?: typeof fetch, wireModel?: string): Cognition {
+function openrouterCognition(wireFetch: typeof fetch | undefined, wireModel: string | undefined, requestTimeoutMs: number): Cognition {
   return {
-    think: async (turn, capacity, material, acting) => {
+    think: async (turn, capacity, material, acting, options) => {
       const client = new Anthropic({
         apiKey: String(material.credential?.[OPENROUTER_KEY_ELEMENT]),
         baseURL: OPENROUTER_BASE_URL,
         fetch: wireFetch,
-        maxRetries: MAX_RETRIES,
+        maxRetries: SDK_RETRIES,
+        timeout: requestTimeoutMs,
       });
-      const send: Send = async (round) => {
+      const send: Send = async (round, signal) => {
         const answer = await client.messages.create({
           model: wireModel ?? openrouterModelId(capacity.model),
           max_tokens: Math.min(capacity.max_output_tokens, OPENROUTER_MAX_OUTPUT_TOKENS),
           system: turn.system,
           messages: round.messages,
           ...(round.tools ? { tools: round.tools } : {}),
-        } as unknown as CreateParams);
+        } as unknown as CreateParams, { signal });
         return answer as unknown as ModelAnswer;
       };
-      return converse(turn, send, acting);
+      return converse(turn, send, acting, options);
     },
   };
 }
 
 export function cognitionFor(
   providerLabel: string,
-  opts?: { anthropicFetch?: typeof fetch; openrouterWireModel?: string },
+  opts?: { anthropicFetch?: typeof fetch; openrouterWireModel?: string; requestTimeoutMs?: number },
 ): Cognition | null {
+  const requestTimeoutMs = opts?.requestTimeoutMs ?? COGNITION_REQUEST_TIMEOUT_MS;
   if (providerLabel === STARTER_LABEL) return starterCognition;
-  if (providerLabel === ANTHROPIC_LABEL) return anthropicCognition(opts?.anthropicFetch);
-  if (providerLabel === OPENROUTER_LABEL) return openrouterCognition(opts?.anthropicFetch, opts?.openrouterWireModel);
+  if (providerLabel === ANTHROPIC_LABEL) return anthropicCognition(opts?.anthropicFetch, requestTimeoutMs);
+  if (providerLabel === OPENROUTER_LABEL) return openrouterCognition(opts?.anthropicFetch, opts?.openrouterWireModel, requestTimeoutMs);
   return null;
 }
