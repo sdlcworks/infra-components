@@ -20,29 +20,45 @@ export type ReasoningTurn = {
   messageCount: number;
 };
 
+function turnMessage(message: MessageView, heldIdentityId: string): TurnMessage | null {
+  if (message.content_structure !== CONSOLE_MESSAGE_STRUCTURE) return null;
+  const content = ConsoleContent.safeParse(message.content);
+  if (!content.success) return null;
+  const own = message.author_agent_id === heldIdentityId;
+  if (own && content.data.role === "assistant") return { role: "assistant", text: content.data.text };
+  if (!own && content.data.role === "operator") return { role: "user", text: content.data.text };
+  return null;
+}
+
+export function addressedAbove(messages: MessageView[], heldIdentityId: string, frontier: number): boolean {
+  return messages.some((message) =>
+    message.position > frontier && turnMessage(message, heldIdentityId)?.role === "user"
+  );
+}
+
 export function composeTurn(
   charter: string,
   messages: MessageView[],
   heldIdentityId: string,
   capacity: StarterCapacity,
+  answered?: number,
 ): ReasoningTurn | null {
   const includedFrontier = messages
     .filter((message) => message.author_agent_id !== heldIdentityId)
     .reduce((highest, message) => Math.max(highest, message.position), 0);
-  const participating: TurnMessage[] = [];
+  const settled: TurnMessage[] = [];
+  const pending: TurnMessage[] = [];
   for (const message of [...messages].sort((a, b) => a.position - b.position)) {
-    if (message.content_structure !== CONSOLE_MESSAGE_STRUCTURE) continue;
-    const content = ConsoleContent.safeParse(message.content);
-    if (!content.success) continue;
-    participating.push({
-      role: message.author_agent_id === heldIdentityId ? "assistant" : "user",
-      text: content.data.text,
-    });
+    const turn = turnMessage(message, heldIdentityId);
+    if (turn === null) continue;
+    if (answered !== undefined && turn.role === "user" && message.position > answered) pending.push(turn);
+    else settled.push(turn);
   }
+  const participating = [...settled, ...pending];
   const windowed = participating.slice(-capacity.history_window_messages);
   while (windowed.length > 0 && windowed[0]!.role === "assistant") windowed.shift();
-  const lastUser = [...windowed].reverse().find((message) => message.role === "user");
-  if (lastUser === undefined) return null;
+  const lastUser = windowed[windowed.length - 1];
+  if (lastUser === undefined || lastUser.role !== "user") return null;
   const merged: TurnMessage[] = [];
   for (const message of windowed) {
     const previous = merged[merged.length - 1];

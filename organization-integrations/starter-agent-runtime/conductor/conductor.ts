@@ -4,7 +4,7 @@ import { actTools } from "./acting.ts";
 import { ALLOCATED, allocationAttestation, clampCapacity, judgeAllocation, type AllocationVerdict } from "./allocation.ts";
 import type { Charge } from "./charge.ts";
 import { cognitionFor, type Acting, type Cognition, type CognitionAnswer, type Material } from "./cognition.ts";
-import { composeTurn, CONSOLE_MESSAGE_STRUCTURE, type ReasoningTurn } from "./context.ts";
+import { addressedAbove, composeTurn, CONSOLE_MESSAGE_STRUCTURE, type ReasoningTurn } from "./context.ts";
 import type { AgentInterior, InteriorStore } from "./interior.ts";
 import { TRANSPORT_FAULT, type ActOutcome, type Answer, type IntentName, type PlatformClient, type Refusal } from "./platform.ts";
 import {
@@ -443,13 +443,13 @@ class AgentRun {
     const heldIdentityId = this.agent.embodiment.held_identity_id;
     if (!judgeParticipation(truth.thread, heldIdentityId)) return null;
     const answered = this.agent.frontier[threadId] ?? 0;
-    if (!truth.messages.some((m) => m.author_agent_id !== heldIdentityId && m.position > answered)) return null;
+    if (!addressedAbove(truth.messages, heldIdentityId, answered)) return null;
     const resolved = resolveCapacity(this.envelope.configuration);
     if (!resolved.ok) return this.fault(resolved.fact);
     const allocation = await this.allocate();
     if (allocation === undefined || allocation.verdict !== ALLOCATED) return null;
     const capacity = clampCapacity(resolved.capacity, allocation.ceiling);
-    const turn = composeTurn(this.envelope.definition.charter, truth.messages, heldIdentityId, capacity);
+    const turn = composeTurn(this.envelope.definition.charter, truth.messages, heldIdentityId, capacity, answered);
     if (turn === null) return null;
     const answer = await this.think(turn, capacity, this.acting());
     return { ...answer, frontier: turn.includedFrontier };

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { resolveCapacity } from "../../organization-integrations/starter-agent-runtime/catalogue";
-import { composeTurn } from "../../organization-integrations/starter-agent-runtime/conductor/context";
+import { addressedAbove, composeTurn } from "../../organization-integrations/starter-agent-runtime/conductor/context";
 import { judgeEvent, judgeParticipation, typeKey } from "../../organization-integrations/starter-agent-runtime/conductor/telling";
 import { EventRecord, MessageView, ThreadProjection } from "../../organization-integrations/starter-agent-runtime/conductor/wire";
 import { AGENT_ID, agentEvent, appendMessage, consoleMessage, HELD_IDENTITY_ID, messageEvent, newWorld, PROJECT_ID, startFakePlatform } from "./fake-platform";
@@ -83,6 +83,39 @@ describe("telling judgment and context", () => {
     const windowed = composeTurn("charter", messages, HELD_IDENTITY_ID, { ...capacity, history_window_messages: 2 })!;
     expect(windowed.messages).toEqual([{ role: "user", text: "third" }]);
     expect(composeTurn("charter", views([consoleMessage("t1", 1, HELD_IDENTITY_ID, "x", "assistant")]), HELD_IDENTITY_ID, capacity)).toBeNull();
+  });
+
+  test("only a person's console message above the frontier addresses the agent", () => {
+    const answeredThread = views([
+      consoleMessage("t1", 1, "person-1", "ping"),
+      consoleMessage("t1", 2, HELD_IDENTITY_ID, "pong", "assistant"),
+      { ...consoleMessage("t1", 3, "person-1", "trace"), content_structure: "application/vnd.example.trace+json" },
+      consoleMessage("t1", 4, "other-agent", "echo", "assistant"),
+    ]);
+    expect(addressedAbove(answeredThread, HELD_IDENTITY_ID, 1)).toBe(false);
+    expect(composeTurn("charter", answeredThread, HELD_IDENTITY_ID, capacity, 1)).toBeNull();
+    const asked = [...answeredThread, ...views([consoleMessage("t1", 5, "person-1", "again")])];
+    expect(addressedAbove(asked, HELD_IDENTITY_ID, 4)).toBe(true);
+    expect(composeTurn("charter", asked, HELD_IDENTITY_ID, capacity, 4)!.messages).toEqual([
+      { role: "user", text: "ping" },
+      { role: "assistant", text: "pong" },
+      { role: "user", text: "again" },
+    ]);
+  });
+
+  test("a message that arrived while answering is the turn's last word", () => {
+    const messages = views([
+      consoleMessage("t1", 1, "person-1", "first"),
+      consoleMessage("t1", 2, "person-1", "second"),
+      consoleMessage("t1", 3, HELD_IDENTITY_ID, "answer to first", "assistant"),
+    ]);
+    const turn = composeTurn("charter", messages, HELD_IDENTITY_ID, capacity, 1)!;
+    expect(turn.messages).toEqual([
+      { role: "user", text: "first" },
+      { role: "assistant", text: "answer to first" },
+      { role: "user", text: "second" },
+    ]);
+    expect(turn.includedFrontier).toBe(2);
   });
 
   test("participation is checked at reading", () => {
