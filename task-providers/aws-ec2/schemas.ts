@@ -135,6 +135,20 @@ export const AwsEc2ConfigurationSchema = z
       dataMountPath: absoluteCleanPath,
       pathDirectories: z.tuple([absoluteCleanPath], absoluteCleanPath),
     }),
+    pool: z
+      .strictObject({
+        mode: z.literal("ready-reservoir"),
+        minReady: positive,
+        maxReady: positive,
+        prewarm: z.boolean(),
+        readinessStaleSeconds: positive,
+        assignmentPollSeconds: positive,
+      })
+      .superRefine((value, context) => {
+        if (value.maxReady < value.minReady)
+          context.addIssue({ code: "custom", message: "ec2-pool-max-below-min" });
+      })
+      .nullable(),
   })
   .superRefine((value, context) => {
     if (new Set(value.machine.securityGroupIds).size !== value.machine.securityGroupIds.length)

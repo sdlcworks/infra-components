@@ -171,6 +171,102 @@ try {
   return encoder.encode(program);
 }
 
+export function awsPoolCloudInitProgram(
+  configuration: AwsEc2Configuration,
+  pool: {
+    contentPrefix: string;
+    slotPrefix: string;
+    archiveSha256: string;
+    runnerSha256: string;
+    flakeSelector: string;
+    prewarm: boolean;
+    assignmentPollSeconds: number;
+  },
+): string {
+  const guest = configuration.guest;
+  const q = (value: string) => `'${value.split("'").join(`'"'"'`)}'`;
+  const workspace = q(guest.workspaceRoot);
+  const bucket = q(configuration.statusCarriage.bucket);
+  const content = q(pool.contentPrefix);
+  const slot = q(pool.slotPrefix);
+  const verify = `${q(guest.nodePath)} -e 'const fs=require("fs"),crypto=require("crypto");if(crypto.createHash("sha256").update(fs.readFileSync(process.argv[1])).digest("hex")!==process.argv[2])process.exit(1)'`;
+  const memberGuard = `${q(guest.tarPath)} -tzf ${workspace}/task.archive | while IFS= read -r member; do case "$member" in /*|../*|*/../*|*/..) exit 1;; esac; done`;
+  const prewarm = pool.prewarm
+    ? `
+install -d -m 0700 ${workspace}/prewarm
+${q(guest.tarPath)} -xzf ${workspace}/task.archive -C ${workspace}/prewarm --no-same-owner
+if command -v nix >/dev/null 2>&1 && nix --extra-experimental-features 'nix-command flakes' build --no-link "path:"${workspace}"/prewarm#"${q(pool.flakeSelector)}; then
+  prewarmed=true
+fi`
+    : "";
+  const mountData = configuration.attachedVolume.mode === "persistent-keyed" ? `
+volume_id=$(${q(guest.nodePath)} -e 'const id=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).attachedVolumeId;if(!/^vol-[0-9a-f]+$/.test(id))process.exit(1);process.stdout.write(id.replace("-",""))' ${workspace}/launch-ready.json)
+device="/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_$volume_id"
+while [ ! -b "$device" ]; do sleep 1; done
+if blkid -p "$device" >/dev/null; then
+  :
+else
+  result=$?
+  [ "$result" -eq 2 ] || exit "$result"
+  mkfs.ext4 -L sdlc-data "$device"
+fi
+install -d ${q(guest.dataMountPath)}
+findmnt --mountpoint ${q(guest.dataMountPath)} --source "$device" >/dev/null ||
+mount "$device" ${q(guest.dataMountPath)}` : "";
+  return `#!${guest.shellPath}
+set -euo pipefail
+install -d /usr/local/lib
+cat > /usr/local/lib/sdlc-guest-bootstrap.sh <<'SDLC_GUEST_BOOTSTRAP'
+set -euo pipefail
+export PATH=${q(guest.pathDirectories.join(":"))}
+install -d -m 0700 ${workspace}
+${guest.awsCliPath} s3 cp s3://${bucket}/${content}/task/archive ${workspace}/task.archive
+${guest.awsCliPath} s3 cp s3://${bucket}/${content}/runner/task-runner ${workspace}/task-runner
+${verify} ${workspace}/task.archive ${q(pool.archiveSha256)}
+${verify} ${workspace}/task-runner ${q(pool.runnerSha256)}
+${memberGuard}
+prewarmed=false${prewarm}
+(
+  while true; do
+    printf '{"at":"%s","prewarmed":%s}' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$prewarmed" > ${workspace}/ready.json
+    ${guest.awsCliPath} s3 cp ${workspace}/ready.json s3://${bucket}/${slot}/ready.json >/dev/null 2>&1 || true
+    sleep 30
+  done
+) &
+sdlc_pool_heartbeat=$!
+while ! ${guest.awsCliPath} s3 cp s3://${bucket}/${slot}/assignment.json ${workspace}/assignment.json >/dev/null 2>&1; do sleep ${String(pool.assignmentPollSeconds)}; done
+kill "$sdlc_pool_heartbeat" 2>/dev/null || true
+prefix=$(${q(guest.nodePath)} -e 'const value=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).runPrefix;if(typeof value!=="string"||value.includes("..")||!/^[A-Za-z0-9][A-Za-z0-9/_.-]*$/.test(value))process.exit(1);process.stdout.write(value)' ${workspace}/assignment.json)
+run_archive_sha256=$(${q(guest.nodePath)} -e 'const value=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).archiveSha256;if(typeof value!=="string"||!/^[0-9a-f]{64}$/.test(value))process.exit(1);process.stdout.write(value)' ${workspace}/assignment.json)
+${guest.awsCliPath} s3 cp "s3://"${bucket}"/$prefix/task/archive" ${workspace}/task.archive
+${guest.awsCliPath} s3 cp "s3://"${bucket}"/$prefix/runner/task-runner" ${workspace}/task-runner
+${guest.awsCliPath} s3 cp "s3://"${bucket}"/$prefix/guest/carriage.mjs" ${workspace}/carriage.mjs
+${guest.awsCliPath} s3 cp "s3://"${bucket}"/$prefix/delivery.json" ${workspace}/delivery.json
+${verify} ${workspace}/task.archive "$run_archive_sha256"
+${memberGuard}
+while ! ${guest.awsCliPath} s3 cp "s3://"${bucket}"/$prefix/launch-ready.json" ${workspace}/launch-ready.json; do sleep 1; done${mountData}
+chmod 0700 ${workspace}/task-runner
+SDLC_DELIVERY=${workspace}/delivery.json ${guest.nodePath} ${workspace}/carriage.mjs
+SDLC_GUEST_BOOTSTRAP
+cat > /etc/systemd/system/sdlc-guest.service <<'SDLC_GUEST_SERVICE'
+[Unit]
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+Restart=on-failure
+RestartSec=10
+ExecStart=${JSON.stringify(guest.shellPath.replaceAll("%", "%%"))} /usr/local/lib/sdlc-guest-bootstrap.sh
+
+[Install]
+WantedBy=multi-user.target
+SDLC_GUEST_SERVICE
+systemctl daemon-reload && systemctl enable --now sdlc-guest.service
+`;
+}
+
 export function awsCloudInitProgram(
   configuration: AwsEc2Configuration,
   runPrefix: string,

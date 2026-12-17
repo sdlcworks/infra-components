@@ -27,6 +27,13 @@ import {
 import { ordinaryEc2Input, packageEc2Program } from "./delivery";
 import { pinnedEc2Configuration } from "./pinned";
 import { awsCloudInitProgram, awsGuestCarriageProgram } from "./guest";
+import {
+  claimPooledInstance,
+  poolConfigurationOf,
+  poolShape,
+  refusePoolUnsupportedVolume,
+  replenishPool,
+} from "./pool";
 import type { AwsEc2Dependencies } from "./index";
 import type { AwsEc2AllocationState, AwsEc2Configuration, AwsEc2Credentials, AwsEc2RunState } from "./schemas";
 
@@ -189,6 +196,71 @@ export function createLaunch(dependencies: AwsEc2Dependencies) {
           fetchContent: dependencies.fetchContent,
         });
       }
+      const pool = poolConfigurationOf(context.configuration);
+      const shape = pool ? poolShape(pinned.configuration, context.allocationState, carriage) : null;
+      const poolContent = () => {
+        const { archive } = packageEc2Program(
+          context.definition.program, context.configuration.statusCarriage.maximumObjectBytes,
+        );
+        return (async () => ({
+          archive,
+          runner: await dependencies.fetchContent(runner.path),
+          flakeSelector: context.definition.entry.flakeSelector,
+        }))();
+      };
+      const settle = async (
+        claimed: { instanceId: string; clientToken: string; rootVolumeId: string },
+        pooled: boolean,
+      ): Promise<TaskEnactmentAccount<AwsEc2AllocationState, AwsEc2RunState>> => {
+        const instanceId = claimed.instanceId;
+        const before = await dependencies.ec2.send(new DescribeInstancesCommand({ InstanceIds: [instanceId] }));
+        const mapped = (volumeId: string) =>
+          before.Reservations?.[0]?.Instances?.[0]?.BlockDeviceMappings?.some(
+            (mapping: any) => mapping.Ebs?.VolumeId === volumeId,
+          );
+        let attachedVolumeId: string | null = null;
+        let ownership: AwsEc2RunState["attachedVolumeOwnership"] = "none";
+        if (context.configuration.attachedVolume.mode === "existing") {
+          const existingVolume = context.configuration.attachedVolume;
+          attachedVolumeId = existingVolume.volumeId;
+          ownership = "external";
+          if (!mapped(existingVolume.volumeId))
+            await dependencies.ec2.send(new AttachVolumeCommand({ InstanceId: instanceId, VolumeId: existingVolume.volumeId, Device: existingVolume.deviceName }));
+        } else if (volume.mode === "persistent-keyed" && keyedVolume !== null) {
+          attachedVolumeId = keyedVolume;
+          ownership = "keyed";
+          if (!mapped(keyedVolume))
+            await dependencies.ec2.send(new AttachVolumeCommand({ InstanceId: instanceId, VolumeId: keyedVolume, Device: volume.deviceName }));
+        } else if (context.configuration.attachedVolume.mode === "create-per-run") {
+          const createdVolume = context.configuration.attachedVolume;
+          attachedVolumeId = before.Reservations?.[0]?.Instances?.[0]?.BlockDeviceMappings?.find(
+            (mapping: any) => mapping.DeviceName === createdVolume.deviceName,
+          )?.Ebs?.VolumeId ?? null;
+          ownership = "run";
+        }
+        const described = await dependencies.ec2.send(new DescribeInstancesCommand({ InstanceIds: [instanceId] }));
+        const instance = described.Reservations?.[0]?.Instances?.[0];
+        if (attachedVolumeId && !instance?.BlockDeviceMappings?.some((mapping: any) => mapping.Ebs?.VolumeId === attachedVolumeId))
+          return { ...base, outcome: taskProviderRefusal("ec2-attached-volume-association-conflict", awsNativeJSON(described)) };
+        const association = stateAssociation(carriage);
+        await putAwsObjectImmutable(dependencies.s3, { bucket: carriage.bucket, runPrefix: carriage.runPrefix, maximumObjectBytes: context.configuration.statusCarriage.maximumObjectBytes }, "launch-ready.json", new TextEncoder().encode(canonical({ instanceId, rootVolumeId: claimed.rootVolumeId, attachedVolumeId })), association);
+        void pooled;
+        if (pool && shape) {
+          try {
+            await replenishPool(dependencies, context, pinned.configuration, pool, shape, await poolContent());
+          } catch {
+            // The reservoir refills on the next launch; a claim never fails on it.
+          }
+        }
+        const state = String(instance?.State?.Name ?? "pending") as AwsEc2RunState["lastProviderState"];
+        const runState: AwsEc2RunState = { version: 1, configurationDigest: context.allocationState!.configurationDigest, clientToken: claimed.clientToken, instanceId, rootVolumeId: claimed.rootVolumeId, attachedVolumeId, attachedVolumeOwnership: ownership, carriage, launchAssociationDigest: sha256(canonical({ instanceId, rootVolumeId: claimed.rootVolumeId, attachedVolumeId, clientToken: claimed.clientToken })), lastProviderState: state, pauseWitnessedAt: null, commandSequence: 0, supervisorCommandSequence: 0 };
+        return { ...base, runState, providerTestimony: { kind: "witnessed", standing: state === "running" ? "live" : "pending", observedAt: dependencies.now().toISOString(), native: awsNativeJSON(described) }, outcome: { kind: "witnessed" } };
+      };
+      if (pool && shape && !context.runState?.instanceId) {
+        refusePoolUnsupportedVolume(context.configuration);
+        const claimed = await claimPooledInstance(dependencies, context, pool, shape, carriage);
+        if (claimed) return await settle(claimed, true);
+      }
       const input = buildRunInstancesInput({ ...context, configuration: pinned.configuration }, carriage);
       let output: any;
       try {
@@ -211,39 +283,13 @@ export function createLaunch(dependencies: AwsEc2Dependencies) {
       }
       const instanceId = output.Instances?.[0]?.InstanceId;
       if (!instanceId) return { ...base, outcome: taskProviderLostAnswer("RunInstances", null) };
-      let described = await dependencies.ec2.send(new DescribeInstancesCommand({ InstanceIds: [instanceId] }));
-      let instance = described.Reservations?.[0]?.Instances?.[0];
+      const described = await dependencies.ec2.send(new DescribeInstancesCommand({ InstanceIds: [instanceId] }));
+      const instance = described.Reservations?.[0]?.Instances?.[0];
       if (!exactInstance(instance, input, context.allocationState))
         return { ...base, providerTestimony: { kind: "witnessed", standing: "conflict", observedAt: dependencies.now().toISOString(), native: awsNativeJSON(described) }, outcome: taskProviderRefusal("ec2-launch-identity-conflict", null) };
       const rootVolumeId = instance.BlockDeviceMappings?.find((mapping: any) => mapping.DeviceName === context.allocationState!.image.rootDeviceName)?.Ebs?.VolumeId;
       if (!rootVolumeId) return { ...base, outcome: taskProviderLostAnswer("DescribeInstances", null) };
-      let attachedVolumeId: string | null = null;
-      let ownership: AwsEc2RunState["attachedVolumeOwnership"] = "none";
-      if (context.configuration.attachedVolume.mode === "existing") {
-        const existingVolume = context.configuration.attachedVolume;
-        const volumeId = existingVolume.volumeId;
-        attachedVolumeId = volumeId;
-        ownership = "external";
-        await dependencies.ec2.send(new AttachVolumeCommand({ InstanceId: instanceId, VolumeId: volumeId, Device: existingVolume.deviceName }));
-      } else if (volume.mode === "persistent-keyed" && keyedVolume !== null) {
-        attachedVolumeId = keyedVolume;
-        ownership = "keyed";
-        if (!instance.BlockDeviceMappings?.some((mapping: any) => mapping.DeviceName === volume.deviceName && mapping.Ebs?.VolumeId === keyedVolume))
-          await dependencies.ec2.send(new AttachVolumeCommand({ InstanceId: instanceId, VolumeId: keyedVolume, Device: volume.deviceName }));
-      } else if (context.configuration.attachedVolume.mode === "create-per-run") {
-        const createdVolume = context.configuration.attachedVolume;
-        attachedVolumeId = instance.BlockDeviceMappings?.find((mapping: any) => mapping.DeviceName === createdVolume.deviceName)?.Ebs?.VolumeId ?? null;
-        ownership = "run";
-      }
-      described = await dependencies.ec2.send(new DescribeInstancesCommand({ InstanceIds: [instanceId] }));
-      instance = described.Reservations?.[0]?.Instances?.[0];
-      if (attachedVolumeId && !instance?.BlockDeviceMappings?.some((mapping: any) => mapping.Ebs?.VolumeId === attachedVolumeId))
-        return { ...base, outcome: taskProviderRefusal("ec2-attached-volume-association-conflict", awsNativeJSON(described)) };
-      const association = stateAssociation(carriage);
-      await putAwsObjectImmutable(dependencies.s3, { bucket: carriage.bucket, runPrefix: carriage.runPrefix, maximumObjectBytes: context.configuration.statusCarriage.maximumObjectBytes }, "launch-ready.json", new TextEncoder().encode(canonical({ instanceId, rootVolumeId, attachedVolumeId })), association);
-      const state = String(instance?.State?.Name ?? "pending") as AwsEc2RunState["lastProviderState"];
-      const runState: AwsEc2RunState = { version: 1, configurationDigest: context.allocationState.configurationDigest, clientToken: input.ClientToken!, instanceId, rootVolumeId, attachedVolumeId, attachedVolumeOwnership: ownership, carriage, launchAssociationDigest: sha256(canonical({ instanceId, rootVolumeId, attachedVolumeId, clientToken: input.ClientToken })), lastProviderState: state, pauseWitnessedAt: null, commandSequence: 0, supervisorCommandSequence: 0 };
-      return { ...base, runState, providerTestimony: { kind: "witnessed", standing: state === "running" ? "live" : "pending", observedAt: dependencies.now().toISOString(), native: awsNativeJSON(described) }, outcome: { kind: "witnessed" } };
+      return await settle({ instanceId, clientToken: input.ClientToken!, rootVolumeId }, false);
     } catch (error) {
       if (typeof error === "object" && error !== null && "kind" in error) return { ...base, outcome: error as any };
       return { ...base, outcome: classifyAwsError("Launch", "mutation", error) };
