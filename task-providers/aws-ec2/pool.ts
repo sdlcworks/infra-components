@@ -259,10 +259,15 @@ export async function claimPooledInstance(
       Resources: [slot.instanceId],
       Tags: runIdentityTags(context, carriage, slot.clientToken),
     }));
-    await dependencies.ec2.send(new DeleteTagsCommand({
-      Resources: [slot.instanceId],
-      Tags: [{ Key: POOL_TAG_SLOT }],
-    }));
+    try {
+      await dependencies.ec2.send(new DeleteTagsCommand({
+        Resources: [slot.instanceId],
+        Tags: [{ Key: POOL_TAG_SLOT }],
+      }));
+    } catch {
+      // Tag removal is custody hygiene only: the assignment record is the
+      // claim, and replenishment ignores assigned slots that kept the tag.
+    }
     return { instanceId: slot.instanceId, clientToken: slot.clientToken, rootVolumeId: slot.rootVolumeId };
   }
   return null;
@@ -346,19 +351,33 @@ export async function replenishPool(
   const graceHorizon = dependencies.now().getTime() - pool.readinessStaleSeconds * 4000;
   let standing = 0;
   const stale: string[] = [];
+  const idle: PoolSlotInstance[] = [];
   for (const slot of slots) {
     if (slot.state === "pending") {
       standing += 1;
       continue;
     }
+    const assigned = await getAwsObjectOptional(
+      dependencies.s3,
+      poolLocation(configuration, slotPrefix(configuration, shape.digest, slot.slotToken)),
+      "assignment.json",
+    );
+    if (assigned) continue;
     const readiness = await slotReadiness(dependencies, configuration, shape.digest, slot.slotToken);
     if (readiness && readiness.at >= horizon) {
       standing += 1;
+      idle.push(slot);
     } else if (Date.parse(slot.launchedAt) < graceHorizon && (!readiness || readiness.at < graceHorizon)) {
       stale.push(slot.instanceId);
     } else {
       standing += 1;
+      idle.push(slot);
     }
+  }
+  const excess = standing - pool.maxReady;
+  if (excess > 0) {
+    for (const slot of idle.slice(Math.max(0, idle.length - excess))) stale.push(slot.instanceId);
+    standing -= Math.min(excess, idle.length);
   }
   if (stale.length > 0)
     await dependencies.ec2.send(new TerminateInstancesCommand({ InstanceIds: stale }));

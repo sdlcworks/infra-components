@@ -279,6 +279,77 @@ test("replenishment tops the reservoir up to the threshold and retires slots gon
   assert.ok(objects.has(`tasks/pools/${shape.digest}/content/task/archive`));
 });
 
+test("a denied pool-slot tag removal does not lose the claim", async () => {
+  const config = configuration();
+  const shape = poolShape(config, allocation(), carriage());
+  const open = sha256("slot-open");
+  const slots = [poolInstance(open)].map((instance) => ({
+    ...instance,
+    Tags: instance.Tags.map((tag: any) => tag.Key === POOL_TAG_DIGEST ? { ...tag, Value: shape.digest } : tag),
+  }));
+  const objects = new Map<string, { bytes: Uint8Array; metadata: Record<string, string> }>();
+  objects.set(`tasks/pools/${shape.digest}/slots/${open}/ready.json`, {
+    bytes: new TextEncoder().encode(JSON.stringify({ at: "2026-12-17T11:59:30Z", prewarmed: true })),
+    metadata: {},
+  });
+  const { dependencies, ec2Calls } = fakes("2026-12-17T12:00:00Z", slots, objects);
+  const send = dependencies.ec2.send;
+  dependencies.ec2.send = async (command: any) => {
+    if (command.constructor.name === "DeleteTagsCommand") {
+      ec2Calls.push({ name: "DeleteTagsCommand", input: command.input });
+      const error = new Error("UnauthorizedOperation");
+      (error as any).name = "UnauthorizedOperation";
+      throw error;
+    }
+    return send(command);
+  };
+  const claimed = await claimPooledInstance(dependencies, context(config), (config.pool as any), shape, carriage());
+  assert.ok(claimed);
+  assert.equal(claimed.instanceId, "i-" + open.slice(0, 8));
+  assert.ok(ec2Calls.some((call) => call.name === "CreateTagsCommand"));
+  assert.ok(objects.has(`tasks/pools/${shape.digest}/slots/${open}/assignment.json`));
+});
+
+test("replenishment ignores claimed slots and trims the reservoir to its ceiling", async () => {
+  const config = configuration();
+  const shape = poolShape(config, allocation(), carriage());
+  const claimedToken = sha256("slot-claimed");
+  const idleTokens = Array.from({ length: 6 }, (_, index) => sha256(`slot-idle-${index}`));
+  const slots = [
+    poolInstance(claimedToken, { LaunchTime: "2026-12-17T09:00:00Z" }),
+    ...idleTokens.map((token, index) =>
+      poolInstance(token, { LaunchTime: `2026-12-17T11:0${index}:00Z` })),
+  ].map((instance) => ({
+    ...instance,
+    Tags: instance.Tags.map((tag: any) => tag.Key === POOL_TAG_DIGEST ? { ...tag, Value: shape.digest } : tag),
+  }));
+  const objects = new Map<string, { bytes: Uint8Array; metadata: Record<string, string> }>();
+  objects.set(`tasks/pools/${shape.digest}/slots/${claimedToken}/assignment.json`, {
+    bytes: new TextEncoder().encode("claimed"),
+    metadata: {},
+  });
+  for (const token of idleTokens) {
+    objects.set(`tasks/pools/${shape.digest}/slots/${token}/ready.json`, {
+      bytes: new TextEncoder().encode(JSON.stringify({ at: "2026-12-17T11:59:30Z", prewarmed: true })),
+      metadata: {},
+    });
+  }
+  const { dependencies, ec2Calls } = fakes("2026-12-17T12:00:00Z", slots, objects);
+  await replenishPool(dependencies, context(config), config, (config.pool as any), shape, {
+    archive: new TextEncoder().encode("pool-archive"),
+    runner: new TextEncoder().encode("runner"),
+    flakeSelector: "entries.x86_64-linux.supervisor",
+  });
+  assert.equal(ec2Calls.filter((call) => call.name === "RunInstancesCommand").length, 0);
+  const terminated = ec2Calls.find((call) => call.name === "TerminateInstancesCommand");
+  assert.ok(terminated);
+  assert.equal(terminated.input.InstanceIds.length, 2);
+  for (const instanceId of terminated.input.InstanceIds) {
+    assert.ok([idleTokens[4], idleTokens[5]].some((token) => instanceId === "i-" + token.slice(0, 8)));
+    assert.notEqual(instanceId, "i-" + claimedToken.slice(0, 8));
+  }
+});
+
 test("a pooled instance launch input stays inside the pinned machine shape", () => {
   const config = configuration();
   const shape = poolShape(config, allocation(), carriage());
