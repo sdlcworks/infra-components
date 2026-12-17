@@ -291,3 +291,83 @@ test("a pooled instance launch input stays inside the pinned machine shape", () 
   assert.equal(input.BlockDeviceMappings?.length, 1);
   assert.ok(!JSON.stringify(input.TagSpecifications).includes("sdlc:run-digest"));
 });
+
+test("a binding without the pool key is a poolless configuration at the invocation boundary, while the declared shape refuses it", async () => {
+  const { default: provider, poolAbsenceTolerant, createAwsEc2Provider } = await import("./aws-ec2/index.ts");
+  const { AwsEc2ConfigurationSchema } = await import("./aws-ec2/schemas.ts");
+  const fullConfiguration = {
+    region: "eu-west-1",
+    client: {
+      endpoint: { mode: "aws-standard" },
+      s3AddressingStyle: "virtual-hosted",
+      connectionTimeoutMilliseconds: 2000,
+      requestTimeoutMilliseconds: 10000,
+      maximumAttempts: 3,
+    },
+    statusCarriage: { bucket: "task-evidence", prefix: "tasks", maximumObjectBytes: 1048576, retention: "retain" },
+    machine: {
+      imageId: "ami-1234",
+      imageOwnerId: "1",
+      architecture: "x86_64",
+      instanceType: "t3.large",
+      subnetId: "subnet-1",
+      securityGroupIds: ["sg-1"],
+      instanceProfileArn: "arn:aws:iam::1:instance-profile/machines",
+      keyName: null,
+      purchaseModel: "on-demand",
+      tenancy: "default",
+      capacityReservationPreference: "none",
+      cpuCredits: { mode: "standard" },
+      ebsOptimized: true,
+      associatePublicIpv4Address: true,
+      networkPosture: { mode: "unrestricted" },
+      metadata: { httpEndpoint: "enabled", httpTokens: "required", httpPutResponseHopLimit: 2 },
+    },
+    rootVolume: { volumeType: "gp3", sizeGiB: 40, iops: null, throughputMiBps: null, encrypted: true, kmsKeyId: null, deleteOnTermination: true },
+    attachedVolume: { mode: "none" },
+    lifecycle: {
+      pauseMode: "hibernate",
+      pausedRetentionSeconds: 86400,
+      cancelGraceMilliseconds: 5000,
+      providerPollMilliseconds: 100,
+      supervisorLane: { mode: "none" },
+    },
+    guest: {
+      shellPath: "/bin/bash",
+      nodePath: "/usr/bin/node",
+      awsCliPath: "/usr/bin/aws",
+      tarPath: "/usr/bin/tar",
+      workspaceRoot: "/var/lib/sdlc-task",
+      dataMountPath: "/var/lib/sdlc-data",
+      pathDirectories: ["/usr/bin", "/bin"],
+    },
+  };
+  assert.throws(() => AwsEc2ConfigurationSchema.parse(fullConfiguration));
+  assert.deepEqual(AwsEc2ConfigurationSchema.parse({ ...fullConfiguration, pool: null }).pool, null);
+  assert.equal((provider as { kind: string }).kind, "task-provider");
+  let seen: unknown = "unreached";
+  const sentinel = new Error("reached-handler");
+  const wrapped = poolAbsenceTolerant(createAwsEc2Provider({} as never, {
+    observe: (context: { configuration: unknown }) => {
+      seen = context.configuration;
+      throw sentinel;
+    },
+  }));
+  await assert.rejects(
+    () => (wrapped as any).invoke("observe", {
+      actIdentity: "a".repeat(64),
+      runId: "run-1",
+      definition: null,
+      configuration: fullConfiguration,
+      credentials: { kind: "static", accessKeyId: "k", secretAccessKey: "s", sessionToken: null },
+      inputDocument: {},
+      allocationState: null,
+      runState: null,
+      environmentStatus: null,
+      runners: null,
+      conclusion: null,
+    }),
+    (error: unknown) => error === sentinel,
+  );
+  assert.equal((seen as { pool: unknown }).pool, null);
+});

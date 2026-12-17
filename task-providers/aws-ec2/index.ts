@@ -119,7 +119,7 @@ const invocationHandler = (factory: (dependencies: AwsEc2Dependencies) => Handle
       ),
     )(context);
 
-export default createAwsEc2Provider({} as AwsEc2Dependencies, {
+const provider = createAwsEc2Provider({} as AwsEc2Dependencies, {
   provisionAllocations: invocationHandler(createProvisionAllocations),
   launch: invocationHandler(createLaunch),
   observe: invocationHandler(createObserve),
@@ -128,3 +128,32 @@ export default createAwsEc2Provider({} as AwsEc2Dependencies, {
   cancel: invocationHandler(createCancel),
   retire: invocationHandler(createRetire),
 });
+
+// Bindings consigned before the pool existed carry no pool key; they mean a
+// poolless configuration, named here before the declared shape judges them.
+// Removable once every standing binding declares pool explicitly.
+function poolAbsenceNamed(configuration: unknown): unknown {
+  return configuration !== null &&
+    typeof configuration === "object" &&
+    !Array.isArray(configuration) &&
+    !Object.hasOwn(configuration, "pool")
+    ? { ...configuration, pool: null }
+    : configuration;
+}
+
+export function poolAbsenceTolerant<T extends object>(instance: T): T {
+  return new Proxy(instance, {
+    get(target, property) {
+      if (property === "invoke")
+        return (act: string, context: { configuration?: unknown }) =>
+          (target as any).invoke(act, { ...context, configuration: poolAbsenceNamed(context.configuration) });
+      if (property === "admitTask")
+        return (admission: { relationshipConfig?: unknown }) =>
+          (target as any).admitTask({ ...admission, relationshipConfig: poolAbsenceNamed(admission.relationshipConfig) });
+      const value = Reflect.get(target, property, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
+export default poolAbsenceTolerant(provider);

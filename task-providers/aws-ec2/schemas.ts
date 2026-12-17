@@ -81,7 +81,7 @@ export const AwsEc2AttachedVolumeSchema = z.discriminatedUnion("mode", [
   }),
 ]);
 
-export const AwsEc2ConfigurationSchema = z
+const configurationObject = z
   .strictObject({
     region: nonempty,
     client: AwsClientSchema,
@@ -162,6 +162,7 @@ export const AwsEc2ConfigurationSchema = z
         context.addIssue({ code: "custom", message: "ec2-permitted-ingress-groups-not-unique" });
     }
   });
+export const AwsEc2ConfigurationSchema = configurationObject;
 export type AwsEc2Configuration = z.infer<typeof AwsEc2ConfigurationSchema>;
 export { StaticAwsCredentialsSchema as AwsEc2CredentialsSchema };
 export type AwsEc2Credentials = z.infer<typeof StaticAwsCredentialsSchema>;
