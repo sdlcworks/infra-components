@@ -24,7 +24,7 @@ import {
   stateAssociation,
   type AwsRunCarriageState,
 } from "./aws-common";
-import { ordinaryEc2Input, packageEc2Program } from "./delivery";
+import { ordinaryEc2Input, packageEc2Program, putWorkingMaterials } from "./delivery";
 import { machineClassConfiguration } from "./machine-class";
 import { awsCloudInitProgram, awsGuestCarriageProgram } from "./guest";
 import type { AwsEc2Dependencies } from "./index";
@@ -228,6 +228,12 @@ export function createLaunch(dependencies: AwsEc2Dependencies) {
         const runState: AwsEc2RunState = { version: 1, configurationDigest: context.allocationState!.configurationDigest, clientToken: claimed.clientToken, instanceId, rootVolumeId: claimed.rootVolumeId, attachedVolumeId, attachedVolumeOwnership: ownership, carriage, launchAssociationDigest: sha256(canonical({ instanceId, rootVolumeId: claimed.rootVolumeId, attachedVolumeId, clientToken: claimed.clientToken })), lastProviderState: state, pauseWitnessedAt: null, commandSequence: 0, supervisorCommandSequence: 0 };
         return { ...base, runState, providerTestimony: { kind: "witnessed", standing: state === "running" ? "live" : "pending", observedAt: dependencies.now().toISOString(), native: awsNativeJSON(described) }, outcome: { kind: "witnessed" } };
       };
+      await putWorkingMaterials(
+        dependencies.s3,
+        { bucket: carriage.bucket, runPrefix: carriage.runPrefix, maximumObjectBytes: context.configuration.statusCarriage.maximumObjectBytes },
+        stateAssociation(carriage),
+        context,
+      );
       const input = buildRunInstancesInput({ ...context, configuration: classed.configuration }, carriage);
       let output: any;
       try {

@@ -20,8 +20,10 @@ import {
   mergeAwsEnvironmentAcknowledgements,
   readAwsEnvironmentStatus,
   sha256,
+  stateAssociation,
   writeAwsCommandImmutable,
 } from "./aws-common";
+import { putWorkingMaterials, sweepWorkingMaterials } from "./delivery";
 import { listRealizationSlots, readSupervisorTestimonyAcks, realizationAcknowledgements, writeRealizationCommand } from "./supervisor-lane";
 import type { AwsEc2Dependencies } from "./index";
 import type { AwsEc2AllocationState, AwsEc2Configuration, AwsEc2Credentials, AwsEc2RunState } from "./schemas";
@@ -268,6 +270,13 @@ export function createResume(dependencies: AwsEc2Dependencies) {
       const resumable = state === "stopped" ? context.runState?.pauseWitnessedAt !== null : state === "pending" || state === "running";
       if (scoped.kind !== "found" || !resumable)
         return account(context, { outcome: taskProviderRefusal("ec2-resume-state-invalid", scoped.kind === "found" ? nativeJSON(scoped.output) : scoped.native) });
+      const carriage = context.runState!.carriage;
+      await putWorkingMaterials(
+        dependencies.s3,
+        { bucket: carriage.bucket, runPrefix: carriage.runPrefix, maximumObjectBytes: context.configuration.statusCarriage.maximumObjectBytes },
+        stateAssociation(carriage),
+        context,
+      );
       if (state === "stopped") await dependencies.ec2.send(new StartInstancesCommand({ InstanceIds: [context.runState!.instanceId] }));
       const running = await pollState(dependencies, context, "running");
       if (running.kind !== "found") return account(context, { outcome: taskProviderLostAnswer("StartInstances", running.native) });
@@ -334,6 +343,7 @@ export function createRetire(dependencies: AwsEc2Dependencies) {
       let terminal: Awaited<ReturnType<typeof pollState>> = scoped;
       if (scoped.kind === "found" && scoped.instance.State?.Name !== "terminated") terminal = await terminate(dependencies, context);
       if (terminal.kind === "conflict") return account(context, { providerTestimony: { kind: "witnessed", standing: "conflict", observedAt: dependencies.now().toISOString(), native: terminal.native }, outcome: taskProviderRefusal("ec2-run-scope-conflict", null) });
+      await sweepWorkingMaterials(dependencies.s3, context.runState.carriage);
       const attached = context.configuration.attachedVolume;
       if (context.runState.attachedVolumeOwnership === "run" && context.runState.attachedVolumeId && attached.mode === "create-per-run" && attached.deleteOnRetire) {
         try {

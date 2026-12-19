@@ -5,7 +5,7 @@ const encoder = new TextEncoder();
 export function awsGuestCarriageProgram(configuration: AwsEc2Configuration): Uint8Array {
   const program = `import { createHash } from "node:crypto";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 
@@ -53,6 +53,28 @@ if (statusSequence > 0) {
   if (report.entryExited) process.exit(0);
 }
 
+const materialsRoot = process.env.SDLC_WORKING_MATERIALS_ROOT ?? "/run/sdlc-task";
+function takeMaterials() {
+  try {
+    const found = execFileSync(aws, [
+      "s3api", "list-objects-v2", "--bucket", delivery.carriage.bucket, "--prefix", objectKey("working-materials/"), "--output", "json",
+    ], { encoding: "utf8" });
+    const { Contents: materials = [] } = found.trim() ? JSON.parse(found) : {};
+    if (materials.length !== 1) return;
+    mkdirSync(materialsRoot, { mode: 0o700, recursive: true });
+    chmodSync(materialsRoot, 0o700);
+    const staging = join(materialsRoot, ".working-materials." + process.pid);
+    const fetched = spawnSync(aws, ["s3api", "get-object", "--bucket", delivery.carriage.bucket, "--key", materials[0].Key, staging], { stdio: "ignore" });
+    if (fetched.error || fetched.status !== 0) return;
+    chmodSync(staging, 0o600);
+    renameSync(staging, join(materialsRoot, "working-materials.json"));
+    spawnSync(aws, ["s3api", "delete-object", "--bucket", delivery.carriage.bucket, "--key", materials[0].Key], { stdio: "ignore" });
+  } catch {
+    process.stderr.write("working-materials-deferred\\n");
+  }
+}
+takeMaterials();
+
 mkdirSync(contentRoot, { mode: 0o700, recursive: true });
 execFileSync(tar, ["-xzf", archive, "-C", contentRoot, "--no-same-owner"]);
 const commands = new Map();
@@ -82,6 +104,7 @@ send({
 });
 const poll = setInterval(() => {
   if (child.exitCode !== null || child.signalCode !== null) return;
+  takeMaterials();
   try {
     const next = commandSequence + 1;
     const result = spawnSync(aws, ["s3api", "get-object", "--bucket", delivery.carriage.bucket, "--key", objectKey("commands/" + numberedKey(next)), commandFile], { stdio: "ignore" });

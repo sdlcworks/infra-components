@@ -214,7 +214,7 @@ export function awsConfigurationDigest(configuration: unknown): string {
   return sha256(canonical(configuration));
 }
 
-function associationMetadata(association: AwsObjectAssociation) {
+export function associationMetadata(association: AwsObjectAssociation) {
   return {
     "run-digest": association.runDigest,
     "configuration-digest": association.configurationDigest,

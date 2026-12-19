@@ -2,8 +2,69 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { taskProviderRefusal, type JSONValue, type TaskDefinitionRuntime } from "@sdlcworks/components/task";
-import { awsDeliveryDocument, sha256, type AwsObjectAssociation } from "./aws-common";
+import { DeleteObjectCommand, ListObjectsV2Command, PutObjectCommand } from "@aws-sdk/client-s3";
+import {
+  taskProviderRefusal,
+  type JSONValue,
+  type TaskCognitionFacet,
+  type TaskDefinitionRuntime,
+  type TaskMachineSession,
+} from "@sdlcworks/components/task";
+import {
+  associationMetadata,
+  awsDeliveryDocument,
+  classifyAwsError,
+  sha256,
+  type AwsObjectAssociation,
+  type AwsObjectLocation,
+  type S3Sender,
+} from "./aws-common";
+
+const WORKING_MATERIALS = "working-materials/";
+
+export async function putWorkingMaterials(
+  s3: S3Sender,
+  location: AwsObjectLocation,
+  association: AwsObjectAssociation,
+  act: { actIdentity: string; cognitionFacet: TaskCognitionFacet | null; machineSession: TaskMachineSession | null },
+): Promise<void> {
+  const own = `${location.runPrefix}/${WORKING_MATERIALS}${sha256(act.actIdentity)}.json`;
+  const materials = new TextEncoder().encode(JSON.stringify({ version: 1, actIdentity: act.actIdentity, cognitionFacet: act.cognitionFacet, machineSession: act.machineSession }));
+  if (materials.byteLength > location.maximumObjectBytes)
+    throw taskProviderRefusal("aws-object-too-large", { bytes: materials.byteLength, maximumObjectBytes: location.maximumObjectBytes });
+  try {
+    await s3.send(new PutObjectCommand({ Bucket: location.bucket, Key: own, Body: materials, Metadata: associationMetadata(association) }));
+  } catch (error) {
+    throw classifyAwsError("PutObject", "mutation", error);
+  }
+  await sweepWorkingMaterials(s3, location, own);
+}
+
+export async function sweepWorkingMaterials(
+  s3: S3Sender,
+  location: Pick<AwsObjectLocation, "bucket" | "runPrefix">,
+  keep: string | null = null,
+): Promise<void> {
+  const prefix = `${location.runPrefix}/${WORKING_MATERIALS}`;
+  let token: string | undefined;
+  do {
+    let listed: any;
+    try {
+      listed = await s3.send(new ListObjectsV2Command({ Bucket: location.bucket, Prefix: prefix, ContinuationToken: token }));
+    } catch (error) {
+      throw classifyAwsError("ListObjectsV2", "read", error);
+    }
+    for (const { Key } of listed.Contents ?? []) {
+      if (!Key || Key === keep) continue;
+      try {
+        await s3.send(new DeleteObjectCommand({ Bucket: location.bucket, Key }));
+      } catch (error) {
+        throw classifyAwsError("DeleteObject", "mutation", error);
+      }
+    }
+    token = listed.IsTruncated ? listed.NextContinuationToken : undefined;
+  } while (token);
+}
 
 export function packageEc2Program(program: TaskDefinitionRuntime["program"], maximumObjectBytes: number) {
   const files = new Map<string, string>([

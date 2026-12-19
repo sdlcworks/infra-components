@@ -97,6 +97,7 @@ function world(state: "stopped" | "running", counter: number) {
     actIdentity, runId, allocationState: null, runState,
     environmentStatus: { version: 1, lastSequence: 0, entryExited: false, commandAcknowledgements: [] },
     configuration: {
+      statusCarriage: { bucket: "carriage", prefix: "task-runs", maximumObjectBytes: 1_000_000 },
       lifecycle: {
         pauseMode: "hibernate", pausedRetentionSeconds: 3600, cancelGraceMilliseconds: 1000, providerPollMilliseconds: 100,
         supervisorLane: { mode: "supervisor-lane", ackTimeoutMilliseconds: 1000 },
