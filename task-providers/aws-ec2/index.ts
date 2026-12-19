@@ -3,7 +3,7 @@ import {
   taskProviderRefusal,
   type TaskProviderLifecycleHandler,
 } from "@sdlcworks/components/task";
-import type { AwsCommonDependencies } from "../aws-common";
+import type { AwsCommonDependencies } from "./aws-common";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { createAwsEc2Clients } from "./client";
@@ -70,14 +70,15 @@ export function createAwsEc2Provider(
     admitTask: ({ computeDemand, relationshipConfig, allocationState }) => {
       const demand = AwsEc2ComputeConstraintsSchema.parse(computeDemand);
       const qualified = allocationState.qualifiedConstraints;
-      const attached = relationshipConfig.attachedVolume.mode !== "none";
+      const architecture = demand.arch === "x86-64" ? "x86_64" : "arm64";
       const refused =
-        demand.architecture !== qualified.architecture ||
-        demand.minimumVcpus > qualified.vcpus ||
-        demand.minimumMemoryMiB > qualified.memoryMiB ||
-        demand.minimumWorkspaceGiB > qualified.workspaceGiB ||
-        (demand.attachedVolume === "required" && !attached) ||
-        (demand.attachedVolume === "forbidden" && attached);
+        architecture !== qualified.architecture ||
+        demand.cpu_cores > qualified.vcpus ||
+        demand.memory_mib > qualified.memoryMiB ||
+        demand.disk_gib > qualified.workspaceGiB ||
+        demand.egress !== "open" ||
+        demand.ingress !== "none" ||
+        (demand.recovery === "resumable" && relationshipConfig.lifecycle.pauseMode !== "hibernate");
       return refused
         ? taskProviderRefusal("ec2-compute-demand-not-admitted", null)
         : { kind: "admitted", nativeRuntimeCeiling: { mode: "unbounded" } };
@@ -118,7 +119,7 @@ const invocationHandler = (factory: (dependencies: AwsEc2Dependencies) => Handle
       ),
     )(context);
 
-export default createAwsEc2Provider({} as AwsEc2Dependencies, {
+const provider = createAwsEc2Provider({} as AwsEc2Dependencies, {
   provisionAllocations: invocationHandler(createProvisionAllocations),
   launch: invocationHandler(createLaunch),
   observe: invocationHandler(createObserve),
@@ -127,3 +128,5 @@ export default createAwsEc2Provider({} as AwsEc2Dependencies, {
   cancel: invocationHandler(createCancel),
   retire: invocationHandler(createRetire),
 });
+
+export default provider;

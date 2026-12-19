@@ -1,7 +1,7 @@
 import { EC2Client } from "@aws-sdk/client-ec2";
 import { IAMClient } from "@aws-sdk/client-iam";
 import { S3Client } from "@aws-sdk/client-s3";
-import { awsClientConfig } from "../aws-common";
+import { awsClientConfig } from "./aws-common";
 import type { AwsEc2Configuration, AwsEc2Credentials } from "./schemas";
 
 export function createAwsEc2Clients(

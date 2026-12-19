@@ -4,6 +4,7 @@ import {
   DescribeSecurityGroupsCommand,
   DescribeSubnetsCommand,
   DescribeVolumesCommand,
+  type SecurityGroup,
 } from "@aws-sdk/client-ec2";
 import { GetInstanceProfileCommand } from "@aws-sdk/client-iam";
 import {
@@ -11,8 +12,9 @@ import {
   type TaskEnactmentAccount,
   type TaskRealizationContext,
 } from "@sdlcworks/components/task";
-import { awsConfigurationDigest, awsNativeJSON, classifyAwsError } from "../aws-common";
+import { awsConfigurationDigest, awsNativeJSON, classifyAwsError } from "./aws-common";
 import type { AwsEc2Dependencies } from "./index";
+import { machineClassConfiguration } from "./machine-class";
 import type {
   AwsEc2AllocationState,
   AwsEc2Configuration,
@@ -35,7 +37,10 @@ export function createProvisionAllocations(dependencies: AwsEc2Dependencies) {
       retention: null,
     };
     try {
-      const configuration = context.configuration;
+      const classed = machineClassConfiguration(context.configuration, context.definition.meta.computeConstraints);
+      if (classed.kind === "refusal")
+        return { ...base, outcome: classed.refusal };
+      const configuration = classed.configuration;
       if (!configuration.rootVolume.encrypted)
         return { ...base, outcome: taskProviderRefusal("ec2-hibernation-root-encryption-required", null) };
       const [images, types, subnets, groups, profile] = await Promise.all([
@@ -48,7 +53,7 @@ export function createProvisionAllocations(dependencies: AwsEc2Dependencies) {
       const image = images.Images?.[0];
       const instanceType = types.InstanceTypes?.[0];
       const subnet = subnets.Subnets?.[0];
-      const securityGroups = groups.SecurityGroups ?? [];
+      const securityGroups: SecurityGroup[] = groups.SecurityGroups ?? [];
       if (!image || images.Images?.length !== 1 || image.State !== "available" || image.ImageType !== "machine" || image.VirtualizationType !== "hvm" || image.RootDeviceType !== "ebs" || image.Architecture !== configuration.machine.architecture || image.OwnerId !== configuration.machine.imageOwnerId)
         return { ...base, outcome: taskProviderRefusal("ec2-image-not-qualified", awsNativeJSON(images)) };
       const rootMappings = (image.BlockDeviceMappings ?? []).filter((mapping: any) => mapping.DeviceName === image.RootDeviceName && mapping.Ebs);
@@ -60,8 +65,17 @@ export function createProvisionAllocations(dependencies: AwsEc2Dependencies) {
       const memoryMiB = instanceType.MemoryInfo?.SizeInMiB;
       if (!vcpus || !memoryMiB || !subnet?.VpcId || !subnet.AvailabilityZone)
         return { ...base, outcome: taskProviderRefusal("ec2-allocation-facts-incomplete", null) };
-      if (securityGroups.length !== configuration.machine.securityGroupIds.length || securityGroups.some((group: any) => group.VpcId !== subnet.VpcId))
+      if (securityGroups.length !== configuration.machine.securityGroupIds.length || securityGroups.some((group) => group.VpcId !== subnet.VpcId))
         return { ...base, outcome: taskProviderRefusal("ec2-network-vpc-mismatch", awsNativeJSON(groups)) };
+      const posture = configuration.machine.networkPosture;
+      if (posture.mode === "private-brokered") {
+        const ingress = securityGroups.flatMap((group) => group.IpPermissions ?? []);
+        if (ingress.some((rule) => rule.IpRanges?.length || rule.Ipv6Ranges?.length || rule.PrefixListIds?.length))
+          return { ...base, outcome: taskProviderRefusal("ec2-network-public-ingress-present", awsNativeJSON(groups)) };
+        const permitted = new Set(posture.permittedIngressSecurityGroupIds);
+        if (ingress.some((rule) => rule.UserIdGroupPairs?.some(({ GroupId }) => GroupId === undefined || !permitted.has(GroupId))))
+          return { ...base, outcome: taskProviderRefusal("ec2-network-ingress-group-not-permitted", awsNativeJSON(groups)) };
+      }
       if (profile.InstanceProfile?.Arn !== configuration.machine.instanceProfileArn)
         return { ...base, outcome: taskProviderRefusal("ec2-instance-profile-mismatch", awsNativeJSON(profile)) };
       const burstCreditsSupported = instanceType.BurstablePerformanceSupported === true;
@@ -83,7 +97,7 @@ export function createProvisionAllocations(dependencies: AwsEc2Dependencies) {
       }
       const allocationState: AwsEc2AllocationState = {
         version: 1,
-        configurationDigest: awsConfigurationDigest(configuration),
+        configurationDigest: awsConfigurationDigest(context.configuration),
         image: { id: image.ImageId!, ownerId: image.OwnerId!, rootDeviceName: image.RootDeviceName!, architecture: configuration.machine.architecture },
         instanceType: { name: configuration.machine.instanceType, vcpus, memoryMiB, hibernationSupported: true, burstCreditsSupported },
         network: { subnetId: subnet.SubnetId!, vpcId: subnet.VpcId, availabilityZone: subnet.AvailabilityZone, securityGroupIds: configuration.machine.securityGroupIds, securityGroupVpcId: subnet.VpcId },
