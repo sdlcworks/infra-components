@@ -318,3 +318,46 @@ test("retiring the run sweeps every act's working materials", async () => {
   assert.equal(account.outcome.kind, "witnessed");
   assert.deepEqual([...w.objects.keys()].filter((key) => key.startsWith(materialsPrefix)), []);
 });
+
+async function launchSettling(unmappedDescriptions: number) {
+  const world = bucket();
+  let described = 0;
+  let tags: Array<{ Key: string; Value: string }> = [];
+  const ec2 = {
+    async send(command: any) {
+      const name = command.constructor.name;
+      world.calls.push(`ec2:${name}`);
+      if (name === "RunInstancesCommand") {
+        tags = command.input.TagSpecifications[0].Tags;
+        return { Instances: [{ InstanceId: "i-settling" }] };
+      }
+      if (name !== "DescribeInstancesCommand") throw new Error("unexpected ec2 " + name);
+      described += 1;
+      return {
+        Reservations: [{ Instances: [{
+          InstanceId: "i-settling", ImageId: "ami-test-invalid", InstanceType: "m6i.large", SubnetId: "subnet-test-invalid",
+          IamInstanceProfile: { Arn: "arn:test:invalid:instance-profile/machine" }, HibernationOptions: { Configured: true },
+          State: { Name: "pending" }, Tags: tags,
+          BlockDeviceMappings: described > unmappedDescriptions ? [{ DeviceName: "/dev/xvda", Ebs: { VolumeId: "vol-settled" } }] : [],
+        }] }],
+      };
+    },
+  };
+  const account = await createLaunch({ ec2, iam: { send: async () => ({}) }, s3: world.s3, now: () => new Date(), sleep: async () => {} } as any)(launchContext({ cognitionFacet: null, machineSession }));
+  return { ...world, account };
+}
+
+test("launch witnesses the instance once its root volume is mapped rather than losing the answer", async () => {
+  const { account, objects, calls } = await launchSettling(3);
+  assert.deepEqual(account.outcome, { kind: "witnessed" });
+  assert.equal(account.runState.instanceId, "i-settling");
+  assert.equal(account.runState.rootVolumeId, "vol-settled");
+  assert.ok(objects.has(`${runPrefix}/launch-ready.json`));
+  assert.equal(calls.filter((call) => call === "ec2:RunInstancesCommand").length, 1);
+});
+
+test("launch loses the answer when the root volume never maps", async () => {
+  const { account, objects } = await launchSettling(Number.POSITIVE_INFINITY);
+  assert.equal(account.outcome.kind, "lost-answer");
+  assert.ok(!objects.has(`${runPrefix}/launch-ready.json`));
+});
