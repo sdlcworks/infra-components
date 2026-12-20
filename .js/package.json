@@ -40,7 +40,8 @@
     "@sdlcworks/components": "https://github.com/sdlcworks/public-releases/releases/download/components/0.0.94/sdlcworks-components-0.0.94.tgz",
     "@smithy/node-http-handler": "4.9.13",
     "js-yaml": "^4.1.1",
-    "zod": "4.1.13"
+    "zod": "4.1.13",
+    "e2b": "2.68.0"
   },
   "overrides": {
     "@pulumi/pulumi": "3.213.0"
