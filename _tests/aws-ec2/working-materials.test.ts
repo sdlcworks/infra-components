@@ -318,3 +318,59 @@ test("retiring the run sweeps every act's working materials", async () => {
   assert.equal(account.outcome.kind, "witnessed");
   assert.deepEqual([...w.objects.keys()].filter((key) => key.startsWith(materialsPrefix)), []);
 });
+
+async function launchSettling(unmappedDescriptions: number, pollMilliseconds = 100) {
+  const world = bucket();
+  let described = 0;
+  const describedCount = () => described;
+  let tags: Array<{ Key: string; Value: string }> = [];
+  const ec2 = {
+    async send(command: any) {
+      const name = command.constructor.name;
+      world.calls.push(`ec2:${name}`);
+      if (name === "RunInstancesCommand") {
+        tags = command.input.TagSpecifications[0].Tags;
+        return { Instances: [{ InstanceId: "i-settling" }] };
+      }
+      if (name !== "DescribeInstancesCommand") throw new Error("unexpected ec2 " + name);
+      described += 1;
+      return {
+        Reservations: [{ Instances: [{
+          InstanceId: "i-settling", ImageId: "ami-test-invalid", InstanceType: "m6i.large", SubnetId: "subnet-test-invalid",
+          IamInstanceProfile: { Arn: "arn:test:invalid:instance-profile/machine" }, HibernationOptions: { Configured: true },
+          State: { Name: "pending" }, Tags: tags,
+          BlockDeviceMappings: described > unmappedDescriptions ? [{ DeviceName: "/dev/xvda", Ebs: { VolumeId: "vol-settled" } }] : [],
+        }] }],
+      };
+    },
+  };
+  let clock = Date.parse("2026-12-20T00:00:00Z");
+  const slept: number[] = [];
+  const sleep = async (milliseconds: number) => { slept.push(milliseconds); clock += milliseconds; };
+  const context = launchContext({ cognitionFacet: null, machineSession });
+  context.configuration.lifecycle.providerPollMilliseconds = pollMilliseconds;
+  const account = await createLaunch({ ec2, iam: { send: async () => ({}) }, s3: world.s3, now: () => new Date(clock), sleep } as any)(context);
+  return { ...world, account, slept, described: describedCount() };
+}
+
+test("launch witnesses the instance once its root volume is mapped rather than losing the answer", async () => {
+  const { account, objects, calls } = await launchSettling(3);
+  assert.deepEqual(account.outcome, { kind: "witnessed" });
+  assert.equal(account.runState.instanceId, "i-settling");
+  assert.equal(account.runState.rootVolumeId, "vol-settled");
+  assert.ok(objects.has(`${runPrefix}/launch-ready.json`));
+  assert.equal(calls.filter((call) => call === "ec2:RunInstancesCommand").length, 1);
+});
+
+test("launch loses the answer when the root volume never maps within its time bound", async () => {
+  const { account, objects, slept } = await launchSettling(Number.POSITIVE_INFINITY);
+  assert.equal(account.outcome.kind, "lost-answer");
+  assert.ok(!objects.has(`${runPrefix}/launch-ready.json`));
+  assert.equal(slept.reduce((total, milliseconds) => total + milliseconds, 0), 120_000);
+});
+
+test("a slow provider poll cadence never stretches the root volume wait past its time bound", async () => {
+  const { account, slept } = await launchSettling(Number.POSITIVE_INFINITY, 45_000);
+  assert.equal(account.outcome.kind, "lost-answer");
+  assert.deepEqual(slept, [45_000, 45_000, 30_000]);
+});

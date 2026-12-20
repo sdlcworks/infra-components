@@ -31,6 +31,7 @@ import type { AwsEc2Dependencies } from "./index";
 import type { AwsEc2AllocationState, AwsEc2Configuration, AwsEc2Credentials, AwsEc2RunState } from "./schemas";
 
 type Context = TaskRealizationContext<AwsEc2Configuration, AwsEc2Credentials, AwsEc2AllocationState, AwsEc2RunState>;
+const ROOT_VOLUME_SETTLE_MILLISECONDS = 120_000;
 const protectedTagKeys = ["sdlc:run-digest", "sdlc:configuration-digest", "sdlc:archive-sha256", "sdlc:tree-sha256", "sdlc:client-token"];
 
 function ebsShape(volume: AwsEc2Configuration["rootVolume"] | Extract<AwsEc2Configuration["attachedVolume"], { mode: "create-per-run" | "persistent-keyed" }>) {
@@ -256,11 +257,16 @@ export function createLaunch(dependencies: AwsEc2Dependencies) {
       }
       const instanceId = output.Instances?.[0]?.InstanceId;
       if (!instanceId) return { ...base, outcome: taskProviderLostAnswer("RunInstances", null) };
-      const described = await dependencies.ec2.send(new DescribeInstancesCommand({ InstanceIds: [instanceId] }));
-      const instance = described.Reservations?.[0]?.Instances?.[0];
-      if (!exactInstance(instance, input, context.allocationState))
-        return { ...base, providerTestimony: { kind: "witnessed", standing: "conflict", observedAt: dependencies.now().toISOString(), native: awsNativeJSON(described) }, outcome: taskProviderRefusal("ec2-launch-identity-conflict", null) };
-      const rootVolumeId = instance.BlockDeviceMappings?.find((mapping: any) => mapping.DeviceName === context.allocationState!.image.rootDeviceName)?.Ebs?.VolumeId;
+      let rootVolumeId: string | undefined;
+      const settleDeadline = dependencies.now().getTime() + ROOT_VOLUME_SETTLE_MILLISECONDS;
+      for (let attempt = 0; !rootVolumeId && (attempt === 0 || dependencies.now().getTime() < settleDeadline); attempt += 1) {
+        if (attempt > 0) await dependencies.sleep(Math.min(context.configuration.lifecycle.providerPollMilliseconds, Math.max(0, settleDeadline - dependencies.now().getTime())));
+        const described = await dependencies.ec2.send(new DescribeInstancesCommand({ InstanceIds: [instanceId] }));
+        const instance = described.Reservations?.[0]?.Instances?.[0];
+        if (!exactInstance(instance, input, context.allocationState))
+          return { ...base, providerTestimony: { kind: "witnessed", standing: "conflict", observedAt: dependencies.now().toISOString(), native: awsNativeJSON(described) }, outcome: taskProviderRefusal("ec2-launch-identity-conflict", null) };
+        rootVolumeId = instance.BlockDeviceMappings?.find((mapping: any) => mapping.DeviceName === context.allocationState!.image.rootDeviceName)?.Ebs?.VolumeId;
+      }
       if (!rootVolumeId) return { ...base, outcome: taskProviderLostAnswer("DescribeInstances", null) };
       return await settle({ instanceId, clientToken: input.ClientToken!, rootVolumeId });
     } catch (error) {
