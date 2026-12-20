@@ -5,7 +5,7 @@ import {
   type ProviderTestimony,
   type TaskEnactmentAccount,
 } from "@sdlcworks/components/task";
-import type { E2bPort, E2bSandboxFacts } from "./client";
+import { classifyE2bFailure, type E2bPort, type E2bSandboxFacts } from "./client";
 import {
   buildDelivery,
   canonical,
@@ -52,13 +52,9 @@ function account(context: E2bContext, additions: Partial<Account>): Account {
 
 function failed(context: E2bContext, operation: string, error: unknown): Account {
   if (isOutcome(error)) return account(context, { outcome: error });
-  const name = String((error as { name?: unknown })?.name ?? "");
-  if (name === "AuthenticationError") return account(context, { outcome: taskProviderRefusal("e2b-credential-refused", null) });
-  if (name === "RateLimitError") return account(context, { outcome: taskProviderRefusal("e2b-rate-limited", null) });
-  if (name === "NotEnoughSpaceError") return account(context, { outcome: taskProviderRefusal("e2b-not-enough-space", null) });
-  if (name === "InvalidArgumentError" || name === "TemplateError")
-    return account(context, { outcome: taskProviderRefusal("e2b-invalid-request", { message: String((error as Error).message ?? "").slice(0, 512) }) });
-  return account(context, { outcome: taskProviderLostAnswer(operation, { name: name || null }) });
+  const failure = classifyE2bFailure(error);
+  if (failure.kind === "refused") return account(context, { outcome: taskProviderRefusal(failure.reason, { operation, ...failure.detail }) });
+  return account(context, { outcome: taskProviderLostAnswer(operation, failure.detail) });
 }
 
 export const nativeFacts = (facts: E2bSandboxFacts | null): JSONValue =>
@@ -80,6 +76,15 @@ function scoped(context: E2bContext, facts: E2bSandboxFacts): boolean {
     facts.templateId === runState.templateId &&
     facts.metadata[RUN_METADATA] === runState.runDigest &&
     facts.metadata[CONFIGURATION_METADATA] === runState.configurationDigest;
+}
+
+async function toleratedStatus(dependencies: E2bDependencies, context: E2bContext, sandboxId: string): Promise<Account["environmentStatus"]> {
+  try {
+    return await readEnvironmentStatus(dependencies.port, context, sandboxId);
+  } catch (error) {
+    if (isOutcome(error)) throw error;
+    return context.environmentStatus;
+  }
 }
 
 async function scopedFacts(dependencies: E2bDependencies, context: E2bContext): Promise<{ kind: "found"; facts: E2bSandboxFacts } | { kind: "missing" } | { kind: "conflict"; facts: E2bSandboxFacts }> {
@@ -107,7 +112,7 @@ export function createLaunch(dependencies: E2bDependencies) {
           idempotencyKey: runDigest,
           metadata,
           timeoutMs,
-          onTimeout: context.configuration.sandbox.onTimeout,
+          pausedRetentionMs: context.configuration.lifecycle.pausedRetentionSeconds * 1000,
         });
       }
       let facts = await dependencies.port.info(sandboxId);
@@ -120,9 +125,9 @@ export function createLaunch(dependencies: E2bDependencies) {
         if (facts?.state !== "running") return account(context, { outcome: taskProviderLostAnswer("ResumeSandbox", { sandboxId }) });
       }
       await placeDelivery(dependencies.port, context, sandboxId, delivery);
-      const materialsActDigest = await placeWorkingMaterials(dependencies.port, context, sandboxId);
-      await startCarriage(dependencies.port, context, sandboxId);
       await dependencies.port.setTimeout(sandboxId, timeoutMs);
+      await startCarriage(dependencies.port, context, sandboxId);
+      const materialsActDigest = await placeWorkingMaterials(dependencies.port, context, sandboxId);
       const runState: E2bRunState = {
         version: 1,
         configurationDigest: allocation.configurationDigest,
@@ -135,7 +140,7 @@ export function createLaunch(dependencies: E2bDependencies) {
         commandSequence: context.runState?.commandSequence ?? 0,
         materialsActDigest,
       };
-      const environmentStatus = await readEnvironmentStatus(dependencies.port, { ...context, runState }, sandboxId);
+      const environmentStatus = await toleratedStatus(dependencies, { ...context, runState }, sandboxId);
       return account(context, { runState, environmentStatus, providerTestimony: witnessed(dependencies, "live", nativeFacts(facts)) });
     } catch (error) {
       return failed(context, "Launch", error);
@@ -212,10 +217,10 @@ export function createResume(dependencies: E2bDependencies) {
       if (found.facts.state === "paused") await dependencies.port.resume(sandboxId, timeoutMs);
       const running = await dependencies.port.info(sandboxId);
       if (running?.state !== "running") return account(context, { outcome: taskProviderLostAnswer("ResumeSandbox", { sandboxId }) });
-      const materialsActDigest = await placeWorkingMaterials(dependencies.port, context, sandboxId);
-      await startCarriage(dependencies.port, context, sandboxId);
       await dependencies.port.setTimeout(sandboxId, timeoutMs);
-      const environmentStatus = await readEnvironmentStatus(dependencies.port, context, sandboxId);
+      await startCarriage(dependencies.port, context, sandboxId);
+      const materialsActDigest = await placeWorkingMaterials(dependencies.port, context, sandboxId);
+      const environmentStatus = await toleratedStatus(dependencies, context, sandboxId);
       return account(context, {
         runState: { ...context.runState, lastProviderState: "running", pauseWitnessedAt: null, materialsActDigest },
         environmentStatus,

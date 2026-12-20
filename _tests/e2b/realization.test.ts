@@ -1,20 +1,25 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, test } from "bun:test";
 import type { E2bPort, E2bSandboxFacts } from "../../task-providers/e2b/client";
 import type { E2bConfiguration } from "../../task-providers/e2b/schemas";
-import { loadLifecycle, loadProvider } from "./load-e2b";
+import * as sdk from "e2b";
+import { loadClient, loadLifecycle, loadProvider, loadSchemas } from "./load-e2b";
 
-const { createCancel, createLaunch, createObserve, createPause, createResume, createRetire, RUN_METADATA } = await loadLifecycle();
+const { createCancel, createLaunch, createObserve, createPause, createProvisionAllocations, createResume, createRetire, RUN_METADATA } = await loadLifecycle();
 const { createE2bProvider } = await loadProvider();
+const { classifyE2bFailure, createE2bPort } = await loadClient();
+const { E2bConfigurationSchema } = await loadSchemas();
 
 const sha256 = (value: string | Uint8Array) => createHash("sha256").update(value).digest("hex");
 const roots: string[] = [];
+const servers: Array<{ stop(force?: boolean): unknown }> = [];
 afterEach(() => {
+  for (const server of servers.splice(0)) server.stop(true);
   for (const root of roots.splice(0)) {
     spawnSync("pkill", ["-f", root]);
     rmSync(root, { recursive: true, force: true });
@@ -69,6 +74,7 @@ function localSandboxes(scratch: string) {
     },
     async write(_sandboxId, files) {
       for (const { path, data } of files) {
+        calls.push(`write:${path}:${existsSync(dirname(path)) ? (statSync(dirname(path)).mode & 0o777).toString(8) : "absent"}`);
         mkdirSync(dirname(path), { recursive: true });
         writeFileSync(path, data);
       }
@@ -241,4 +247,99 @@ test("the realization admits the development machine's compute demand only withi
   assert.deepEqual(admit(demand), { kind: "admitted", nativeRuntimeCeiling: { mode: "unbounded" } });
   for (const refused of [{ cpu_cores: 4 }, { memory_mib: 16_384 }, { disk_gib: 64 }, { arch: "aarch64" }, { ingress: "public-endpoint" }])
     assert.equal((admit({ ...demand, ...refused }) as any).name, "e2b-compute-demand-not-admitted");
+});
+
+function standIn() {
+  const answers = new Map<string, { status: number; body: unknown }>();
+  const requests: Array<{ route: string; body: string }> = [];
+  const server = Bun.serve({
+    port: 0,
+    async fetch(request) {
+      const route = `${request.method} ${new URL(request.url).pathname}`;
+      requests.push({ route, body: await request.text() });
+      const answer = answers.get(route) ?? { status: 599, body: { code: 599, message: "unanswered" } };
+      return Response.json(answer.body, { status: answer.status });
+    },
+  });
+  servers.push(server);
+  return { answers, requests, url: `http://127.0.0.1:${server.port}` };
+}
+
+test("provisioning refuses a missing or rejected template by name and leaves only provider faults unanswered", async () => {
+  const { configuration, dependencies, context } = world();
+  const api = standIn();
+  const route = `GET /v2/templates/${configuration.template.name}`;
+  const provision = createProvisionAllocations({ ...dependencies, port: createE2bPort(configuration, { api_key: "e2b-test-invalid" }, { apiUrl: api.url, retries: 0 }) });
+  const answered = async (status: number, message: string) => {
+    api.answers.set(route, { status, body: { code: status, message } });
+    return (await provision(context("act-provision"))).outcome as any;
+  };
+  const missing = await answered(404, "template not found");
+  assert.equal(missing.kind, "refusal");
+  assert.equal(missing.name, "e2b-template-not-found");
+  for (const status of [400, 403, 422]) {
+    const rejected = await answered(status, "template read rejected");
+    assert.equal(rejected.kind, "refusal");
+    assert.equal(rejected.name, "e2b-request-refused");
+    assert.equal(rejected.detail.status, status);
+    assert.equal(rejected.detail.operation, "ReadTemplate");
+  }
+  assert.equal((await answered(401, "invalid key")).name, "e2b-credential-refused");
+  for (const status of [429, 500, 502, 503]) {
+    const unanswered = await answered(status, "transient");
+    assert.equal(unanswered.kind, "lost-answer");
+    assert.equal(unanswered.operation, "ReadTemplate");
+  }
+  const unreachable = createProvisionAllocations({ ...dependencies, port: createE2bPort(configuration, { api_key: "e2b-test-invalid" }, { apiUrl: "http://127.0.0.1:1", retries: 0 }) });
+  assert.equal((await unreachable(context("act-provision"))).outcome.kind, "lost-answer");
+});
+
+test("a sandbox creation the provider rejects is a named final refusal, an unavailable provider is a lost answer, and creation demands pause with retention", async () => {
+  const { dependencies, sandboxes, context, configuration } = world();
+  const api = standIn();
+  const remote = createE2bPort(configuration, { api_key: "e2b-test-invalid" }, { apiUrl: api.url, retries: 0 });
+  const launch = createLaunch({ ...dependencies, port: { ...sandboxes.port, create: remote.create } });
+  api.answers.set("POST /v2/sandboxes", { status: 400, body: { code: 400, message: "Timeout cannot be greater than 1 hours" } });
+  const refused = (await launch(context("act-launch"))).outcome as any;
+  assert.equal(refused.kind, "refusal");
+  assert.equal(refused.name, "e2b-request-refused");
+  assert.equal(refused.detail.status, 400);
+  assert.equal(refused.detail.operation, "Launch");
+  const demand = JSON.parse(api.requests.find((request) => request.route === "POST /v2/sandboxes")!.body);
+  assert.equal(demand.autoPause, true);
+  assert.equal(demand.pausedRetentionSeconds, 86_400);
+  assert.equal(demand.timeout, 3600);
+  api.answers.set("POST /v2/sandboxes", { status: 503, body: { code: 503, message: "no capacity" } });
+  assert.equal((await launch(context("act-launch"))).outcome.kind, "lost-answer");
+  assert.equal(sandboxes.sandboxes.size, 0);
+});
+
+test("failures the SDK raises without a provider answer are classified by kind", () => {
+  assert.equal(JSON.parse(readFileSync(join(dirname(Bun.resolveSync("e2b", import.meta.dir)), "..", "package.json"), "utf8")).version, JSON.parse(readFileSync(join(import.meta.dir, "..", "..", ".js", "package.json"), "utf8")).dependencies.e2b);
+  assert.equal((classifyE2bFailure(new sdk.InvalidArgumentError("bad")) as any).reason, "e2b-invalid-argument");
+  assert.equal((classifyE2bFailure(new sdk.TemplateError("You need to update the template to use the new SDK.")) as any).reason, "e2b-template-incompatible");
+  assert.equal((classifyE2bFailure(new sdk.NotEnoughSpaceError("full")) as any).reason, "e2b-not-enough-space");
+  for (const error of [new sdk.SandboxNotFoundError("gone"), new sdk.TimeoutError("slow"), new sdk.SandboxUnreachableError("unreachable"), new sdk.SandboxError("13: internal"), new TypeError("fetch failed")])
+    assert.equal(classifyE2bFailure(error).kind, "unanswered");
+});
+
+test("launch renews the sandbox before placing working materials last, into a private directory, and an unreadable status keeps the launch", async () => {
+  const { configuration, dependencies, sandboxes, context } = world();
+  const read = sandboxes.port.read;
+  const port = { ...sandboxes.port, read: async (sandboxId: string, path: string) => path.endsWith("/status.json") ? Promise.reject(new Error("socket hang up")) : read(sandboxId, path) };
+  const launched = await createLaunch({ ...dependencies, port })(context("act-launch"));
+  assert.deepEqual(launched.outcome, { kind: "witnessed" });
+  assert.equal(launched.runState!.materialsActDigest, sha256("act-launch"));
+  assert.equal(launched.providerTestimony.kind === "witnessed" && launched.providerTestimony.standing, "live");
+  const staged = sandboxes.calls.findIndex((call) => call.startsWith(`write:${join(configuration.carriage.workingMaterialsRoot, ".working-materials.")}`));
+  assert.ok(staged > sandboxes.calls.findIndex((call) => call.startsWith("timeout:")));
+  assert.ok(sandboxes.calls[staged]!.endsWith(":700"));
+});
+
+test("the configuration admits only a provider pause at a keep-alive within the provider's maximum", () => {
+  const { configuration } = world();
+  assert.ok(E2bConfigurationSchema.safeParse(configuration).success);
+  assert.ok(E2bConfigurationSchema.safeParse({ ...configuration, sandbox: { ...configuration.sandbox, liveTimeoutSeconds: 86_400 } }).success);
+  assert.ok(!E2bConfigurationSchema.safeParse({ ...configuration, sandbox: { ...configuration.sandbox, liveTimeoutSeconds: 86_401 } }).success);
+  assert.ok(!E2bConfigurationSchema.safeParse({ ...configuration, sandbox: { ...configuration.sandbox, onTimeout: "kill" } }).success);
 });

@@ -120,9 +120,9 @@ export async function placeWorkingMaterials(port: E2bPort, context: E2bContext, 
     cognitionFacet: context.cognitionFacet,
     machineSession: context.machineSession,
   }));
+  await run(port, sandboxId, `mkdir -p -m 0700 ${quote(materialsRoot)} && chmod 0700 ${quote(materialsRoot)}`, "e2b-working-materials-placement-failed");
   await port.write(sandboxId, [{ path: staging, data: materials }]);
   await run(port, sandboxId, [
-    `chmod 0700 ${quote(materialsRoot)}`,
     `chmod 0600 ${quote(staging)}`,
     `mv -f ${quote(staging)} ${quote(`${materialsRoot}/working-materials.json`)}`,
     `find ${quote(materialsRoot)} -maxdepth 1 -name '.working-materials.*' -delete`,

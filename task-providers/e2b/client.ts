@@ -1,4 +1,20 @@
-import { CommandExitError, FileNotFoundError, NotFoundError, Sandbox, Template } from "e2b";
+import {
+  AuthenticationError,
+  CommandExitError,
+  FileNotFoundError,
+  GuestUnresponsiveError,
+  InvalidArgumentError,
+  NotEnoughSpaceError,
+  NotFoundError,
+  RateLimitError,
+  Sandbox,
+  SandboxError,
+  ServiceBusyError,
+  Template,
+  TemplateError,
+  TemplateNotFoundError,
+  TimeoutError,
+} from "e2b";
 import type { E2bConfiguration, E2bCredentials } from "./schemas";
 
 export type E2bTemplateFacts = {
@@ -28,7 +44,7 @@ export type E2bCreateDemand = {
   idempotencyKey: string;
   metadata: Record<string, string>;
   timeoutMs: number;
-  onTimeout: "pause" | "kill";
+  pausedRetentionMs: number;
 };
 
 export type E2bExecution = { exitCode: number; stdout: string; stderr: string };
@@ -58,13 +74,38 @@ const facts = (info: any): E2bSandboxFacts => ({
   memoryMB: Number(info.memoryMB),
 });
 
+export type E2bFailure =
+  | { kind: "refused"; reason: string; detail: { name: string | null; status: number | null; message: string } }
+  | { kind: "unanswered"; detail: { name: string | null; status: number | null } };
+
+export function classifyE2bFailure(error: unknown): E2bFailure {
+  const name = error instanceof Error ? error.name : null;
+  const raw = (error as { statusCode?: unknown } | null)?.statusCode;
+  const status = typeof raw === "number" ? raw : null;
+  const refused = (reason: string): E2bFailure =>
+    ({ kind: "refused", reason, detail: { name, status, message: String((error as Error).message ?? "").slice(0, 512) } });
+  if (error instanceof AuthenticationError) return refused("e2b-credential-refused");
+  if (error instanceof RateLimitError || error instanceof ServiceBusyError || error instanceof TimeoutError || error instanceof NotFoundError)
+    return { kind: "unanswered", detail: { name, status } };
+  if (error instanceof InvalidArgumentError) return refused("e2b-invalid-argument");
+  if (error instanceof NotEnoughSpaceError) return refused("e2b-not-enough-space");
+  if (error instanceof GuestUnresponsiveError) return refused("e2b-guest-unresponsive");
+  if (error instanceof SandboxError && status !== null)
+    return status >= 400 && status < 500 ? refused("e2b-request-refused") : { kind: "unanswered", detail: { name, status } };
+  if (error instanceof TemplateError) return refused("e2b-template-incompatible");
+  return { kind: "unanswered", detail: { name, status } };
+}
+
 const ROOT = "root";
 
-export function createE2bPort(configuration: E2bConfiguration, credentials: E2bCredentials): E2bPort {
+export type E2bEndpoint = { apiUrl?: string; retries?: number };
+
+export function createE2bPort(configuration: E2bConfiguration, credentials: E2bCredentials, endpoint: E2bEndpoint = {}): E2bPort {
   const connection = {
     apiKey: credentials.api_key,
     domain: configuration.api.domain,
     requestTimeoutMs: configuration.api.requestTimeoutMilliseconds,
+    ...endpoint,
   };
   const handles = new Map<string, Promise<Sandbox>>();
   const handle = (sandboxId: string) => {
@@ -92,7 +133,7 @@ export function createE2bPort(configuration: E2bConfiguration, credentials: E2bC
           envdVersion: build?.envdVersion ?? null,
         };
       } catch (error) {
-        if (error instanceof NotFoundError) return null;
+        if (error instanceof TemplateNotFoundError) return null;
         throw error;
       }
     },
@@ -103,7 +144,7 @@ export function createE2bPort(configuration: E2bConfiguration, credentials: E2bC
         metadata: demand.metadata,
         timeoutMs: demand.timeoutMs,
         allowInternetAccess: true,
-        lifecycle: { onTimeout: demand.onTimeout },
+        lifecycle: { onTimeout: "pause", pausedRetentionMs: demand.pausedRetentionMs },
       });
       handles.set(sandbox.sandboxId, Promise.resolve(sandbox));
       return sandbox.sandboxId;

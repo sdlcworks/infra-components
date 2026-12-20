@@ -16,3 +16,11 @@ export function loadLifecycle(): Promise<typeof import("../../task-providers/e2b
 export function loadProvider(): Promise<typeof import("../../task-providers/e2b/index")> {
   return realization("index.ts");
 }
+
+export function loadClient(): Promise<typeof import("../../task-providers/e2b/client")> {
+  return realization("client.ts");
+}
+
+export function loadSchemas(): Promise<typeof import("../../task-providers/e2b/schemas")> {
+  return realization("schemas.ts");
+}

@@ -12,8 +12,8 @@ export const E2bConfigurationSchema = z.strictObject({
   }),
   template: z.strictObject({ name: nonempty }),
   sandbox: z.strictObject({
-    liveTimeoutSeconds: positive,
-    onTimeout: z.enum(["pause", "kill"]),
+    liveTimeoutSeconds: positive.max(86_400),
+    onTimeout: z.literal("pause"),
     allowInternetAccess: z.literal(true),
   }),
   lifecycle: z.strictObject({
