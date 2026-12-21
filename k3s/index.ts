@@ -42,6 +42,7 @@ import {
   buildVolumeMounts,
   buildVolumes,
 } from "./workload-volumes";
+import { ProbeSchema, buildProbe } from "./workload-probes";
 
 // ---- Zod Enums for Config Options ----
 
@@ -170,31 +171,6 @@ const NamespaceQuotaSchema = z.object({
   maxMemory: z.string().describe('Hard memory limit, e.g. "8Gi"'),
   maxPods: z.number().int().positive().describe("Hard pod count limit"),
 });
-
-// HTTP probe configuration (health checks / readiness checks).
-const HttpProbeSchema = z.object({
-  type: z.literal("http"),
-  path: z.string().default("/"),
-  port: z.number().default(8080),
-  initialDelaySeconds: z.number().default(10),
-  periodSeconds: z.number().default(10),
-  timeoutSeconds: z.number().default(5),
-  failureThreshold: z.number().default(3),
-});
-
-const TcpProbeSchema = z.object({
-  type: z.literal("tcp"),
-  port: z.number().int(),
-  initialDelaySeconds: z.number().int().default(10),
-  periodSeconds: z.number().int().default(10),
-  timeoutSeconds: z.number().int().default(5),
-  failureThreshold: z.number().int().default(3),
-});
-
-const ProbeSchema = z.discriminatedUnion("type", [
-  HttpProbeSchema,
-  TcpProbeSchema,
-]);
 
 // Kubernetes toleration for node affinity / taints.
 const TolerationSchema = z.object({
@@ -412,6 +388,7 @@ const DeploymentConfigSchema = z.object({
   // Liveness and readiness probes (HTTP or TCP).
   livenessProbe: ProbeSchema.optional(),
   readinessProbe: ProbeSchema.optional(),
+  startupProbe: ProbeSchema.optional(),
 
   // Optional Ingress resource — only created when this is present.
   ingress: IngressConfigSchema.optional(),
@@ -443,6 +420,7 @@ const StatefulSetConfigSchema = z.object({
   // Liveness and readiness probes (HTTP or TCP).
   livenessProbe: ProbeSchema.optional(),
   readinessProbe: ProbeSchema.optional(),
+  startupProbe: ProbeSchema.optional(),
 
   // PVC template settings applied to every pod replica.
   storageSize: z.string().default("10Gi"),
@@ -4701,36 +4679,6 @@ function buildTolerations(
   }));
 }
 
-function buildHttpProbe(
-  probe: z.infer<typeof HttpProbeSchema>,
-): k8s.types.input.core.v1.Probe {
-  return {
-    httpGet: { path: probe.path, port: probe.port },
-    initialDelaySeconds: probe.initialDelaySeconds,
-    periodSeconds: probe.periodSeconds,
-    timeoutSeconds: probe.timeoutSeconds,
-    failureThreshold: probe.failureThreshold,
-  };
-}
-
-function buildTcpProbe(
-  probe: z.infer<typeof TcpProbeSchema>,
-): k8s.types.input.core.v1.Probe {
-  return {
-    tcpSocket: { port: probe.port },
-    initialDelaySeconds: probe.initialDelaySeconds,
-    periodSeconds: probe.periodSeconds,
-    timeoutSeconds: probe.timeoutSeconds,
-    failureThreshold: probe.failureThreshold,
-  };
-}
-
-function buildProbe(
-  probe: z.infer<typeof ProbeSchema>,
-): k8s.types.input.core.v1.Probe {
-  return probe.type === "tcp" ? buildTcpProbe(probe) : buildHttpProbe(probe);
-}
-
 const PLACEHOLDER_IMAGE = "busybox:1.36" as const;
 
 // ---- buildDeployment ----
@@ -4823,6 +4771,9 @@ function buildDeployment({
                   : undefined,
                 readinessProbe: config.readinessProbe
                   ? buildProbe(config.readinessProbe)
+                  : undefined,
+                startupProbe: config.startupProbe
+                  ? buildProbe(config.startupProbe)
                   : undefined,
               },
             ],
@@ -4980,6 +4931,9 @@ function buildStatefulSet({
                   : undefined,
                 readinessProbe: config.readinessProbe
                   ? buildProbe(config.readinessProbe)
+                  : undefined,
+                startupProbe: config.startupProbe
+                  ? buildProbe(config.startupProbe)
                   : undefined,
               },
             ],
