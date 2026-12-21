@@ -1,4 +1,4 @@
-import e2bLocalDeclaration from "../providers/e2b-local";
+import machineLocalDeclaration from "../providers/machine-local";
 
 import { ResidentArtifactMaterialSchema, type ResidentArtifactMaterial } from "@sdlcworks/components";
 import { ManagedEffectInvocationSchema, managedEffectDigest, type ManagedEffectInvocation, type ManagedEffectHistoricalDemand, type ManagedRealizationObservation, type ManagedLaunchMembership, type ManagedEffects, type ManagedMemberEvidence } from "@sdlcworks/components";
@@ -14,7 +14,7 @@ import { z } from "zod";
 import * as pulumi from "@pulumi/pulumi";
 import { DeploymentArtifactType, InfraComponent, defaultAppComponentType } from "@sdlcworks/components";
 
-export const SANDBOX_REALIZATION = "e2b-local";
+export const SANDBOX_REALIZATION = "machine-local";
 export const DEFAULT_INGRESS_DOMAIN = "e2b.app";
 export const BINDING_PROTOCOL = "sdlc-sandbox-binding";
 export const REALIZED_SERVING_ENDPOINTS = "realized_serving_endpoints";
@@ -925,7 +925,7 @@ const component = new InfraComponent({
   outputSchema: z.object({ [REALIZED_SERVING_ENDPOINTS]: RealizedServingEndpointsSchema }),
 });
 
-component.implement(e2bLocalDeclaration, {
+component.implement(machineLocalDeclaration, {
   managedEffects,
   world: "enactor-resident",
   stateSchema: z.object({ ingress_domain: IngressDomainSchema }),

@@ -80,9 +80,9 @@ afterEach(async () => {
 });
 
 describe("sandbox-host declaration", () => {
-  test("registers the e2b-local realization in the enactor-resident world", async () => {
+  test("registers the machine-local realization in the enactor-resident world", async () => {
     const { default: host } = await loadSandboxHost();
-    expect(host.providers["e2b-local"]?.world).toBe("enactor-resident");
+    expect(host.providers["machine-local"]?.world).toBe("enactor-resident");
     const accepted: string[] = host.opts.acceptedArtifactTypes ?? [];
     expect(accepted).toEqual(["file"]);
     const bundle = host.getPortableSchemas();
@@ -99,7 +99,7 @@ describe("sandbox-host realization", () => {
     const component = componentName();
     const port = await freePort();
     const { root, binding } = workspace(component);
-    const outputs = await host.providers["e2b-local"]!.upsertArtifacts!(deployCtx(component, `file://${binding}`, port, "r1"));
+    const outputs = await host.providers["machine-local"]!.upsertArtifacts!(deployCtx(component, `file://${binding}`, port, "r1"));
     expect((outputs as any).realized_serving_endpoints[component]).toEqual({
       release_identity: "r1",
       environment_identity: SANDBOX,
@@ -114,7 +114,7 @@ describe("sandbox-host realization", () => {
     const component = componentName();
     const port = await freePort();
     const { binding } = workspace(component);
-    const deploy = host.providers["e2b-local"]!.upsertArtifacts!;
+    const deploy = host.providers["machine-local"]!.upsertArtifacts!;
     await deploy(deployCtx(component, `file://${binding}`, port, "r1"));
     const first = await custodyPid(component);
     await deploy(deployCtx(component, `file://${binding}`, port, "r1"));
@@ -130,7 +130,7 @@ describe("sandbox-host realization", () => {
     const component = componentName();
     const port = await freePort();
     const { binding } = workspace(component);
-    const deploy = host.providers["e2b-local"]!.upsertArtifacts!;
+    const deploy = host.providers["machine-local"]!.upsertArtifacts!;
     await deploy(deployCtx(component, `file://${binding}`, port, "r1"));
     const leader = await custodyPid(component);
     process.kill(leader, "SIGKILL");
@@ -145,20 +145,20 @@ describe("sandbox-host realization", () => {
     const { default: host } = await loadSandboxHost();
     const component = componentName();
     const { binding } = workspace(component, "another-sandbox");
-    await expect(host.providers["e2b-local"]!.upsertArtifacts!(deployCtx(component, `file://${binding}`, await freePort(), "r1"))).rejects.toThrow("sandbox-host-binding-invalid");
+    await expect(host.providers["machine-local"]!.upsertArtifacts!(deployCtx(component, `file://${binding}`, await freePort(), "r1"))).rejects.toThrow("sandbox-host-binding-invalid");
   });
 
   test("refuses a component without a declared serving port", async () => {
     const { default: host } = await loadSandboxHost();
     const component = componentName();
     const { binding } = workspace(component);
-    await expect(host.providers["e2b-local"]!.upsertArtifacts!(deployCtx(component, `file://${binding}`, undefined, "r1"))).rejects.toThrow("sandbox-host-serving-port-undeclared");
+    await expect(host.providers["machine-local"]!.upsertArtifacts!(deployCtx(component, `file://${binding}`, undefined, "r1"))).rejects.toThrow("sandbox-host-serving-port-undeclared");
   });
 
   test("refuses an artifact this sandbox cannot open", async () => {
     const { default: host } = await loadSandboxHost();
     const component = componentName();
-    await expect(host.providers["e2b-local"]!.upsertArtifacts!(deployCtx(component, "s3://bucket/key.json", await freePort(), "r1"))).rejects.toThrow("sandbox-host-artifact-not-local");
+    await expect(host.providers["machine-local"]!.upsertArtifacts!(deployCtx(component, "s3://bucket/key.json", await freePort(), "r1"))).rejects.toThrow("sandbox-host-artifact-not-local");
   });
 
   test("marks a launch served only once it is witnessed listening, and starts every new launch unserved", async () => {
@@ -166,7 +166,7 @@ describe("sandbox-host realization", () => {
     const component = componentName();
     const port = await freePort();
     const { binding } = workspace(component);
-    const deploy = host.providers["e2b-local"]!.upsertArtifacts!;
+    const deploy = host.providers["machine-local"]!.upsertArtifacts!;
     const served = path.join(PROCESS_CUSTODY_ROOT, component, SERVED_FILE);
     await deploy(deployCtx(component, `file://${binding}`, port, "r1"));
     expect(fs.existsSync(served)).toBe(true);
@@ -178,12 +178,12 @@ describe("sandbox-host realization", () => {
     const { default: host } = await loadSandboxHost();
     const component = componentName();
     const { binding } = workspace(component);
-    await expect(host.providers["e2b-local"]!.upsertArtifacts!(deployCtx(component, `file://${binding}`, await freePort(), "r1", "echo never-listens; exit 3"))).rejects.toThrow("sandbox-host-startup-failed");
+    await expect(host.providers["machine-local"]!.upsertArtifacts!(deployCtx(component, `file://${binding}`, await freePort(), "r1", "echo never-listens; exit 3"))).rejects.toThrow("sandbox-host-startup-failed");
   }, SLOW);
 
   test("refuses to converge outside a sandbox", async () => {
     const { default: host } = await loadSandboxHost();
     delete process.env.E2B_SANDBOX_ID;
-    await expect(host.providers["e2b-local"]!.pulumi({ inputs: { ingress_domain: "e2b.app" }, state: {} } as any)).rejects.toThrow("sandbox-host-world-not-sandbox");
+    await expect(host.providers["machine-local"]!.pulumi({ inputs: { ingress_domain: "e2b.app" }, state: {} } as any)).rejects.toThrow("sandbox-host-world-not-sandbox");
   });
 });

@@ -3,12 +3,12 @@ import type { ProviderCapabilityMap } from "@sdlcworks/providers";
 import { z } from "zod";
 
 const schema = z.object({}).passthrough();
-export type E2bLocalWorld = z.infer<typeof schema>;
+export type MachineLocalWorld = z.infer<typeof schema>;
 
-const capabilities = {} satisfies ProviderCapabilityMap<E2bLocalWorld>;
+const capabilities = {} satisfies ProviderCapabilityMap<MachineLocalWorld>;
 
-export default defineProvider<"e2b-local", typeof schema, E2bLocalWorld, typeof capabilities>({
-  label: "e2b-local",
+export default defineProvider<"machine-local", typeof schema, MachineLocalWorld, typeof capabilities>({
+  label: "machine-local",
   credentialRequirement: { schema, elements: {} },
   initialize: async (material) => {
     const parsed = schema.safeParse(material);

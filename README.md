@@ -33,7 +33,7 @@ Users reference this repo as an infra source in their SDLC project configuration
 | `cloudjob/` | GCP Cloud Run Job |
 | `cloud-sql/` | GCP Cloud SQL Postgres or MySQL with per-instance size, storage, high availability, connector-only, private or allow-listed networking, backups, maintenance, Query Insights, flags, read replicas and deletion protection; each app gets its own database, user and generated password |
 | `cloudflare-d1/` | Cloudflare D1 database |
-| `sandbox-host/` | e2b sandbox serving host: runs released workspace processes inside the developer's sandbox and records their public endpoints |
+| `sandbox-host/` | machine-local serving host: runs released workspace processes on the developer's machine and records their public endpoints |
 
 ### Artifact Registries
 
