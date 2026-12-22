@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { readdir, readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { readdir } from "node:fs/promises";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { BETA, brokerFixture, openUpgrade, PAIRING } from "./broker-fixture.ts";
-import { ACCESS_TOKEN, REFRESH_TOKEN } from "./platform-fixture.ts";
+import { BETA, brokerFixture, openUpgrade } from "./broker-fixture.ts";
+import { REFRESH_TOKEN } from "./platform-fixture.ts";
 
 test("the one-time handoff restores a machine-local page after sign-in", async (t) => {
   const broker = await brokerFixture(t);
@@ -103,16 +102,9 @@ test("concurrent requests share one renewal and use the rotated refresh credenti
   assert.equal(broker.platform.forms[2].get("refresh_token"), REFRESH_TOKEN + "-renewed");
 });
 
-test("after admitted traffic, only public registration metadata exists in the state directory", async (t) => {
+test("after admitted traffic, the state directory holds no member credential", async (t) => {
   const broker = await brokerFixture(t);
   const session = await broker.signIn();
   assert.equal((await broker.machine("/", { cookie: session.paired })).status, 200);
-  assert.deepEqual(await readdir(broker.config.stateDir), ["client.json"]);
-  const record = await readFile(join(broker.config.stateDir, "client.json"), "utf8");
-  for (const credential of [
-    ACCESS_TOKEN, REFRESH_TOKEN, PAIRING, session.id, session.ticket, "never-store-this-registration-credential",
-  ]) {
-    assert.ok(!record.includes(credential));
-  }
-  assert.deepEqual(Object.keys(JSON.parse(record)).sort(), ["clientId", "redirectUri", "registeredAt"]);
+  assert.deepEqual(await readdir(broker.config.stateDir), []);
 });

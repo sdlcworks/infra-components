@@ -8,6 +8,7 @@ export function brokerEnv(overrides: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv 
     BROKER_MACHINE_DOMAIN: "machine.example.test",
     PLATFORM_ORIGIN: "http://127.0.0.1:3000",
     BROKER_OAUTH_SCOPE: "platform",
+    BROKER_CLIENT_ID: "sdlc-machine-access-broker",
     BROKER_STATE_DIR: "/tmp/machine-access-broker",
     BROKER_LISTEN_PORT: "8080",
     BROKER_EDGE_CREDENTIAL_FILE: "/run/secrets/edge-credential.json",

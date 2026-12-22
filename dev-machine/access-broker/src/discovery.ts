@@ -7,7 +7,6 @@ export type Discovered = {
   resource: string;
   authorizationEndpoint: string;
   tokenEndpoint: string;
-  registrationEndpoint: string;
 };
 
 export function platformRequest(fetch: typeof globalThis.fetch, url: string, init: RequestInit = {}): Promise<Response> {
@@ -48,7 +47,6 @@ export async function discover(platformOrigin: string, fetch = globalThis.fetch)
       resource,
       authorizationEndpoint: trustedUrl(document.authorization_endpoint, allowLoopback),
       tokenEndpoint: trustedUrl(document.token_endpoint, allowLoopback),
-      registrationEndpoint: trustedUrl(document.registration_endpoint, allowLoopback),
     };
   } catch {
     throw new Error("discovery-incomplete");

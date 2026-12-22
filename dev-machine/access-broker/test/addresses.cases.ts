@@ -29,6 +29,7 @@ test("broker configuration requires every setting and validates origins, ports a
   for (const [key, value] of [...Object.entries(invalid),
     ["BROKER_APEX_ORIGIN", "https:broker.example.test"],
     ["BROKER_CONSOLE_MACHINE_URL", "https://console.example.test/\n{machineName}"],
+    ["BROKER_CLIENT_ID", "sdlc machine broker"],
   ]) {
     assert.throws(() => loadConfig(brokerEnv({ [key]: value })), new ConfigError(key));
   }

@@ -21,7 +21,6 @@ export async function platformFixture(t: TestContext) {
   const stateDir = await mkdtemp(join(tmpdir(), "machine-access-broker-test-"));
   t.after(() => rm(stateDir, { recursive: true, force: true }));
   const requests: string[] = [];
-  const registrations: unknown[] = [];
   const forms: URLSearchParams[] = [];
   const presented: Array<string | undefined> = [];
   const addresses = new Map<string, RunAddressRecord>();
@@ -50,13 +49,6 @@ export async function platformFixture(t: TestContext) {
       res.end(JSON.stringify({
         authorization_endpoint: origin + "/oauth/authorize",
         token_endpoint: new URL(behavior.tokenEndpoint, origin).href,
-        registration_endpoint: origin + "/oauth/register",
-      }));
-    } else if (path === "/oauth/register" && req.method === "POST") {
-      registrations.push(JSON.parse(await readBody(req)));
-      res.writeHead(201).end(JSON.stringify({
-        client_id: `client-${registrations.length}`,
-        registration_access_token: "never-store-this-registration-credential",
       }));
     } else if (path === "/oauth/token" && req.method === "POST") {
       const form = new URLSearchParams(await readBody(req));
@@ -105,7 +97,7 @@ export async function platformFixture(t: TestContext) {
     expires_at: new Date(Date.UTC(2999, 0, 1)).toISOString(), chain_root_id: "chain-1",
   }));
   return {
-    origin, stateDir, credentialFile, requests, registrations, forms, presented, addresses, addressReads, behavior,
+    origin, stateDir, credentialFile, requests, forms, presented, addresses, addressReads, behavior,
   };
 }
 

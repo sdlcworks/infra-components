@@ -1,4 +1,3 @@
-export const BROKER_CLIENT_NAME = "machine-access-broker";
 export const OAUTH_SCOPE_ENV = "BROKER_OAUTH_SCOPE";
 export const PROTECTED_RESOURCE_METADATA_PATH = "/.well-known/oauth-protected-resource";
 export const AUTHORIZATION_SERVER_METADATA_PATH = "/.well-known/oauth-authorization-server";
