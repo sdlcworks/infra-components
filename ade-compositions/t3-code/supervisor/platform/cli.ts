@@ -89,10 +89,10 @@ export class PlatformLane {
     this.#run = run;
   }
 
-  async #act(command: string, body: unknown): Promise<unknown> {
+  async #act(command: string, input: unknown): Promise<unknown> {
     const g = this.#grounding;
     const result = await this.#run(
-      ["flock", g.lockFile, g.cliPath, CLI_DOMAIN, command, "--in", JSON.stringify(body)],
+      ["flock", g.lockFile, g.cliPath, CLI_DOMAIN, command, "--in", JSON.stringify(input)],
       { HOME: g.cliHome, PATH: process.env.PATH ?? "", SDLC_CONFIG_CREDENTIAL_STORE: CREDENTIAL_STORE },
     );
     if (result.code !== 0) throw new PlatformRefused(refusalKind(result.stderr + "\n" + result.stdout));
@@ -111,7 +111,7 @@ export class PlatformLane {
 
   async deliver(sessionRef: string, envelope: SealedPairing, expiresAt: Date): Promise<"delivered" | "already"> {
     try {
-      await this.#act(CLI_COMMANDS.deliver, { session_ref: sessionRef, envelope, expires_at: expiresAt.toISOString() });
+      await this.#act(CLI_COMMANDS.deliver, { body: { session_ref: sessionRef, envelope, expires_at: expiresAt.toISOString() } });
       return "delivered";
     } catch (error) {
       if (error instanceof PlatformRefused && error.kind === "pairing-conflict") return "already";
@@ -120,10 +120,10 @@ export class PlatformLane {
   }
 
   async register(host: string, port: number, coordinateValue: string): Promise<void> {
-    await this.#act(CLI_COMMANDS.register, { private_address: { host, port }, coordinate: coordinateValue });
+    await this.#act(CLI_COMMANDS.register, { body: { private_address: { host, port }, coordinate: coordinateValue } });
   }
 
   async attest(attestation: UsageAttestation): Promise<void> {
-    await this.#act(CLI_COMMANDS.attest, attestation);
+    await this.#act(CLI_COMMANDS.attest, { body: attestation });
   }
 }

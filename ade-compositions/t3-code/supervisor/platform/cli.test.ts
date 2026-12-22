@@ -30,10 +30,11 @@ test("every platform act is serialized through flock", async () => {
     assert.equal(env.HOME, grounding.cliHome);
     assert.equal(env.SDLC_CONFIG_CREDENTIAL_STORE, "file");
   }
-  assert.equal(calls[0]!.argv[4], "pairing-pending");
-  assert.deepEqual(JSON.parse(calls[1]!.argv[6]!), {
+  assert.deepEqual(calls[0]!.argv.slice(4), ["pairing-pending", "--in", "{}"]);
+  assert.equal(calls[1]!.argv[4], "resident-register");
+  assert.deepEqual(JSON.parse(calls[1]!.argv[6]!), { body: {
     private_address: { host: "10.0.0.5", port: 6768 }, coordinate: "https://b51446d84a88427844e4d568a9f1b7c6.edge.dev0.sdlc.works/",
-  });
+  } });
 });
 
 test("pending parses demands", async () => {
@@ -49,6 +50,17 @@ test("a conflict on deliver is already-delivered", async () => {
   const { lane: subject } = lane(() => ({ code: 1, stdout: "", stderr: "refused: pairing-conflict" }));
   const envelope = { version: 1 as const, commandId: "c".repeat(64), ephemeralPublicKey: "", nonce: "", ciphertext: "", tag: "" };
   assert.equal(await subject.deliver("s".repeat(43), envelope, new Date(0)), "already");
+});
+
+test("deliver and attest carry their declared body", async () => {
+  const { calls, lane: subject } = lane(() => ok({ delivered: true }));
+  const envelope = { version: 1 as const, commandId: "c".repeat(64), ephemeralPublicKey: "k", nonce: "n", ciphertext: "x", tag: "t" };
+  await subject.deliver("s".repeat(43), envelope, new Date(0));
+  const attestation = { witness_id: "b:m:1", observed_at: "2026-12-22T00:00:00.000Z", provider: "openrouter", model: "m", factors: { requests: 1 } };
+  await subject.attest(attestation);
+  assert.deepEqual(calls.map(call => call.argv[4]), ["pairing-deliver", "cognition-usage-attest"]);
+  assert.deepEqual(JSON.parse(calls[0]!.argv[6]!), { body: { session_ref: "s".repeat(43), envelope, expires_at: "1970-01-01T00:00:00.000Z" } });
+  assert.deepEqual(JSON.parse(calls[1]!.argv[6]!), { body: attestation });
 });
 
 test("machine session end is a named refusal", async () => {
