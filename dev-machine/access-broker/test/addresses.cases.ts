@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { EdgeCredential, edgeNameOfHost, PlatformAddressBook } from "../src/addresses.ts";
@@ -163,6 +163,13 @@ test("the edge credential renews unattended and keeps its rotated handle", async
   now += 180_000;
   await restarted.current();
   assert.equal(platform.forms[1].get("refresh_token"), REFRESH_TOKEN + "-renewed");
+  await writeFile(config.edgeCredentialFile, JSON.stringify({
+    refresh_token: "edge-fresh-chain", client_id: EDGE_CLIENT_ID, chain_root_id: "chain-2",
+  }));
+  now += 180_000;
+  const reseeded = await EdgeCredential.load(config.edgeCredentialFile, config.stateDir, discovered, undefined, () => now);
+  await reseeded.current();
+  assert.equal(platform.forms[2].get("refresh_token"), "edge-fresh-chain");
 });
 
 test("a lapsed edge credential makes routing a named 503, never a cached forward", async (t) => {

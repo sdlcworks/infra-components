@@ -28,7 +28,9 @@ export function edgeNameOfHost(host: string, machineDomain: string): string | nu
   return EDGE_NAME_PATTERN.test(label) ? label : null;
 }
 
-type HeldCredential = { refreshToken: string; clientId: string; accessToken?: string; expiresAt?: number };
+type HeldCredential = {
+  refreshToken: string; clientId: string; chainRootId: string; accessToken?: string; expiresAt?: number;
+};
 
 function text(value: unknown): value is string {
   return typeof value === "string" && value.trim() !== "";
@@ -41,11 +43,11 @@ function parseHeldCredential(content: string): HeldCredential {
   } catch {
     throw new Error("edge-credential-invalid");
   }
-  const { refresh_token, client_id, access_token, expires_at } = value ?? {};
-  if (!text(refresh_token) || !text(client_id)) throw new Error("edge-credential-invalid");
+  const { refresh_token, client_id, chain_root_id, access_token, expires_at } = value ?? {};
+  if (!text(refresh_token) || !text(client_id) || !text(chain_root_id)) throw new Error("edge-credential-invalid");
   const expiresAt = typeof expires_at === "string" ? Date.parse(expires_at) : NaN;
   return {
-    refreshToken: refresh_token, clientId: client_id,
+    refreshToken: refresh_token, clientId: client_id, chainRootId: chain_root_id,
     ...(text(access_token) && Number.isFinite(expiresAt) ? { accessToken: access_token, expiresAt } : {}),
   };
 }
@@ -85,9 +87,13 @@ export class EdgeCredential {
     fetch = globalThis.fetch, now: () => number = Date.now,
   ): Promise<EdgeCredential> {
     const statePath = join(stateDir, EDGE_CREDENTIAL_STATE_FILE);
-    const content = await readOptional(statePath) ?? await readOptional(mountedFile);
-    if (content === undefined) throw new Error("edge-credential-required");
-    return new EdgeCredential(parseHeldCredential(content), statePath, stateDir, discovered, fetch, now);
+    const seed = await readOptional(mountedFile);
+    if (seed === undefined) throw new Error("edge-credential-required");
+    const issued = parseHeldCredential(seed);
+    const kept = await readOptional(statePath);
+    const continued = kept === undefined ? undefined : parseHeldCredential(kept);
+    const held = continued?.chainRootId === issued.chainRootId ? continued : issued;
+    return new EdgeCredential(held, statePath, stateDir, discovered, fetch, now);
   }
 
   current(): Promise<string> {
@@ -106,7 +112,7 @@ export class EdgeCredential {
       clientId: this.held.clientId, refreshToken: this.held.refreshToken,
     }, this.fetch);
     const expiresAt = requestedAt + tokens.expiresIn * 1000;
-    this.held = { clientId: this.held.clientId, refreshToken: tokens.refreshToken, accessToken: tokens.accessToken, expiresAt };
+    this.held = { ...this.held, refreshToken: tokens.refreshToken, accessToken: tokens.accessToken, expiresAt };
     await this.persist();
     return tokens.accessToken;
   }
@@ -114,7 +120,7 @@ export class EdgeCredential {
   private async persist(): Promise<void> {
     const temporary = join(this.stateDir, `.edge-credential-${randomToken(12)}.json`);
     const record = {
-      refresh_token: this.held.refreshToken, client_id: this.held.clientId,
+      refresh_token: this.held.refreshToken, client_id: this.held.clientId, chain_root_id: this.held.chainRootId,
       access_token: this.held.accessToken, expires_at: new Date(this.held.expiresAt!).toISOString(),
     };
     try {
