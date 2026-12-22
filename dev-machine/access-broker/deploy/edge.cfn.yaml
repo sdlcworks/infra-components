@@ -1,0 +1,284 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: machine-access-broker edge inside the dev-machines VPC
+
+Parameters:
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+  VpcCidr:
+    Type: String
+  PublicSubnetIds:
+    Type: List<AWS::EC2::Subnet::Id>
+  BrokerSecurityGroupId:
+    Type: AWS::EC2::SecurityGroup::Id
+  EdgeHost:
+    Type: String
+  CertificateArn:
+    Type: String
+  ImageUri:
+    Type: String
+  PlatformOrigin:
+    Type: String
+  ConsoleMachineUrl:
+    Type: String
+  ClientId:
+    Type: String
+    Default: sdlc-machine-access-broker
+  OAuthScope:
+    Type: String
+    Default: platform
+  EdgeCredentialSecretArn:
+    Type: String
+  SeedImageUri:
+    Type: String
+    Default: public.ecr.aws/docker/library/busybox:1.37
+
+Resources:
+  Logs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /ecs/${AWS::StackName}
+      RetentionInDays: 30
+
+  Cluster:
+    Type: AWS::ECS::Cluster
+    Properties:
+      ClusterName: !Ref AWS::StackName
+
+  ExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ecs-tasks.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy
+      Policies:
+        - PolicyName: edge-credential-seed
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref EdgeCredentialSecretArn
+
+  TaskRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ecs-tasks.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: broker-state
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - elasticfilesystem:ClientMount
+                  - elasticfilesystem:ClientWrite
+                Resource: !GetAtt StateFileSystem.Arn
+                Condition:
+                  StringEquals:
+                    elasticfilesystem:AccessPointArn: !GetAtt StateAccessPoint.Arn
+
+  FrontSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: machine edge public front
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0 }
+        - { IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIpv6: "::/0" }
+        - { IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: 0.0.0.0/0 }
+        - { IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIpv6: "::/0" }
+
+  BrokerFromFront:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref BrokerSecurityGroupId
+      IpProtocol: tcp
+      FromPort: 8080
+      ToPort: 8080
+      SourceSecurityGroupId: !Ref FrontSecurityGroup
+
+  StateSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: machine edge state volume
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 2049, ToPort: 2049, SourceSecurityGroupId: !Ref BrokerSecurityGroupId }
+
+  StateFileSystem:
+    Type: AWS::EFS::FileSystem
+    Properties:
+      Encrypted: true
+      FileSystemTags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-state" }
+
+  StateMountA:
+    Type: AWS::EFS::MountTarget
+    Properties:
+      FileSystemId: !Ref StateFileSystem
+      SubnetId: !Select [0, !Ref PublicSubnetIds]
+      SecurityGroups: [!Ref StateSecurityGroup]
+
+  StateMountB:
+    Type: AWS::EFS::MountTarget
+    Properties:
+      FileSystemId: !Ref StateFileSystem
+      SubnetId: !Select [1, !Ref PublicSubnetIds]
+      SecurityGroups: [!Ref StateSecurityGroup]
+
+  StateMountC:
+    Type: AWS::EFS::MountTarget
+    Properties:
+      FileSystemId: !Ref StateFileSystem
+      SubnetId: !Select [2, !Ref PublicSubnetIds]
+      SecurityGroups: [!Ref StateSecurityGroup]
+
+  StateAccessPoint:
+    Type: AWS::EFS::AccessPoint
+    Properties:
+      FileSystemId: !Ref StateFileSystem
+      PosixUser: { Uid: "1000", Gid: "1000" }
+      RootDirectory:
+        Path: /broker
+        CreationInfo: { OwnerUid: "1000", OwnerGid: "1000", Permissions: "0700" }
+
+  TaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: !Ref AWS::StackName
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
+      Cpu: "256"
+      Memory: "512"
+      ExecutionRoleArn: !GetAtt ExecutionRole.Arn
+      TaskRoleArn: !GetAtt TaskRole.Arn
+      Volumes:
+        - Name: state
+          EFSVolumeConfiguration:
+            FilesystemId: !Ref StateFileSystem
+            TransitEncryption: ENABLED
+            AuthorizationConfig:
+              AccessPointId: !Ref StateAccessPoint
+              IAM: ENABLED
+      ContainerDefinitions:
+        - Name: seed
+          Image: !Ref SeedImageUri
+          Essential: false
+          User: "1000:1000"
+          EntryPoint: [sh, -c]
+          Command: ['printf %s "$EDGE_CREDENTIAL" > /var/lib/broker/seed-credential.json && chmod 600 /var/lib/broker/seed-credential.json']
+          Secrets:
+            - { Name: EDGE_CREDENTIAL, ValueFrom: !Ref EdgeCredentialSecretArn }
+          MountPoints:
+            - { SourceVolume: state, ContainerPath: /var/lib/broker }
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref Logs
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: seed
+        - Name: broker
+          Image: !Ref ImageUri
+          Essential: true
+          DependsOn:
+            - { ContainerName: seed, Condition: SUCCESS }
+          PortMappings:
+            - { ContainerPort: 8080, Protocol: tcp }
+          MountPoints:
+            - { SourceVolume: state, ContainerPath: /var/lib/broker }
+          Environment:
+            - { Name: BROKER_LISTEN_PORT, Value: "8080" }
+            - { Name: BROKER_APEX_ORIGIN, Value: !Sub "https://${EdgeHost}" }
+            - { Name: BROKER_MACHINE_DOMAIN, Value: !Ref EdgeHost }
+            - { Name: PLATFORM_ORIGIN, Value: !Ref PlatformOrigin }
+            - { Name: BROKER_OAUTH_SCOPE, Value: !Ref OAuthScope }
+            - { Name: BROKER_CLIENT_ID, Value: !Ref ClientId }
+            - { Name: BROKER_TRUSTED_FRONT_CIDRS, Value: !Ref VpcCidr }
+            - { Name: BROKER_STATE_DIR, Value: /var/lib/broker }
+            - { Name: BROKER_CONSOLE_MACHINE_URL, Value: !Ref ConsoleMachineUrl }
+            - { Name: BROKER_EDGE_CREDENTIAL_FILE, Value: /var/lib/broker/seed-credential.json }
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref Logs
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: broker
+
+  Front:
+    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    Properties:
+      Type: application
+      Scheme: internet-facing
+      Subnets: !Ref PublicSubnetIds
+      SecurityGroups: [!Ref FrontSecurityGroup]
+      LoadBalancerAttributes:
+        - { Key: idle_timeout.timeout_seconds, Value: "3600" }
+        - { Key: routing.http.drop_invalid_header_fields.enabled, Value: "true" }
+
+  BrokerTargets:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      VpcId: !Ref VpcId
+      TargetType: ip
+      Protocol: HTTP
+      Port: 8080
+      HealthCheckProtocol: HTTP
+      HealthCheckPath: /.well-known/oauth-protected-resource
+      Matcher: { HttpCode: "200-404" }
+      TargetGroupAttributes:
+        - { Key: deregistration_delay.timeout_seconds, Value: "30" }
+
+  SecureListener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref Front
+      Protocol: HTTPS
+      Port: 443
+      SslPolicy: ELBSecurityPolicy-TLS13-1-2-2021-06
+      Certificates: [{ CertificateArn: !Ref CertificateArn }]
+      DefaultActions:
+        - { Type: forward, TargetGroupArn: !Ref BrokerTargets }
+
+  PlainListener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref Front
+      Protocol: HTTP
+      Port: 80
+      DefaultActions:
+        - Type: redirect
+          RedirectConfig: { Protocol: HTTPS, Port: "443", StatusCode: HTTP_301 }
+
+  Service:
+    Type: AWS::ECS::Service
+    DependsOn: [SecureListener, StateMountA, StateMountB, StateMountC, BrokerFromFront]
+    Properties:
+      Cluster: !Ref Cluster
+      ServiceName: machine-access-broker
+      LaunchType: FARGATE
+      DesiredCount: 1
+      DeploymentConfiguration: { MinimumHealthyPercent: 0, MaximumPercent: 100 }
+      TaskDefinition: !Ref TaskDefinition
+      NetworkConfiguration:
+        AwsvpcConfiguration:
+          AssignPublicIp: ENABLED
+          Subnets: !Ref PublicSubnetIds
+          SecurityGroups: [!Ref BrokerSecurityGroupId]
+      LoadBalancers:
+        - { ContainerName: broker, ContainerPort: 8080, TargetGroupArn: !Ref BrokerTargets }
+
+Outputs:
+  FrontDnsName:
+    Value: !GetAtt Front.DNSName
+  FrontHostedZoneId:
+    Value: !GetAtt Front.CanonicalHostedZoneID
