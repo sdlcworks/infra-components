@@ -4,15 +4,20 @@ import { createServer, type IncomingHttpHeaders, type OutgoingHttpHeaders } from
 import { createConnection, type Socket } from "node:net";
 import type { TestContext } from "node:test";
 import { loadConfig } from "../src/config.ts";
-import { MachineRegistry, type MachineRegistration } from "../src/machines.ts";
+import { EdgeCredential, PlatformAddressBook } from "../src/addresses.ts";
+import { ADDRESS_TTL_MS } from "../src/constants.ts";
+import { discover } from "../src/discovery.ts";
 import { PlatformOAuth } from "../src/registration.ts";
 import { createPublicServer } from "../src/server.ts";
 import { listen, send } from "./fixtures.ts";
-import { platformEnv, platformFixture, PRINCIPAL } from "./platform-fixture.ts";
+import { platformEnv, platformFixture, PRINCIPAL, type RunAddressRecord } from "./platform-fixture.ts";
 
 export const APEX_HOST = "broker.example.test";
 export const MACHINE_DOMAIN = "machine.example.test";
 export const PAIRING = "fake-ade-pairing-only";
+export const ALPHA = "a".repeat(32);
+export const BETA = "b".repeat(32);
+export const GHOST = "c".repeat(32);
 
 type RecordedRequest = { path: string; headers: IncomingHttpHeaders; rawHeaders: string[] };
 
@@ -21,9 +26,11 @@ export async function brokerFixture(t: TestContext, overrides: NodeJS.ProcessEnv
   const platform = await platformFixture(t);
   const config = loadConfig(platformEnv(platform, overrides));
   const oauth = await PlatformOAuth.start(config);
-  const machines = new MachineRegistry();
+  const credential = await EdgeCredential.load(
+    config.edgeCredentialFile, config.stateDir, await discover(config.platformOrigin), undefined, () => now,
+  );
+  const addresses = new PlatformAddressBook(config.platformOrigin, credential, undefined, () => now);
   const adeRequests: RecordedRequest[] = [];
-  const relayRequests: RecordedRequest[] = [];
   const upgrades: RecordedRequest[] = [];
   const machineSockets = new Set<Socket>();
   let adeConnections = 0;
@@ -53,22 +60,27 @@ export async function brokerFixture(t: TestContext, overrides: NodeJS.ProcessEnv
     connection.pipe(connection);
   });
   const adePort = await listen(t, ade);
-  const relayPort = await listen(t, createServer((req, res) => {
-    relayRequests.push({ path: req.url!, headers: req.headers, rawHeaders: req.rawHeaders });
-    res.end("relay");
-  }));
-  const registration: MachineRegistration = {
-    version: 1, machineName: "alpha", organizationId: "organization-alpha", memberPrincipalId: PRINCIPAL,
-    epoch: "epoch-alpha", standing: "running",
-    private: { host: "127.0.0.1", adePort, relayPort },
+  const run: RunAddressRecord = {
+    edge_name: ALPHA, run_id: "run-alpha", organization_id: "organization-alpha", holder_principal_id: PRINCIPAL,
+    private_address: { host: "127.0.0.1", port: adePort },
   };
-  machines.put(registration);
-  const port = await listen(t, createPublicServer(config, machines, oauth, () => now));
+  platform.addresses.set(ALPHA, run);
+  const port = await listen(t, createPublicServer(config, addresses, oauth, () => now));
+
+  function place(edgeName: string, patch: Partial<RunAddressRecord> = {}) {
+    platform.addresses.set(edgeName, { ...run, edge_name: edgeName, ...patch });
+    now += ADDRESS_TTL_MS;
+  }
+
+  function vacate(edgeName: string) {
+    platform.addresses.delete(edgeName);
+    now += ADDRESS_TTL_MS;
+  }
 
   function machine(path: string, options: {
     machineName?: string; cookie?: string; method?: string; headers?: OutgoingHttpHeaders; body?: string;
   } = {}) {
-    const { machineName = "alpha", cookie, method, headers, body } = options;
+    const { machineName = ALPHA, cookie, method, headers, body } = options;
     return send(port, path, { method, body, headers: {
       host: `${machineName}.${MACHINE_DOMAIN}`, ...(cookie === undefined ? {} : { cookie }), ...headers,
     } });
@@ -78,7 +90,7 @@ export async function brokerFixture(t: TestContext, overrides: NodeJS.ProcessEnv
     return send(port, path, { headers: { host: APEX_HOST } });
   }
 
-  async function begin(machineName = "alpha", path = "/") {
+  async function begin(machineName = ALPHA, path = "/") {
     const start = await machine(path, { machineName });
     assert.equal(start.status, 302);
     const authorize = new URL(start.headers.location!);
@@ -100,7 +112,7 @@ export async function brokerFixture(t: TestContext, overrides: NodeJS.ProcessEnv
     return url;
   }
 
-  async function signIn(machineName = "alpha") {
+  async function signIn(machineName = ALPHA) {
     const url = await handoff(await begin(machineName));
     assert.equal(url.hostname, `${machineName}.${MACHINE_DOMAIN}`);
     const result = await machine(url.pathname + url.search, { machineName });
@@ -118,8 +130,8 @@ export async function brokerFixture(t: TestContext, overrides: NodeJS.ProcessEnv
   }
 
   return {
-    oauth, now: () => now, config, platform, machines, registration, port, machine, apex, begin, callback, handoff, signIn,
-    adeRequests, relayRequests, upgrades, machineSockets, adeConnections: () => adeConnections,
+    oauth, now: () => now, config, platform, addresses, run, adePort, place, vacate, port, machine, apex, begin, callback,
+    handoff, signIn, adeRequests, upgrades, machineSockets, adeConnections: () => adeConnections,
     advance: (seconds: number) => { now += seconds * 1000; },
   };
 }
@@ -136,7 +148,7 @@ export async function openUpgrade(
   socket.on("data", (data: string) => { buffer += data; });
   socket.write([
     `GET ${path} HTTP/1.1`,
-    `Host: alpha.${MACHINE_DOMAIN}`,
+    `Host: ${ALPHA}.${MACHINE_DOMAIN}`,
     "Connection: Upgrade, x-hop-request",
     "Upgrade: websocket",
     "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",

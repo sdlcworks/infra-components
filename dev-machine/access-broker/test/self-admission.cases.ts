@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { brokerFixture, openUpgrade, PAIRING } from "./broker-fixture.ts";
+import { ALPHA, brokerFixture, openUpgrade, PAIRING } from "./broker-fixture.ts";
 
 const CONSOLE = "https://console.example.test";
 const APPLICATION = { cookie: `pairing=${PAIRING}` };
@@ -38,7 +38,7 @@ test("any bearer-carrying request rides its own credential to the machine with t
   assert.equal(garbage.body, "ade-pairing-required");
 });
 
-test("credential-less, malformed-credential, relay and preview requests keep the edge session law", async (t) => {
+test("credential-less, malformed-credential and preview requests keep the edge session law", async (t) => {
   const broker = await brokerFixture(t);
   for (const [path, method] of [
     ["/oauth/token", "GET"], ["/oauth/token?grant=x", "POST"], ["/oauth/token/", "POST"],
@@ -51,12 +51,9 @@ test("credential-less, malformed-credential, relay and preview requests keep the
     const reply = await broker.machine("/api/projects", { ...APPLICATION, method: "POST", headers: { authorization } });
     assert.equal(reply.status, 401, String(authorization));
   }
-  const relay = await broker.machine("/.sdlcworks/callback?code=c", { headers: { authorization: "Bearer ade-access" } });
-  assert.equal(relay.status, 302);
-  const preview = await broker.machine("/", { machineName: "3000-alpha", headers: { authorization: "Bearer ade-access" } });
+  const preview = await broker.machine("/", { machineName: "3000-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", headers: { authorization: "Bearer ade-access" } });
   assert.equal(preview.status, 302);
   assert.equal(broker.adeRequests.length, 0);
-  assert.equal(broker.relayRequests.length, 0);
 });
 
 test("credentialed preflights on any path answer the console origin exactly", async (t) => {
@@ -134,13 +131,15 @@ test("a socket without exactly one ticket keeps the edge session law", { timeout
   assert.equal(broker.adeConnections(), 0);
 });
 
-test("self-admitted paths of a resting or retired machine never reach it", async (t) => {
+test("self-admitted paths of an absent or unreadable run never reach it", async (t) => {
   const broker = await brokerFixture(t);
-  broker.machines.put({ ...broker.registration, standing: "resting" });
-  const resting = await broker.machine("/oauth/token", { method: "POST", headers: { origin: CONSOLE } });
-  assert.equal(resting.status, 503);
-  assert.equal(resting.headers["access-control-allow-origin"], CONSOLE);
-  broker.machines.put({ ...broker.registration, standing: "retired" });
+  broker.platform.behavior.addressStatus = 503;
+  const unavailable = await broker.machine("/oauth/token", { method: "POST", headers: { origin: CONSOLE } });
+  assert.equal(unavailable.status, 503);
+  assert.equal(unavailable.body, "edge-platform-unavailable");
+  assert.equal(unavailable.headers["access-control-allow-origin"], CONSOLE);
+  broker.platform.behavior.addressStatus = 200;
+  broker.vacate(ALPHA);
   assert.equal((await broker.machine("/oauth/token", { method: "POST" })).status, 404);
   assert.equal(broker.adeRequests.length, 0);
 });

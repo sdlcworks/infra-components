@@ -1,5 +1,5 @@
 import { BlockList, isIP } from "node:net";
-import { BEARER_TOKEN_PATTERN, MACHINE_NAME_PATTERN, OAUTH_SCOPE_ENV } from "./constants.ts";
+import { MACHINE_NAME_PATTERN, OAUTH_SCOPE_ENV } from "./constants.ts";
 
 export class ConfigError extends Error {
   constructor(key: string) {
@@ -15,8 +15,7 @@ export type BrokerConfig = {
   oauthScope: string;
   stateDir: string;
   listenPort: number;
-  adminListenPort: number;
-  adminToken: string;
+  edgeCredentialFile: string;
   isTrustedFront: (address: string | undefined) => boolean;
   consoleMachineUrl: string;
   consoleOrigin: string;
@@ -76,10 +75,6 @@ export function loadConfig(env: NodeJS.ProcessEnv): BrokerConfig {
   }
 
   const listenPort = required("BROKER_LISTEN_PORT", port);
-  const adminListenPort = required("BROKER_ADMIN_LISTEN_PORT", (value) => {
-    const parsed = port(value);
-    if (parsed !== listenPort) return parsed;
-  });
   const consoleMachineUrl = required("BROKER_CONSOLE_MACHINE_URL", consoleTemplate);
   const clientId = env.BROKER_CLIENT_ID?.trim()
     ? required("BROKER_CLIENT_ID", (value) => /^[\x21-\x7e]+$/.test(value) ? value : undefined)
@@ -96,8 +91,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): BrokerConfig {
     oauthScope: required(OAUTH_SCOPE_ENV, (value) => /^[\x21\x23-\x5b\x5d-\x7e]+(?: [\x21\x23-\x5b\x5d-\x7e]+)*$/.test(value) ? value : undefined),
     stateDir: required("BROKER_STATE_DIR", (value) => value.includes("\0") ? undefined : value),
     listenPort,
-    adminListenPort,
-    adminToken: required("BROKER_ADMIN_TOKEN", (value) => BEARER_TOKEN_PATTERN.test(value) ? value : undefined),
+    edgeCredentialFile: required("BROKER_EDGE_CREDENTIAL_FILE", (value) => value.includes("\0") ? undefined : value),
     isTrustedFront: required("BROKER_TRUSTED_FRONT_CIDRS", frontTrust),
     consoleMachineUrl,
     consoleOrigin: new URL(consoleMachineUrl.replaceAll("{machineName}", "machine")).origin,

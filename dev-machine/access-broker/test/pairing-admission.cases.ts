@@ -3,7 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import test from "node:test";
 import { ConfigError, loadConfig } from "../src/config.ts";
 import { createPublicServer } from "../src/server.ts";
-import { brokerFixture, MACHINE_DOMAIN } from "./broker-fixture.ts";
+import { ALPHA, BETA, brokerFixture, MACHINE_DOMAIN } from "./broker-fixture.ts";
 import { brokerEnv, listen, send } from "./fixtures.ts";
 
 const CONSOLE = "https://console.example.test";
@@ -62,7 +62,7 @@ test("a cold admission signs in at the platform and returns a single-use code to
   assert.equal(confirmed.status, 200);
   assert.equal(confirmed.headers["access-control-allow-origin"], CONSOLE);
   assert.equal(confirmed.headers["cache-control"], "no-store");
-  assert.deepEqual(JSON.parse(confirmed.body), { machineName: "alpha", principalId: "member-alpha", operation: "pair" });
+  assert.deepEqual(JSON.parse(confirmed.body), { machineName: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", principalId: "member-alpha", operation: "pair" });
   assert.equal((await redeem(broker, { code, intent: nonce })).status, 400);
   assert.equal(broker.adeConnections(), 0);
 });
@@ -79,11 +79,11 @@ test("a warm admission issues its code without a platform round trip", async (t)
 
 test("confirmation is bound to the console origin, the tab's intent, the machine and a live session", async (t) => {
   const broker = await brokerFixture(t);
-  broker.machines.put({ ...broker.registration, machineName: "beta" });
+  broker.place(BETA);
   let current = (await broker.signIn()).cookie;
-  const issue = async (machineName = "alpha") => {
+  const issue = async (machineName = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") => {
     const { nonce, digest } = intent();
-    const cookie = machineName === "alpha" ? current : (await broker.signIn(machineName)).cookie;
+    const cookie = machineName === "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" ? current : (await broker.signIn(machineName)).cookie;
     const reply = await broker.machine(admitPath(digest), { cookie, machineName });
     return { nonce, code: admissionCode(reply.headers.location) };
   };
@@ -98,9 +98,9 @@ test("confirmation is bound to the console origin, the tab's intent, the machine
   assert.equal((await redeem(broker, { code: guessed.code, intent: intent().nonce })).status, 400);
   assert.equal((await redeem(broker, { code: guessed.code, intent: guessed.nonce })).status, 400);
 
-  const beta = await issue("beta");
-  assert.equal((await redeem(broker, { code: beta.code, intent: beta.nonce })).status, 400);
-  assert.equal((await redeem(broker, { code: beta.code, intent: beta.nonce }, { machineName: "beta" })).status, 200);
+  const bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb = await issue("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+  assert.equal((await redeem(broker, { code: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.code, intent: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.nonce })).status, 400);
+  assert.equal((await redeem(broker, { code: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.code, intent: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.nonce }, { machineName: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" })).status, 200);
 
   const malformed = await issue();
   const forms: Array<Record<string, string>> = [{ code: malformed.code }, { code: malformed.code, intent: malformed.nonce, extra: "1" }];
@@ -134,10 +134,10 @@ test("admission refuses the wrong member, revoked admission and malformed intent
   assert.equal(wrong.status, 403);
   assert.equal(wrong.headers.location, undefined);
 
-  broker.machines.put({ ...broker.registration, epoch: 1, admittedPrincipalIds: [broker.registration.memberPrincipalId, "member-other"] });
+  broker.place(ALPHA, { holder_principal_id: "member-other" });
   const admitted = intent();
   const code = admissionCode((await broker.machine(admitPath(admitted.digest), { cookie: other.cookie })).headers.location);
-  broker.machines.put({ ...broker.registration, epoch: 2 });
+  broker.place(ALPHA);
   assert.equal((await redeem(broker, { code, intent: admitted.nonce })).status, 400);
 
   const forms = broker.platform.forms.length;
@@ -161,7 +161,7 @@ test("an unadmitted pairing link restarts at the console and never enters platfo
     for (const method of ["GET", "HEAD"]) {
       const reply = await broker.machine(path, { method });
       assert.equal(reply.status, 302);
-      assert.equal(reply.headers.location, `${CONSOLE}/#machine-pairing=restart&machine=alpha`);
+      assert.equal(reply.headers.location, `${CONSOLE}/#machine-pairing=restart&machine=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`);
     }
   }
   assert.equal(broker.platform.requests.filter((path) => path.startsWith("/oauth/token")).length, 0);
@@ -180,11 +180,11 @@ test("a broker restart between admission and pairing restarts cleanly with a fre
   const before = intent();
   const code = admissionCode((await broker.machine(admitPath(before.digest), { cookie: session.cookie })).headers.location);
 
-  const port = await listen(t, createPublicServer(broker.config, broker.machines, broker.oauth, broker.now));
+  const port = await listen(t, createPublicServer(broker.config, broker.addresses, broker.oauth, broker.now));
   const restarted = (path: string, options: { method?: string; cookie?: string; headers?: Record<string, string>; body?: string } = {}) =>
     send(port, path, {
       method: options.method, body: options.body,
-      headers: { host: `alpha.${MACHINE_DOMAIN}`, ...(options.cookie ? { cookie: options.cookie } : {}), ...options.headers },
+      headers: { host: `aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.${MACHINE_DOMAIN}`, ...(options.cookie ? { cookie: options.cookie } : {}), ...options.headers },
     });
 
   const lost = await restarted("/_broker/admission", {
@@ -194,7 +194,7 @@ test("a broker restart between admission and pairing restarts cleanly with a fre
   assert.equal(lost.status, 400);
   const pair = await restarted("/pair", { cookie: session.cookie });
   assert.equal(pair.status, 302);
-  assert.equal(pair.headers.location, `${CONSOLE}/#machine-pairing=restart&machine=alpha`);
+  assert.equal(pair.headers.location, `${CONSOLE}/#machine-pairing=restart&machine=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`);
 
   const after = intent();
   const cold = await restarted(admitPath(after.digest), { cookie: session.cookie });

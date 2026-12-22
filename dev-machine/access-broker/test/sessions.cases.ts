@@ -4,14 +4,14 @@ import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { brokerFixture, openUpgrade, PAIRING } from "./broker-fixture.ts";
+import { BETA, brokerFixture, openUpgrade, PAIRING } from "./broker-fixture.ts";
 import { ACCESS_TOKEN, REFRESH_TOKEN } from "./platform-fixture.ts";
 
 test("the one-time handoff restores a machine-local page after sign-in", async (t) => {
   const broker = await brokerFixture(t);
   const selected = "/threads/environment-5/thread_9";
   for (const [requested, expected] of [[selected, selected + "#"], ["//other.example/page", "/#"], ["/other?ticket=private", "/#"]]) {
-    const ticket = await broker.handoff(await broker.begin("alpha", requested));
+    const ticket = await broker.handoff(await broker.begin("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", requested));
     const handoff = ticket.pathname + ticket.search;
     const result = await broker.machine(handoff);
     assert.equal(result.status, 302);
@@ -22,12 +22,12 @@ test("the one-time handoff restores a machine-local page after sign-in", async (
 
 test("cookies, handoffs and replacement sessions stay bound to their machine name", async (t) => {
   const broker = await brokerFixture(t);
-  broker.machines.put({ ...broker.registration, machineName: "beta" });
+  broker.place(BETA);
   const first = await broker.signIn();
-  assert.equal((await broker.machine("/", { machineName: "beta", cookie: first.paired })).status, 302);
+  assert.equal((await broker.machine("/", { machineName: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", cookie: first.paired })).status, 302);
   const handoff = await broker.handoff(await broker.begin());
   const path = handoff.pathname + handoff.search;
-  assert.equal((await broker.machine(path, { machineName: "beta" })).status, 400);
+  assert.equal((await broker.machine(path, { machineName: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" })).status, 400);
   assert.equal((await broker.machine(path)).status, 302);
   assert.equal((await broker.machine(path)).status, 400);
   assert.equal((await broker.machine("/", { cookie: first.paired })).status, 302);

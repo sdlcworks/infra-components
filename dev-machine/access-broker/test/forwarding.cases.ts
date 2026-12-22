@@ -4,24 +4,6 @@ import test from "node:test";
 import { brokerFixture, openUpgrade, PAIRING } from "./broker-fixture.ts";
 import { ACCESS_TOKEN, REFRESH_TOKEN } from "./platform-fixture.ts";
 
-test("only the exact admitted callback path reaches the machine relay", async (t) => {
-  const broker = await brokerFixture(t);
-  const callback = "/.sdlcworks/callback?code=cli-code&state=cli-state";
-  assert.equal((await broker.machine(callback)).status, 302);
-  broker.platform.behavior.principal = "member-other";
-  const other = await broker.signIn();
-  assert.equal((await broker.machine(callback, { cookie: other.cookie })).status, 403);
-  assert.equal(broker.relayRequests.length, 0);
-  broker.platform.behavior.principal = broker.registration.memberPrincipalId;
-  const member = await broker.signIn();
-  assert.equal((await broker.machine(callback, { cookie: member.paired })).body, "relay");
-  assert.equal(broker.relayRequests[0].path, callback);
-  for (const path of ["/.sdlcworks/callback/", "/way/../.sdlcworks/callback", "/.sdlcworks/%63allback"]) {
-    assert.equal((await broker.machine(path, { cookie: member.paired })).body, "ade");
-  }
-  assert.equal(broker.relayRequests.length, 1);
-});
-
 test("HTTP forwards request data and application cookies without broker credentials or hop headers", async (t) => {
   const broker = await brokerFixture(t);
   const session = await broker.signIn();

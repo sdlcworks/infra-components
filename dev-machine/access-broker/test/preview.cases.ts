@@ -19,17 +19,17 @@ async function devServer(t: TestContext): Promise<number> {
 test("a port-prefixed host proxies the named port after its own sign-in", async (t) => {
   const broker = await brokerFixture(t);
   const port = await devServer(t);
-  const label = `${port}-alpha`;
+  const label = `${port}-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`;
   const session = await broker.signIn(label);
   const response = await broker.machine("/assets/app.js", { machineName: label, cookie: session.paired });
   assert.equal(response.status, 200);
   assert.equal(response.body, "devserver:/assets/app.js");
 });
 
-test("a preview host never reaches the machine's own ade or relay ports", async (t) => {
+test("a preview host never reaches the machine's own serving port", async (t) => {
   const broker = await brokerFixture(t);
-  for (const port of [broker.registration.private!.adePort, broker.registration.private!.relayPort]) {
-    const label = `${port}-alpha`;
+  for (const port of [broker.adePort]) {
+    const label = `${port}-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`;
     const session = await broker.signIn(label);
     const response = await broker.machine("/", { machineName: label, cookie: session.paired });
     assert.equal(response.status, 404);
@@ -38,7 +38,7 @@ test("a preview host never reaches the machine's own ade or relay ports", async 
 
 test("a preview of an unregistered machine does not exist", async (t) => {
   const broker = await brokerFixture(t);
-  const response = await broker.machine("/", { machineName: "3000-ghost" });
+  const response = await broker.machine("/", { machineName: "3000-cccccccccccccccccccccccccccccccc" });
   assert.equal(response.status, 404);
 });
 
@@ -46,21 +46,8 @@ test("a machine session does not admit the preview host", async (t) => {
   const broker = await brokerFixture(t);
   const port = await devServer(t);
   const session = await broker.signIn();
-  const response = await broker.machine("/", { machineName: `${port}-alpha`, cookie: session.paired });
+  const response = await broker.machine("/", { machineName: `${port}-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`, cookie: session.paired });
   assert.equal(response.status, 302);
-});
-
-test("a registered machine whose name looks port-prefixed keeps its own identity", async (t) => {
-  const broker = await brokerFixture(t);
-  broker.machines.put({
-    ...broker.registration,
-    machineName: "4100-beta",
-    epoch: "epoch-beta",
-  });
-  const session = await broker.signIn("4100-beta");
-  const response = await broker.machine("/", { machineName: "4100-beta", cookie: session.paired });
-  assert.equal(response.status, 200);
-  assert.equal(response.body, "ade");
 });
 
 const CONSOLE = "https://console.example.test";
@@ -84,7 +71,7 @@ function cookieOf(response: { headers: Record<string, unknown> }): string {
 test("the console admits its member to a preview host with the member's platform credential", async (t) => {
   const broker = await brokerFixture(t);
   const port = await devServer(t);
-  const label = `${port}-alpha`;
+  const label = `${port}-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`;
   const preflight = await broker.machine("/_broker/preview", {
     machineName: label, method: "OPTIONS",
     headers: { origin: CONSOLE, "access-control-request-method": "POST", "access-control-request-headers": "authorization" },
@@ -105,7 +92,7 @@ test("the console admits its member to a preview host with the member's platform
 test("a preview admission lasts its window and is extended by the console while open", async (t) => {
   const broker = await brokerFixture(t);
   const port = await devServer(t);
-  const label = `${port}-alpha`;
+  const label = `${port}-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`;
   const cookie = cookieOf(await admitPreview(broker, label));
   broker.advance(600);
   const extended = await admitPreview(broker, label, { cookie });
@@ -120,7 +107,7 @@ test("a preview admission lasts its window and is extended by the console while 
 test("a preview admission is refused without the console, a credential, or the member", async (t) => {
   const broker = await brokerFixture(t);
   const port = await devServer(t);
-  const label = `${port}-alpha`;
+  const label = `${port}-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`;
   assert.equal((await admitPreview(broker, label, { origin: "https://elsewhere.example.test" })).status, 403);
   assert.equal((await admitPreview(broker, label, { token: "" })).status, 401);
   broker.platform.behavior.identityStatus = 401;
@@ -133,7 +120,7 @@ test("a preview admission is refused without the console, a credential, or the m
 test("a preview admission never opens the machine's own address", async (t) => {
   const broker = await brokerFixture(t);
   const port = await devServer(t);
-  const cookie = cookieOf(await admitPreview(broker, `${port}-alpha`));
+  const cookie = cookieOf(await admitPreview(broker, `${port}-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`));
   assert.equal((await broker.machine("/", { cookie })).status, 302);
   assert.notEqual((await broker.machine("/_broker/preview", {
     method: "POST", headers: { origin: CONSOLE, authorization: "Bearer platform-fake-access" },

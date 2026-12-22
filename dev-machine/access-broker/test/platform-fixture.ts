@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,6 +8,14 @@ import { brokerEnv, listen } from "./fixtures.ts";
 export const ACCESS_TOKEN = "platform-fake-access";
 export const REFRESH_TOKEN = "platform-fake-refresh";
 export const PRINCIPAL = "member-alpha";
+export const EDGE_ACCESS_TOKEN = "edge-held-access";
+export const EDGE_REFRESH_TOKEN = "edge-held-refresh";
+export const EDGE_CLIENT_ID = "sdlc-held-identity";
+
+export type RunAddressRecord = {
+  edge_name: string; run_id: string; organization_id: string; holder_principal_id: string;
+  private_address: { host: string; port: number };
+};
 
 export async function platformFixture(t: TestContext) {
   const stateDir = await mkdtemp(join(tmpdir(), "machine-access-broker-test-"));
@@ -16,6 +24,8 @@ export async function platformFixture(t: TestContext) {
   const registrations: unknown[] = [];
   const forms: URLSearchParams[] = [];
   const presented: Array<string | undefined> = [];
+  const addresses = new Map<string, RunAddressRecord>();
+  const addressReads: Array<{ authorization: string | undefined; body: unknown }> = [];
   const behavior = {
     principal: PRINCIPAL,
     organizationId: "organization-alpha" as string | null,
@@ -26,6 +36,8 @@ export async function platformFixture(t: TestContext) {
     tokenEndpoint: "/oauth/token",
     expiresIn: 180,
     refreshDelay: undefined as Promise<void> | undefined,
+    edgeToken: EDGE_ACCESS_TOKEN,
+    addressStatus: 200,
   };
   let origin: string;
   const port = await listen(t, createServer(async (req, res) => {
@@ -61,6 +73,19 @@ export async function platformFixture(t: TestContext) {
           }
         : { error: behavior.oauthError };
       res.writeHead(status).end(JSON.stringify(body));
+    } else if (path === "/devenvironment/run-address/read" && req.method === "POST") {
+      const body = JSON.parse(await readBody(req));
+      addressReads.push({ authorization: req.headers.authorization, body });
+      const record = addresses.get(body?.body?.edge_name);
+      if (req.headers.authorization !== `Bearer ${behavior.edgeToken}`) {
+        res.writeHead(401).end(JSON.stringify({ kind: "run-address-not-edge", message: "not the edge" }));
+      } else if (behavior.addressStatus !== 200) {
+        res.writeHead(behavior.addressStatus).end(JSON.stringify({ kind: "internal", message: "fault" }));
+      } else if (!record) {
+        res.writeHead(404).end(JSON.stringify({ kind: "run-address-absent", message: "absent" }));
+      } else {
+        res.end(JSON.stringify(record));
+      }
     } else if (path === "/me") {
       presented.push(req.headers.authorization);
       res.writeHead(behavior.identityStatus).end(JSON.stringify({
@@ -72,11 +97,25 @@ export async function platformFixture(t: TestContext) {
     }
   }));
   origin = `http://127.0.0.1:${port}`;
-  return { origin, stateDir, requests, registrations, forms, presented, behavior };
+  const mountDir = await mkdtemp(join(tmpdir(), "machine-access-broker-mount-"));
+  t.after(() => rm(mountDir, { recursive: true, force: true }));
+  const credentialFile = join(mountDir, "edge-credential.json");
+  await writeFile(credentialFile, JSON.stringify({
+    refresh_token: EDGE_REFRESH_TOKEN, client_id: EDGE_CLIENT_ID, access_token: EDGE_ACCESS_TOKEN,
+    expires_at: new Date(Date.UTC(2999, 0, 1)).toISOString(), chain_root_id: "chain-1",
+  }));
+  return {
+    origin, stateDir, credentialFile, requests, registrations, forms, presented, addresses, addressReads, behavior,
+  };
 }
 
-export function platformEnv(platform: { origin: string; stateDir: string }, overrides: NodeJS.ProcessEnv = {}) {
-  return brokerEnv({ PLATFORM_ORIGIN: platform.origin, BROKER_STATE_DIR: platform.stateDir, ...overrides });
+export function platformEnv(
+  platform: { origin: string; stateDir: string; credentialFile: string }, overrides: NodeJS.ProcessEnv = {},
+) {
+  return brokerEnv({
+    PLATFORM_ORIGIN: platform.origin, BROKER_STATE_DIR: platform.stateDir,
+    BROKER_EDGE_CREDENTIAL_FILE: platform.credentialFile, ...overrides,
+  });
 }
 
 async function readBody(stream: AsyncIterable<Buffer>): Promise<string> {
