@@ -1,0 +1,41 @@
+import { mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
+
+export const ENGINE_REASONS = ["orchestrator-starting", "edge-unregistered", "session-awaited", "edge-unconfigured"] as const;
+export type EngineReason = typeof ENGINE_REASONS[number];
+export type Testimony =
+  | { engine: { standing: "met" }; attach: string }
+  | { engine: { standing: "unmet"; reason: EngineReason } };
+
+export type Standing = {
+  t3Healthy: boolean;
+  registered: boolean;
+  sessionAwaited: boolean;
+  registrationRefusal: "edge-unconfigured" | null;
+  coordinate: string;
+};
+
+export function judge(standing: Standing): Testimony {
+  if (!standing.t3Healthy) return { engine: { standing: "unmet", reason: "orchestrator-starting" } };
+  if (standing.sessionAwaited) return { engine: { standing: "unmet", reason: "session-awaited" } };
+  if (!standing.registered) {
+    return { engine: { standing: "unmet", reason: standing.registrationRefusal ?? "edge-unregistered" } };
+  }
+  return { engine: { standing: "met" }, attach: standing.coordinate };
+}
+
+export async function writeTestimony(path: string, testimony: Testimony): Promise<void> {
+  const directory = dirname(path);
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const temporary = join(directory, "." + basename(path) + "." + process.pid + ".tmp");
+  try {
+    await writeFile(temporary, JSON.stringify(testimony), { mode: 0o600 });
+    await rename(temporary, path);
+  } finally {
+    await rm(temporary, { force: true });
+  }
+}
+
+export async function removeTestimony(path: string): Promise<void> {
+  await rm(path, { force: true });
+}
