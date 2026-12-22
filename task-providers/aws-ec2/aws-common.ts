@@ -481,17 +481,21 @@ export async function readAwsEnvironmentStatus(
   },
 ): Promise<EnvironmentStatusReport> {
   const parsed = AwsRunCarriageStateSchema.parse(state);
-  const listed = await s3.send(
-    new ListObjectsV2Command({
-      Bucket: parsed.bucket,
-      Prefix: `${parsed.runPrefix}/status/`,
-    }),
-  );
-  const keys = (listed.Contents ?? [])
-    .map((item) => item.Key)
-    .filter((key): key is string => typeof key === "string")
-    .sort();
-  let report = emptyEnvironmentStatus;
+  const keys: string[] = [];
+  let continuationToken: string | undefined;
+  do {
+    const listed = await s3.send(
+      new ListObjectsV2Command({
+        Bucket: parsed.bucket,
+        Prefix: `${parsed.runPrefix}/status/`,
+        ContinuationToken: continuationToken,
+      }),
+    );
+    for (const item of listed.Contents ?? [])
+      if (typeof item.Key === "string") keys.push(item.Key);
+    continuationToken = listed.IsTruncated ? listed.NextContinuationToken : undefined;
+  } while (continuationToken);
+  keys.sort();
   for (let index = 0; index < keys.length; index += 1) {
     const expected = `${parsed.runPrefix}/status/${String(index + 1).padStart(20, "0")}.json`;
     if (keys[index] !== expected)
@@ -499,6 +503,11 @@ export async function readAwsEnvironmentStatus(
         expected,
         actual: keys[index] ?? null,
       });
+  }
+  let report = emptyEnvironmentStatus;
+  if (keys.length > 0) {
+    // The report is cumulative: each status object supersedes all earlier ones,
+    // so only the final object is fetched.
     const bytes = await getAwsObjectOptional(
       s3,
       {
@@ -506,7 +515,7 @@ export async function readAwsEnvironmentStatus(
         runPrefix: parsed.runPrefix,
         maximumObjectBytes: Number.MAX_SAFE_INTEGER,
       },
-      `status/${String(index + 1).padStart(20, "0")}.json`,
+      `status/${String(keys.length).padStart(20, "0")}.json`,
       stateAssociation(parsed),
     );
     if (bytes === null) throw taskProviderRefusal("aws-status-sequence-conflict", null);
