@@ -194,7 +194,7 @@ export class PlatformAddressBook {
       response = await platformRequest(this.fetch, this.platformOrigin + RUN_ADDRESS_READ_PATH, {
         method: "POST",
         headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-        body: JSON.stringify({ body: { edge_name: edgeName } }),
+        body: JSON.stringify({ edge_name: edgeName }),
       });
       payload = await response.json().catch(() => undefined);
     } catch {

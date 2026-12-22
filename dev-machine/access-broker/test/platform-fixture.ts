@@ -68,7 +68,7 @@ export async function platformFixture(t: TestContext) {
     } else if (path === "/devenvironment/run-address/read" && req.method === "POST") {
       const body = JSON.parse(await readBody(req));
       addressReads.push({ authorization: req.headers.authorization, body });
-      const record = addresses.get(body?.body?.edge_name);
+      const record = addresses.get(body?.edge_name);
       if (req.headers.authorization !== `Bearer ${behavior.edgeToken}`) {
         res.writeHead(401).end(JSON.stringify({ message: "not the edge", detail: { kind: "run-address-not-edge", data: null } }));
       } else if (behavior.addressStatus !== 200) {

@@ -62,7 +62,7 @@ test("routes an edge name to the platform-registered private address", async (t)
   assert.equal(broker.adeRequests.at(-1)?.path, "/private");
   const read = broker.platform.addressReads.at(-1)!;
   assert.equal(read.authorization, `Bearer ${EDGE_ACCESS_TOKEN}`);
-  assert.deepEqual(read.body, { body: { edge_name: ALPHA } });
+  assert.deepEqual(read.body, { edge_name: ALPHA });
 });
 
 test("an absent run is a named 404", async (t) => {
