@@ -6,3 +6,4 @@ actors:
   - code-host
   - platform-intent-surface
   - cognition-world
+  - operator              # the human principal acting through the platform's interactive surfaces (terminal and console), including that medium's own testimony (interactivity, geometry)
