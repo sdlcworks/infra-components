@@ -70,11 +70,11 @@ export async function platformFixture(t: TestContext) {
       addressReads.push({ authorization: req.headers.authorization, body });
       const record = addresses.get(body?.body?.edge_name);
       if (req.headers.authorization !== `Bearer ${behavior.edgeToken}`) {
-        res.writeHead(401).end(JSON.stringify({ kind: "run-address-not-edge", message: "not the edge" }));
+        res.writeHead(401).end(JSON.stringify({ message: "not the edge", detail: { kind: "run-address-not-edge", data: null } }));
       } else if (behavior.addressStatus !== 200) {
-        res.writeHead(behavior.addressStatus).end(JSON.stringify({ kind: "internal", message: "fault" }));
+        res.writeHead(behavior.addressStatus).end(JSON.stringify({ message: "fault", detail: { kind: "internal", data: null } }));
       } else if (!record) {
-        res.writeHead(404).end(JSON.stringify({ kind: "run-address-absent", message: "absent" }));
+        res.writeHead(404).end(JSON.stringify({ message: "absent", detail: { kind: "run-address-absent", data: null } }));
       } else {
         res.end(JSON.stringify(record));
       }

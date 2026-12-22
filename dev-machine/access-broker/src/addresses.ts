@@ -152,7 +152,7 @@ function parseRunAddress(edgeName: string, value: unknown, allowLoopback: boolea
 function refusalKind(value: unknown): unknown {
   if (!value || typeof value !== "object") return;
   const root = value as Record<string, unknown>;
-  for (const candidate of [root, root.rejection, root.error]) {
+  for (const candidate of [root, root.rejection, root.error, root.detail]) {
     if (candidate && typeof candidate === "object" && "kind" in candidate) return (candidate as { kind: unknown }).kind;
   }
   return root.error;
