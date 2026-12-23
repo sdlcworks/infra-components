@@ -10,7 +10,12 @@ definition: >
   forwards both as bytes to the environment's registered serving
   coordinate, approached exactly as registered, and it holds no workbench
   semantics, no pairing material at rest, no provision knowledge of its
-  own, and no power authority. Its public origin joined with each run's
+  own, and no power authority. It also serves, under names of its own
+  publication, the machine's dev-server previews, admitted by the same
+  holder judgment; the member's console may assert that standing
+  directly at this node's own origin — a presentation this node answers
+  itself and forwards nowhere — and where the assertion fails, this
+  node's own sign-in remains the person's route. Its public origin joined with each run's
   registered name is the one durable attach coordinate a machine ever
   publishes: the coordinate names the run at this edge, so it survives
   every pause and resume while the registered coordinate behind it
@@ -39,6 +44,17 @@ inputs:
       the platform's authentication — the broker holds no verifier, no
       signing material, and no session concept of its own beyond an edge
       binding whose life is this credential's.
+  - name: seated-preview-admission
+    boundary: environment/operator
+    description: >
+      The member's standing asserted directly at this node's own origin
+      by the member's console: the person's platform credential
+      presented so the member's own dev-server previews admit them
+      without a sign-in detour. Flows inward because the admission
+      judgment is still the platform's authentication — this node
+      answers the assertion itself, forwards nothing of it toward the
+      machine, and where it fails this node's own sign-in remains the
+      person's route.
   - name: machine-address-registry
     boundary: environment/platform-intent-surface
     description: >
@@ -55,7 +71,8 @@ inputs:
 outputs:
   - name: machine-admission
     description: >
-      Doubly-admitted workbench traffic delivered to the environment's
+      Doubly-admitted workbench and dev-server preview traffic delivered
+      to the environment's
       registered serving coordinate in its registered manner of
       approach. Flows outward because the environment's own pairing
       remains the final admission; the broker's judgment is necessary,
