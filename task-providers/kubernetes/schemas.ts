@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { rawJSONDocument, typedMap } from "@sdlcworks/components";
+import { rawJSONDocument, typedMap } from "@sdlcworks/components/task";
 
 const digest = z.string().regex(/^[0-9a-f]{64}$/);
 const nonempty = z.string().min(1);
