@@ -43,6 +43,10 @@ import {
   buildVolumes,
 } from "./workload-volumes";
 import { ProbeSchema, buildProbe } from "./workload-probes";
+import {
+  PostgresClusterConfigSchema,
+  buildPostgresClusterSpec,
+} from "./postgres-cluster";
 
 // ---- Zod Enums for Config Options ----
 
@@ -493,17 +497,6 @@ type DaemonSetConfig = z.infer<typeof DaemonSetConfigSchema>;
 
 const TcpServiceDeployConfigSchema = WorkloadConfigSchema;
 const HttpServiceDeployConfigSchema = WorkloadConfigSchema;
-
-// Named postgres cluster config — defined in infra config, referenced by app components.
-const PostgresClusterConfigSchema = z.object({
-  instances: z.number().int().min(1).default(1),
-  dbName: z.string(),
-  dbUser: z.string().default("postgres"),
-  dbPassword: z.string(),
-  storageSize: z.string().default("10Gi"),
-  storageClass: z.string().default("local-path"),
-  parameters: z.record(z.string(), z.string()).optional(),
-});
 
 // App component deployment_config for postgres type — references a named cluster.
 const PostgresDeployConfigSchema = z.object({
@@ -2013,27 +2006,7 @@ loki.write "grafana_cloud" {
             apiVersion: "postgresql.cnpg.io/v1",
             kind: "Cluster",
             metadata: { name: clusterName, namespace: pgNamespace },
-            spec: {
-              instances: pgConfig.instances,
-              primaryUpdateStrategy: "unsupervised",
-              storage: {
-                size: pgConfig.storageSize,
-                storageClass: pgConfig.storageClass,
-              },
-              bootstrap: {
-                initdb: {
-                  database: pgConfig.dbName,
-                  owner: pgConfig.dbUser,
-                  secret: { name: `${clusterName}-credentials` },
-                },
-              },
-              postgresql: {
-                parameters: pgConfig.parameters ?? {
-                  shared_buffers: "128MB",
-                  max_connections: "100",
-                },
-              },
-            },
+            spec: buildPostgresClusterSpec(clusterName, pgConfig),
           },
           pgOpts,
         );

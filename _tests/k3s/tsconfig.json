@@ -4,10 +4,12 @@
     "../../k3s/aws.ts",
     "../../k3s/aws-secret.ts",
     "../../k3s/ingress-vocabulary.ts",
+    "../../k3s/postgres-cluster.ts",
     "../../k3s/workload-probes.ts",
     "../../k3s/workload-volumes.ts",
     "./aws-ec2-intent.test.ts",
     "./ingress-envelope-vocabulary.test.ts",
+    "./postgres-cluster.test.ts",
     "./workload-probes.test.ts",
     "./workload-volumes.test.ts"
   ]
