@@ -20,6 +20,7 @@ The task program sets these variables before it starts `ade-supervisor`:
 | `ADE_TESTIMONY_FILE` | where the supervisor writes its engine standing and attach coordinate |
 | `ADE_FACET_FILE` | the staged provided-cognition carriage (absent or empty when none) |
 | `ADE_PORT` | T3's private port, default `6768` |
+| `ADE_WORKSPACE_ROOT` | the directory whose git checkouts are registered as T3 projects (none registered when absent) |
 | `SDLC_MACHINE_SERVING_SCHEME` | `http` or `https`, set together with HOST and PORT where the provision's surroundings cannot disclose the serving coordinate |
 | `SDLC_MACHINE_SERVING_HOST` | the hostname or IP at which the platform edge reaches the resident |
 | `SDLC_MACHINE_SERVING_PORT` | the port at that host |
@@ -51,7 +52,7 @@ Run them on a build host, not on a development machine.
 ## Managed runtime policy
 
 Before serving T3 the supervisor writes `/etc/t3code/policy.json`: every thread
-is capped at Auto, Auto is the locked default, only the Claude, Codex and
+may run with full access, full access is the locked default, only the Claude, Codex and
 OpenCode drivers run, T3 Connect and self-update are off. The pinned checker
 validates the staged file before it is placed.
 

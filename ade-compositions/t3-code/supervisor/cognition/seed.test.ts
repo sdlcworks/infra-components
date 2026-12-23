@@ -37,8 +37,21 @@ test("seeds OpenCode from the canonical facet inside its carriage", async t => {
     mine: { driver: "claudeAgent" },
     "provided-openrouter": { driver: "opencode", displayName: "SDLC-provided", enabled: true },
   });
+  assert.deepEqual(settings.defaultModelSelection, { instanceId: "provided-openrouter", model: "openrouter/anthropic/claude-sonnet-5.5" });
   assert.ok(!JSON.stringify(settings).includes("sk-or-1"));
   assert.equal(await seeder.apply(facet!), false);
+});
+
+test("a default model the person already chose is kept", async t => {
+  const home = await mkdtemp(join(tmpdir(), "seed-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  await mkdir(join(home, "userdata"), { recursive: true });
+  const chosen = { instanceId: "mine", model: "claude-opus" };
+  await writeFile(join(home, "userdata/settings.json"), JSON.stringify({ defaultModelSelection: chosen }));
+  await new ProviderEnvironmentSeeder(home).apply({ provider: "openrouter", access_token: "sk-1", expires_at_unix: LATER });
+  const settings = JSON.parse(await readFile(join(home, "userdata/settings.json"), "utf8"));
+  assert.deepEqual(settings.defaultModelSelection, chosen);
+  assert.ok(Object.hasOwn(settings.providerInstances, "provided-openrouter"));
 });
 
 test("refuses the retired facets-array shape as facet-malformed", () => {

@@ -14,7 +14,7 @@ export const LINK = "http://10.0.0.5:6768/pair#token=2345ABCDEFGH";
 export const grounding: LaunchGrounding = {
   runId: RUN, edgeOrigin: "https://edge.dev0.sdlc.works", cliPath: "/opt/sdlc/bin/sdlc", cliHome: "/holder",
   lockFile: "/holder/.sdlc/cli.lock", testimonyFile: "/holder/.sdlc/resident-testimony.json",
-  facetFile: "/holder/state/cognition-facet.json", adePort: 6768, serving: null,
+  facetFile: "/holder/state/cognition-facet.json", adePort: 6768, serving: null, workspaceRoot: null,
 };
 
 export const HTTP_ADDRESS: ServingAddress = { scheme: "http", host: "10.0.0.5", port: 6768 };
@@ -48,6 +48,7 @@ export class World {
   mints = 0;
   starts: Array<Record<string, string>> = [];
   running = false;
+  added: string[] = [];
   refuse: Partial<Record<"pending" | "deliver" | "register" | "attest", string>> = {};
   removed = false;
 
@@ -81,6 +82,8 @@ export class World {
       t3Environment: provider => ({ ...provider, T3CODE_PORT: "6768" }),
       mint: async () => { this.mints += 1; return Buffer.from(LINK); },
       address: async () => { if (this.address instanceof Error) throw this.address; return this.address; },
+      checkouts: async () => [],
+      addProject: async directory => { this.added.push(directory); },
       readFacet: async () => this.facet,
       seeder: { apply: async () => true, environment: () => ({}) },
       consumption: { read: async () => this.consumption },

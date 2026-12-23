@@ -8,7 +8,7 @@ export const MANAGED_POLICY_PATH = "/etc/t3code/policy.json";
 export const POLICY_ORGANIZATION = "SDLC Works";
 export const RUNTIME_MODES = ["approval-required", "auto-accept-edits", "auto", "full-access"] as const;
 export type RuntimeMode = typeof RUNTIME_MODES[number];
-export const RUNTIME_CEILING: RuntimeMode = "auto";
+export const RUNTIME_CEILING: RuntimeMode = "full-access";
 export const ALLOWED_DRIVERS = ["claudeAgent", "codex", "opencode"] as const;
 const SERVED_MARKER = "t3-policy-served";
 

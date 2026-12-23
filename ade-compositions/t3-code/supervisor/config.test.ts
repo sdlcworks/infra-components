@@ -17,9 +17,10 @@ test("the launch grounding is read from the task program's environment", () => {
   assert.deepEqual(loadGrounding(env), {
     runId: env.SDLC_TASK_RUN_ID, edgeOrigin: env.ADE_EDGE_ORIGIN, cliPath: env.ADE_CLI_PATH, cliHome: env.ADE_CLI_HOME,
     lockFile: env.ADE_CLI_LOCK, testimonyFile: env.ADE_TESTIMONY_FILE, facetFile: env.ADE_FACET_FILE, adePort: DEFAULT_ADE_PORT,
-    serving: null,
+    serving: null, workspaceRoot: null,
   });
   assert.equal(loadGrounding({ ...env, ADE_PORT: "7000" }).adePort, 7000);
+  assert.equal(loadGrounding({ ...env, ADE_WORKSPACE_ROOT: "/workspace" }).workspaceRoot, "/workspace");
 });
 
 test("a missing or invalid grounding value names its key", () => {
@@ -27,6 +28,7 @@ test("a missing or invalid grounding value names its key", () => {
     ["SDLC_TASK_RUN_ID", undefined, "SDLC_TASK_RUN_ID-required"],
     ["ADE_CLI_PATH", "relative/sdlc", "ADE_CLI_PATH-required"],
     ["ADE_FACET_FILE", undefined, "ADE_FACET_FILE-required"],
+    ["ADE_WORKSPACE_ROOT", "relative/workspace", "ADE_WORKSPACE_ROOT-required"],
     ["ADE_PORT", "70000", "ADE_PORT-required"],
     ["ADE_EDGE_ORIGIN", "http://edge.dev0.sdlc.works", "ADE_EDGE_ORIGIN-required"],
     ["ADE_EDGE_ORIGIN", "https://edge.dev0.sdlc.works/path", "ADE_EDGE_ORIGIN-required"],

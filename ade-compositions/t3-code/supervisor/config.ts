@@ -9,6 +9,7 @@ export const SERVING_SCHEME_ENV = "SDLC_MACHINE_SERVING_SCHEME";
 export const SERVING_HOST_ENV = "SDLC_MACHINE_SERVING_HOST";
 export const SERVING_PORT_ENV = "SDLC_MACHINE_SERVING_PORT";
 const ADE_PORT_ENV = "ADE_PORT";
+const WORKSPACE_ROOT_ENV = "ADE_WORKSPACE_ROOT";
 
 export type ServingAddress = { scheme: "http" | "https"; host: string; port: number };
 
@@ -22,6 +23,7 @@ export type LaunchGrounding = {
   facetFile: string;
   adePort: number;
   serving: ServingAddress | null;
+  workspaceRoot: string | null;
 };
 
 export type Composition = {
@@ -101,6 +103,7 @@ export function loadGrounding(env: Env): LaunchGrounding {
     facetFile: absolute(env, "ADE_FACET_FILE"),
     adePort: env[ADE_PORT_ENV] === undefined ? DEFAULT_ADE_PORT : port(ADE_PORT_ENV, env[ADE_PORT_ENV]),
     serving: serving(env),
+    workspaceRoot: env[WORKSPACE_ROOT_ENV] === undefined ? null : absolute(env, WORKSPACE_ROOT_ENV),
   };
 }
 

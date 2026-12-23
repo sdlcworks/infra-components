@@ -4,6 +4,7 @@ import { hasErrno, isRecord } from "../protocol.ts";
 import { PROVIDED_INSTANCE_LABEL_PREFIX, PROVIDER_HARNESS, type CanonicalFacet, type ProviderInstanceSeeder, type ProviderKey } from "./seed.ts";
 
 export const PROVIDER_ENVIRONMENT: Record<ProviderKey, string> = { openrouter: "OPENROUTER_API_KEY" };
+export const PROVIDER_DEFAULT_MODEL: Record<ProviderKey, string> = { openrouter: "openrouter/anthropic/claude-sonnet-5.5" };
 export const SETTINGS_RELATIVE_PATH = "userdata/settings.json";
 
 export function providedInstanceId(provider: ProviderKey): string {
@@ -55,11 +56,17 @@ export class ProviderEnvironmentSeeder implements ProviderInstanceSeeder {
     const settings = await readSettings(this.#settingsPath);
     const current = isRecord(settings.providerInstances) ? settings.providerInstances : {};
     const instanceChanged = JSON.stringify(current[id]) !== JSON.stringify(instance);
-    if (instanceChanged) {
-      await writeAtomic(this.#settingsPath, JSON.stringify({ ...settings, providerInstances: { ...current, [id]: instance } }, null, 2) + "\n");
+    const modelUnset = settings.defaultModelSelection === undefined || settings.defaultModelSelection === null;
+    const settingsChanged = instanceChanged || modelUnset;
+    if (settingsChanged) {
+      await writeAtomic(this.#settingsPath, JSON.stringify({
+        ...settings,
+        providerInstances: { ...current, [id]: instance },
+        ...(modelUnset ? { defaultModelSelection: { instanceId: id, model: PROVIDER_DEFAULT_MODEL[facet.provider] } } : {}),
+      }, null, 2) + "\n");
     }
     const keyChanged = this.#environment[name] !== facet.access_token;
     this.#environment = { ...this.#environment, [name]: facet.access_token };
-    return instanceChanged || keyChanged;
+    return settingsChanged || keyChanged;
   }
 }

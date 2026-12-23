@@ -10,14 +10,14 @@ import {
 
 const uid = process.getuid!();
 
-test("the policy caps every thread at Auto, locks Auto as the default and names only entitled drivers", () => {
+test("the policy admits full access, locks it as the default and names only entitled drivers", () => {
   const policy = JSON.parse(renderPolicy());
   assert.equal(MANAGED_POLICY_PATH, "/etc/t3code/policy.json");
   assert.deepEqual(policy, {
     schemaVersion: 1,
     organization: "SDLC Works",
-    settings: { defaultRuntimeMode: { value: "auto", locked: true } },
-    limits: { maxRuntimeMode: "auto", connect: false, providers: { allowedDrivers: ["claudeAgent", "codex", "opencode"] }, updates: { mode: "off" } },
+    settings: { defaultRuntimeMode: { value: "full-access", locked: true } },
+    limits: { maxRuntimeMode: "full-access", connect: false, providers: { allowedDrivers: ["claudeAgent", "codex", "opencode"] }, updates: { mode: "off" } },
   });
   assert.deepEqual([...ALLOWED_DRIVERS], ["claudeAgent", "codex", "opencode"]);
   assert(!Object.hasOwn(policy.limits, "clients"));
@@ -25,10 +25,11 @@ test("the policy caps every thread at Auto, locks Auto as the default and names 
   assert.equal(renderPolicy(), renderPolicy());
 });
 
-test("a served ceiling counts only when it is Auto or narrower", () => {
+test("a served ceiling counts only when it names a known mode", () => {
   assert.equal(servedCeiling({ managedPolicy: { limits: { maxRuntimeMode: "auto" } } }), "auto");
   assert.equal(servedCeiling({ managedPolicy: { limits: { maxRuntimeMode: "approval-required" } } }), "approval-required");
-  assert.equal(servedCeiling({ managedPolicy: { limits: { maxRuntimeMode: "full-access" } } }), null);
+  assert.equal(servedCeiling({ managedPolicy: { limits: { maxRuntimeMode: "full-access" } } }), "full-access");
+  assert.equal(servedCeiling({ managedPolicy: { limits: { maxRuntimeMode: "unbounded" } } }), null);
   assert.equal(servedCeiling({ managedPolicy: { limits: {} } }), null);
   assert.equal(servedCeiling({ settings: { defaultRuntimeMode: "auto" } }), null);
   assert.equal(servedCeiling(null), null);

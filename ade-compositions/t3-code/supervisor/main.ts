@@ -13,6 +13,7 @@ import { sealPairing } from "./pairing/seal.ts";
 import { coordinate, PlatformLane, PlatformRefused, type PendingDemand } from "./platform/cli.ts";
 import { hasErrno, x25519Spki } from "./protocol.ts";
 import { deployPolicy, policyServed, recordPolicyServed } from "./t3/policy.ts";
+import { addProject, workspaceCheckouts } from "./t3/projects.ts";
 import {
   ensureInstalled, healthy, prepareBrowserHost, runExecutable, servingAddress, t3Environment, t3Executable, t3Home, T3Server,
 } from "./t3/service.ts";
@@ -24,6 +25,7 @@ export const PAIRING_ENVELOPE_TTL_MS = 30 * 60 * 1000;
 export const PAIRING_LABEL = "sdlc-console";
 export const ATTEST_INTERVAL_MS = 60_000;
 export const REGISTER_RETRY_MS = 30_000;
+export const PROJECT_RETRY_MS = 5000;
 export const SIGTERM_GRACE_MILLISECONDS = 30_000;
 export const T3_RESTART_BACKOFF_MS = 1000;
 export const T3_RESTART_BACKOFF_MAX_MS = 60_000;
@@ -47,6 +49,8 @@ export type ResidentDependencies = {
   mint: () => Promise<Buffer>;
   address: () => Promise<ServingAddress>;
   readFacet: () => Promise<string>;
+  checkouts: (workspaceRoot: string) => Promise<string[]>;
+  addProject: (directory: string) => Promise<void>;
   seeder: ProviderInstanceSeeder;
   consumption: ConsumptionReader;
   ledger: Ledger;
@@ -65,6 +69,8 @@ export class Resident {
   readonly #coordinate: string;
   readonly #delivered = new Set<string>();
   readonly #refused = new Set<string>();
+  readonly #projects = new Set<string>();
+  #nextProjectAt = 0;
   #prepared = false;
   #facetDigest: string | null = null;
   #t3Healthy = false;
@@ -150,6 +156,21 @@ export class Resident {
     }
   }
 
+  async #reconcileProjects(): Promise<void> {
+    const root = this.#deps.grounding.workspaceRoot;
+    if (root === null || this.#deps.now() < this.#nextProjectAt) return;
+    try {
+      for (const directory of await this.#deps.checkouts(root)) {
+        if (this.#projects.has(directory)) continue;
+        await this.#deps.addProject(directory);
+        this.#projects.add(directory);
+      }
+    } catch {
+      this.#nextProjectAt = this.#deps.now() + PROJECT_RETRY_MS;
+      this.#deps.report("workspace-project-unregistered");
+    }
+  }
+
   async #testify(): Promise<void> {
     const testimony = judge({
       t3Healthy: this.#t3Healthy, registered: this.#registered !== null, sessionAwaited: this.#sessionAwaited,
@@ -224,6 +245,7 @@ export class Resident {
     if (this.#prepared) await this.#supervise(reseeded);
     if (this.#t3Healthy) await this.#register();
     await this.#testify().catch(() => this.#deps.report("testimony-unwritable"));
+    if (this.#t3Healthy) await this.#reconcileProjects();
     if (this.#t3Healthy) await this.#pair();
     await this.#testify().catch(() => this.#deps.report("testimony-unwritable"));
   }
@@ -338,6 +360,8 @@ async function main(): Promise<void> {
     t3Environment: serveEnvironment,
     mint: () => mintPairing(PAIRING_MINT_TTL_SECONDS, PAIRING_LABEL, args => runT3(args, 60_000)),
     address: () => servingAddress(grounding, fetch),
+    checkouts: workspaceCheckouts,
+    addProject: directory => addProject(t3Executable(composition, home), home, directory, serveEnvironment(seeder.environment())),
     readFacet: () => readOptional(grounding.facetFile),
     consumption: new OpenCodeConsumption(composition.binSqlite, join(home, OPENCODE_DB_RELATIVE_PATH), ATTESTED_PROVIDER),
     ledger: fileLedger(join(stateDir, "attested-consumption.json")),
