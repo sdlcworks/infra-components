@@ -16,7 +16,7 @@ The task program sets these variables before it starts `ade-supervisor`:
 | `ADE_EDGE_ORIGIN` | the edge's public origin, `https://host` with no path |
 | `ADE_CLI_PATH` | the pinned `sdlc` CLI |
 | `ADE_CLI_HOME` | the home holding the machine-session credential; also T3's home |
-| `ADE_CLI_LOCK` | the lock file every CLI invocation on the machine takes with `flock` |
+| `ADE_CLI_LOCK` | the lock file the machine's own CLI calls take with `flock`; a seat's calls do not, so a long-running command never holds up pairing |
 | `ADE_TESTIMONY_FILE` | where the supervisor writes its engine standing and attach coordinate |
 | `ADE_FACET_FILE` | the staged provided-cognition carriage (absent or empty when none) |
 | `ADE_PORT` | T3's private port, default `6768` |
@@ -55,6 +55,16 @@ Before serving T3 the supervisor writes `/etc/t3code/policy.json`: every thread
 may run with full access, full access is the locked default, only the Claude, Codex and
 OpenCode drivers run, T3 Connect and self-update are off. The pinned checker
 validates the staged file before it is placed.
+
+## Seat environment
+
+T3 and the shells it starts carry, after the holder's `~/.local/bin` and the
+host's own directories, the directories of the pinned `sdlc` CLI and of `git` on
+`PATH`. `SDLC_CONFIG_CREDENTIAL_STORE` is `file`, so `sdlc` runs there under the
+machine session. `SDLC_PREVIEW_URL_TEMPLATE` is the public address of a server on
+this machine with a literal `{port}`, derived from the run's identity and the
+edge's origin; it is absent on a machine registered over `https`, because the
+edge serves no previews for it.
 
 ## Preview address
 

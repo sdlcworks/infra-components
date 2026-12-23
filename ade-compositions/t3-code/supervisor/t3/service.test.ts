@@ -1,16 +1,41 @@
 // sdlc:claim node:ade-compositions/t3-code
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import type { ChildProcess } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
-import { privateAddress, servingAddress, t3Environment, T3Server } from "./service.ts";
+import { privateAddress, seatToolPaths, servingAddress, t3Environment, T3Server } from "./service.ts";
 
 test("T3 serves on every interface of the private port with telemetry off and the provider key in its environment", () => {
-  assert.deepEqual(t3Environment("/holder", 6768, { OPENROUTER_API_KEY: "sk" }), {
+  assert.deepEqual(t3Environment("/holder", 6768, { OPENROUTER_API_KEY: "sk" }, []), {
     OPENROUTER_API_KEY: "sk", HOME: "/holder", PATH: "/holder/.local/bin:/usr/local/bin:/usr/bin:/bin",
+    SDLC_CONFIG_CREDENTIAL_STORE: "file",
     T3CODE_HOME: "/holder/.t3", T3CODE_HOST: "0.0.0.0", T3CODE_PORT: "6768", T3CODE_TELEMETRY_ENABLED: "false",
     OPENCODE_DB: "/holder/.local/share/opencode/opencode.db",
   });
+});
+
+test("a seat's shells find the platform CLI after the holder's and host's own tools", () => {
+  const env = t3Environment("/holder", 6768, {}, ["/nix/store/x-sdlc/bin", "/nix/store/y-git/bin"]);
+  assert.equal(env.PATH, "/holder/.local/bin:/usr/local/bin:/usr/bin:/bin:/nix/store/x-sdlc/bin:/nix/store/y-git/bin");
+  assert.equal(env.SDLC_CONFIG_CREDENTIAL_STORE, "file");
+  assert.equal(env.HOME, "/holder");
+});
+
+test("a seat's tools are the CLI's directory and the first one holding an executable git", async t => {
+  const root = await mkdtemp(join(tmpdir(), "seat-tools-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const [bare, inert, holding, later] = ["bare", "inert", "holding", "later"].map(name => join(root, name)) as [string, string, string, string];
+  for (const directory of [bare, inert, holding, later]) await mkdir(directory);
+  await writeFile(join(inert, "git"), "", { mode: 0o644 });
+  await writeFile(join(holding, "git"), "", { mode: 0o755 });
+  await writeFile(join(later, "git"), "", { mode: 0o755 });
+  assert.deepEqual(await seatToolPaths("/opt/sdlc/bin/sdlc", [bare, inert, holding, later].join(":")), ["/opt/sdlc/bin", holding]);
+  assert.deepEqual(await seatToolPaths(join(holding, "sdlc"), holding), [holding]);
+  assert.deepEqual(await seatToolPaths("/opt/sdlc/bin/sdlc", bare), ["/opt/sdlc/bin"]);
+  assert.deepEqual(await seatToolPaths("/opt/sdlc/bin/sdlc", undefined), ["/opt/sdlc/bin"]);
 });
 
 test("T3 runs as a child serving in the foreground and is stopped by signal", async () => {

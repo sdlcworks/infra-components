@@ -27,7 +27,7 @@ async function place(path: string, text: string): Promise<void> {
 test("the preview template is the run's own edge name behind a port label, in the environment T3 serves with", () => {
   assert.equal(previewUrlTemplate(grounding), TEMPLATE);
   assert.equal(previewUrlTemplate({ ...grounding, serving: { scheme: "http", host: "10.0.0.9", port: 6768 } }), TEMPLATE);
-  assert.equal(t3Environment("/holder", 6768, previewEnvironment(TEMPLATE)).SDLC_PREVIEW_URL_TEMPLATE, TEMPLATE);
+  assert.equal(t3Environment("/holder", 6768, previewEnvironment(TEMPLATE), []).SDLC_PREVIEW_URL_TEMPLATE, TEMPLATE);
 });
 
 test("a machine registered over https has no preview address, because the edge serves none for it", () => {

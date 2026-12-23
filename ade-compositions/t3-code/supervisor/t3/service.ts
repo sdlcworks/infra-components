@@ -1,10 +1,11 @@
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { access, chmod, copyFile, constants, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { isIPv4 } from "node:net";
-import { join } from "node:path";
+import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Composition, LaunchGrounding, ServingAddress } from "../config.ts";
 import { OPENCODE_DB_RELATIVE_PATH } from "../cognition/consumption.ts";
+import { CREDENTIAL_STORE } from "../platform/cli.ts";
 import { isRecord } from "../protocol.ts";
 
 export const IMDS_ORIGIN = "http://169.254.169.254";
@@ -38,11 +39,24 @@ export function t3Executable(composition: Pick<Composition, "t3Version">, home: 
   return join(home, ".local/share/sdlc/t3/versions", composition.t3Version, "t3");
 }
 
-export function t3Environment(home: string, port: number, provider: Record<string, string>): Record<string, string> {
+export async function seatToolPaths(cliPath: string, path: string | undefined): Promise<string[]> {
+  const directories = [dirname(cliPath)];
+  for (const directory of (path ?? "").split(delimiter).filter(isAbsolute)) {
+    if (!await access(join(directory, "git"), constants.X_OK).then(() => true, () => false)) continue;
+    directories.push(directory);
+    break;
+  }
+  return [...new Set(directories)];
+}
+
+export function t3Environment(
+  home: string, port: number, provider: Record<string, string>, toolPaths: readonly string[],
+): Record<string, string> {
   return {
     ...provider,
     HOME: home,
-    PATH: join(home, ".local/bin") + ":" + HOST_PATH,
+    PATH: [join(home, ".local/bin"), HOST_PATH, ...toolPaths].join(delimiter),
+    SDLC_CONFIG_CREDENTIAL_STORE: CREDENTIAL_STORE,
     T3CODE_HOME: t3Home(home),
     T3CODE_HOST: SERVE_HOST,
     T3CODE_PORT: String(port),

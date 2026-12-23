@@ -16,7 +16,7 @@ import { deployPolicy, policyServed, recordPolicyServed } from "./t3/policy.ts";
 import { previewEnvironment, previewNote, previewUrlTemplate, seedPreviewNote } from "./t3/preview.ts";
 import { addProject, workspaceCheckouts } from "./t3/projects.ts";
 import {
-  ensureInstalled, healthy, prepareBrowserHost, runExecutable, servingAddress, t3Environment, t3Executable, t3Home, T3Server,
+  ensureInstalled, healthy, prepareBrowserHost, runExecutable, seatToolPaths, servingAddress, t3Environment, t3Executable, t3Home, T3Server,
 } from "./t3/service.ts";
 import { judge, removeTestimony, writeTestimony, type Testimony } from "./testimony.ts";
 
@@ -342,8 +342,9 @@ async function main(): Promise<void> {
   const report = (reason: string): void => { process.stderr.write("ade-supervisor " + reason + "\n"); };
   const server = new T3Server(t3Executable(composition, home));
   const previewTemplate = previewUrlTemplate(grounding);
+  const toolPaths = await seatToolPaths(grounding.cliPath, process.env.PATH);
   const serveEnvironment = (provider: Record<string, string>) =>
-    t3Environment(home, grounding.adePort, { ...provider, ...previewEnvironment(previewTemplate) });
+    t3Environment(home, grounding.adePort, { ...provider, ...previewEnvironment(previewTemplate) }, toolPaths);
   const seeder = new ProviderEnvironmentSeeder(t3Home(home));
   const runT3 = (args: string[], timeout: number) =>
     runExecutable(t3Executable(composition, home), args, serveEnvironment(seeder.environment()), timeout);
