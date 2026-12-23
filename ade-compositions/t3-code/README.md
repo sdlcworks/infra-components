@@ -56,6 +56,17 @@ may run with full access, full access is the locked default, only the Claude, Co
 OpenCode drivers run, T3 Connect and self-update are off. The pinned checker
 validates the staged file before it is placed.
 
+## Preview address
+
+T3 and its sessions carry `SDLC_PREVIEW_URL_TEMPLATE`, the public address of a
+server on this machine with a literal `{port}`, derived from the run's identity
+and the edge's origin. A marked note giving the same address is kept in
+`~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md`, and in OpenCode's own global
+`AGENTS.md` only where one exists, since OpenCode otherwise reads Claude's. The
+note is rewritten when a new run changes the address; text outside its markers
+is never touched. A machine registered over `https` gets neither, because the
+edge serves no previews for it.
+
 ## Provided cognition and its account
 
 The supervisor regenerates OpenCode's provided instance from the canonical
