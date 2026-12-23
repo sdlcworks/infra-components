@@ -3,6 +3,14 @@ import { isAbsolute, normalize } from "node:path";
 export const DEFAULT_ADE_PORT = 6768;
 const MAX_PORT = 65535;
 const VERSION_PATTERN = /^[A-Za-z0-9][A-Za-z0-9.+_-]{0,127}$/;
+const HOSTNAME_PATTERN = /^(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/;
+const SERVING_SCHEMES = ["http", "https"] as const;
+export const SERVING_SCHEME_ENV = "SDLC_MACHINE_SERVING_SCHEME";
+export const SERVING_HOST_ENV = "SDLC_MACHINE_SERVING_HOST";
+export const SERVING_PORT_ENV = "SDLC_MACHINE_SERVING_PORT";
+const ADE_PORT_ENV = "ADE_PORT";
+
+export type ServingAddress = { scheme: "http" | "https"; host: string; port: number };
 
 export type LaunchGrounding = {
   runId: string;
@@ -13,6 +21,7 @@ export type LaunchGrounding = {
   testimonyFile: string;
   facetFile: string;
   adePort: number;
+  serving: ServingAddress | null;
 };
 
 export type Composition = {
@@ -57,13 +66,26 @@ function edgeOrigin(value: string | undefined): string {
   return url.origin;
 }
 
-function port(value: string | undefined): number {
-  if (value === undefined) return DEFAULT_ADE_PORT;
+function port(key: string, value: string | undefined): number {
   const number = Number(value);
-  if (!/^\d+$/.test(value) || !Number.isSafeInteger(number) || number < 1 || number > MAX_PORT) {
-    throw new ConfigError("ADE_PORT-required");
+  if (value === undefined || !/^\d+$/.test(value) || !Number.isSafeInteger(number) || number < 1 || number > MAX_PORT) {
+    throw new ConfigError(key + "-required");
   }
   return number;
+}
+
+function isServingScheme(value: string | undefined): value is ServingAddress["scheme"] {
+  return SERVING_SCHEMES.some(scheme => scheme === value);
+}
+
+function serving(env: Env): ServingAddress | null {
+  const scheme = env[SERVING_SCHEME_ENV];
+  const host = env[SERVING_HOST_ENV];
+  const value = env[SERVING_PORT_ENV];
+  if (scheme === undefined && host === undefined && value === undefined) return null;
+  if (host === undefined || !HOSTNAME_PATTERN.test(host)) throw new ConfigError(SERVING_HOST_ENV + "-required");
+  if (!isServingScheme(scheme)) throw new ConfigError(SERVING_SCHEME_ENV + "-required");
+  return { scheme, host, port: port(SERVING_PORT_ENV, value) };
 }
 
 export function loadGrounding(env: Env): LaunchGrounding {
@@ -77,7 +99,8 @@ export function loadGrounding(env: Env): LaunchGrounding {
     lockFile: absolute(env, "ADE_CLI_LOCK"),
     testimonyFile: absolute(env, "ADE_TESTIMONY_FILE"),
     facetFile: absolute(env, "ADE_FACET_FILE"),
-    adePort: port(env.ADE_PORT),
+    adePort: env[ADE_PORT_ENV] === undefined ? DEFAULT_ADE_PORT : port(ADE_PORT_ENV, env[ADE_PORT_ENV]),
+    serving: serving(env),
   };
 }
 

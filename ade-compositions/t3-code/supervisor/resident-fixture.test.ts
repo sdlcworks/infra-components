@@ -1,7 +1,7 @@
 // sdlc:claim node:ade-compositions/t3-code
 import { createHash, generateKeyPairSync, type KeyObject } from "node:crypto";
 import type { Consumption } from "./cognition/consumption.ts";
-import type { LaunchGrounding } from "./config.ts";
+import type { LaunchGrounding, ServingAddress } from "./config.ts";
 import { Resident, type ResidentDependencies } from "./main.ts";
 import type { SealedPairing } from "./pairing/seal.ts";
 import { PlatformRefused, type PendingDemand, type UsageAttestation } from "./platform/cli.ts";
@@ -14,8 +14,10 @@ export const LINK = "http://10.0.0.5:6768/pair#token=2345ABCDEFGH";
 export const grounding: LaunchGrounding = {
   runId: RUN, edgeOrigin: "https://edge.dev0.sdlc.works", cliPath: "/opt/sdlc/bin/sdlc", cliHome: "/holder",
   lockFile: "/holder/.sdlc/cli.lock", testimonyFile: "/holder/.sdlc/resident-testimony.json",
-  facetFile: "/holder/state/cognition-facet.json", adePort: 6768,
+  facetFile: "/holder/state/cognition-facet.json", adePort: 6768, serving: null,
 };
+
+export const HTTP_ADDRESS: ServingAddress = { scheme: "http", host: "10.0.0.5", port: 6768 };
 
 export function demandFor(sessionRef: string): { demand: PendingDemand; privateKey: KeyObject } {
   const pair = generateKeyPairSync("x25519");
@@ -33,14 +35,14 @@ export function demandFor(sessionRef: string): { demand: PendingDemand; privateK
 export class World {
   now = Date.parse("2026-12-22T00:00:00Z");
   healthy = true;
-  address: string | Error = "10.0.0.5";
+  address: ServingAddress | Error = HTTP_ADDRESS;
   facet = "";
   demands: PendingDemand[] = [];
   consumption: Consumption = {};
   ledger: Consumption = {};
   testimonies: Testimony[] = [];
   reports: string[] = [];
-  registrations: Array<[string, number, string]> = [];
+  registrations: Array<[ServingAddress, string]> = [];
   deliveries: Array<{ sessionRef: string; envelope: SealedPairing; expiresAt: Date }> = [];
   attestations: UsageAttestation[] = [];
   mints = 0;
@@ -66,7 +68,7 @@ export class World {
           this.demands = this.demands.filter(demand => demand.sessionRef !== sessionRef);
           return "delivered";
         },
-        register: async (host, port, coordinate) => { this.#refuse("register"); this.registrations.push([host, port, coordinate]); },
+        register: async (address, coordinate) => { this.#refuse("register"); this.registrations.push([address, coordinate]); },
         attest: async attestation => { this.#refuse("attest"); this.attestations.push(attestation); },
       },
       prepare: async () => {},

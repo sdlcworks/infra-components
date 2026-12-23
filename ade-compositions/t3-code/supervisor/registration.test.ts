@@ -2,23 +2,23 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { REGISTER_RETRY_MS } from "./main.ts";
-import { COORDINATE, World } from "./resident-fixture.test.ts";
+import { COORDINATE, HTTP_ADDRESS, World } from "./resident-fixture.test.ts";
 
 test("the resident registers its private address and coordinate once per boot", async () => {
   const world = new World();
   const resident = world.resident();
   await resident.tick();
   await resident.tick();
-  assert.deepEqual(world.registrations, [["10.0.0.5", 6768, COORDINATE]]);
+  assert.deepEqual(world.registrations, [[HTTP_ADDRESS, COORDINATE]]);
 });
 
 test("re-registers after the private address changes", async () => {
   const world = new World();
   const resident = world.resident();
   await resident.tick();
-  world.address = "10.0.0.9";
+  world.address = { ...HTTP_ADDRESS, host: "10.0.0.9" };
   await resident.tick();
-  assert.deepEqual(world.registrations, [["10.0.0.5", 6768, COORDINATE], ["10.0.0.9", 6768, COORDINATE]]);
+  assert.deepEqual(world.registrations, [[HTTP_ADDRESS, COORDINATE], [{ ...HTTP_ADDRESS, host: "10.0.0.9" }, COORDINATE]]);
   assert.deepEqual(world.latest(), { engine: { standing: "met" }, attach: COORDINATE });
 });
 
@@ -34,4 +34,19 @@ test("a refused registration is retried after its interval", async () => {
   world.now += REGISTER_RETRY_MS;
   await resident.tick();
   assert.equal(world.registrations.length, 1);
+});
+
+test("a grounded https coordinate is registered once and re-registered when it changes", async () => {
+  const world = new World();
+  const first = { scheme: "https" as const, host: "6768-sbx1.e2b.app", port: 443 };
+  const second = { ...first, host: "6768-sbx2.e2b.app" };
+  world.address = first;
+  const resident = world.resident();
+  await resident.tick();
+  await resident.tick();
+  assert.deepEqual(world.registrations, [[first, COORDINATE]]);
+  world.address = second;
+  await resident.tick();
+  assert.deepEqual(world.registrations, [[first, COORDINATE], [second, COORDINATE]]);
+  assert.deepEqual(world.latest(), { engine: { standing: "met" }, attach: COORDINATE });
 });

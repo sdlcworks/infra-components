@@ -20,6 +20,9 @@ The task program sets these variables before it starts `ade-supervisor`:
 | `ADE_TESTIMONY_FILE` | where the supervisor writes its engine standing and attach coordinate |
 | `ADE_FACET_FILE` | the staged provided-cognition carriage (absent or empty when none) |
 | `ADE_PORT` | T3's private port, default `6768` |
+| `SDLC_MACHINE_SERVING_SCHEME` | `http` or `https`, set together with HOST and PORT where the provision's surroundings cannot disclose the serving coordinate |
+| `SDLC_MACHINE_SERVING_HOST` | the hostname or IP at which the platform edge reaches the resident |
+| `SDLC_MACHINE_SERVING_PORT` | the port at that host |
 
 The supervisor never writes the task output file. It writes only the testimony
 file, atomically and mode 0600, and removes it on exit.

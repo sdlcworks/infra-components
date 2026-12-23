@@ -8,7 +8,7 @@ const RUN = "00000000-0000-4000-8000-000000000001";
 const grounding: LaunchGrounding = {
   runId: RUN, edgeOrigin: "https://edge.dev0.sdlc.works", cliPath: "/opt/sdlc/bin/sdlc", cliHome: "/holder",
   lockFile: "/holder/.sdlc/cli.lock", testimonyFile: "/holder/.sdlc/resident-testimony.json",
-  facetFile: "/holder/state/cognition-facet.json", adePort: 6768,
+  facetFile: "/holder/state/cognition-facet.json", adePort: 6768, serving: null,
 };
 
 function lane(answer: (argv: string[]) => CliResult) {
@@ -21,7 +21,7 @@ const ok = (body: unknown): CliResult => ({ code: 0, stdout: JSON.stringify(body
 test("every platform act is serialized through flock", async () => {
   const { calls, lane: subject } = lane(() => ok({ demands: [] }));
   await subject.pending();
-  await subject.register("10.0.0.5", 6768, coordinate(grounding.edgeOrigin, RUN));
+  await subject.register({ scheme: "http", host: "10.0.0.5", port: 6768 }, coordinate(grounding.edgeOrigin, RUN));
   assert.equal(calls.length, 2);
   for (const { argv, env } of calls) {
     assert.deepEqual(argv.slice(0, 3), ["flock", grounding.lockFile, grounding.cliPath]);
@@ -71,4 +71,10 @@ test("machine session end is a named refusal", async () => {
 test("the edge name and attach coordinate are derived from the run identity", () => {
   assert.equal(edgeName(RUN), "b51446d84a88427844e4d568a9f1b7c6");
   assert.equal(coordinate("https://edge.dev0.sdlc.works", RUN), "https://b51446d84a88427844e4d568a9f1b7c6.edge.dev0.sdlc.works/");
+});
+
+test("an https serving address carries its scheme in the register body", async () => {
+  const { calls, lane: subject } = lane(() => ok({}));
+  await subject.register({ scheme: "https", host: "6768-sbx1.e2b.app", port: 443 }, coordinate(grounding.edgeOrigin, RUN));
+  assert.deepEqual(JSON.parse(calls[0]!.argv[6]!).body.private_address, { host: "6768-sbx1.e2b.app", port: 443, scheme: "https" });
 });

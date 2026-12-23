@@ -7,14 +7,14 @@ import { pathToFileURL } from "node:url";
 import { OpenCodeConsumption, OPENCODE_DB_RELATIVE_PATH, type Consumption, type ConsumptionReader } from "./cognition/consumption.ts";
 import { ProviderEnvironmentSeeder } from "./cognition/env-seeder.ts";
 import { FacetError, parseCarriage, type ProviderInstanceSeeder } from "./cognition/seed.ts";
-import { loadComposition, loadGrounding, type LaunchGrounding } from "./config.ts";
+import { loadComposition, loadGrounding, type LaunchGrounding, type ServingAddress } from "./config.ts";
 import { mintPairing } from "./pairing/mint.ts";
 import { sealPairing } from "./pairing/seal.ts";
 import { coordinate, PlatformLane, PlatformRefused, type PendingDemand } from "./platform/cli.ts";
 import { hasErrno, x25519Spki } from "./protocol.ts";
 import { deployPolicy, policyServed, recordPolicyServed } from "./t3/policy.ts";
 import {
-  ensureInstalled, healthy, prepareBrowserHost, privateAddress, runExecutable, t3Environment, t3Executable, t3Home, T3Server,
+  ensureInstalled, healthy, prepareBrowserHost, runExecutable, servingAddress, t3Environment, t3Executable, t3Home, T3Server,
 } from "./t3/service.ts";
 import { judge, removeTestimony, writeTestimony, type Testimony } from "./testimony.ts";
 
@@ -45,7 +45,7 @@ export type ResidentDependencies = {
   healthy: () => Promise<boolean>;
   t3Environment: (provider: Record<string, string>) => Record<string, string>;
   mint: () => Promise<Buffer>;
-  address: () => Promise<string>;
+  address: () => Promise<ServingAddress>;
   readFacet: () => Promise<string>;
   seeder: ProviderInstanceSeeder;
   consumption: ConsumptionReader;
@@ -70,7 +70,7 @@ export class Resident {
   #t3Healthy = false;
   #starts = 0;
   #nextStartAt = 0;
-  #registeredHost: string | null = null;
+  #registered: string | null = null;
   #nextRegisterAt = 0;
   #registrationRefusal: typeof EDGE_UNCONFIGURED | null = null;
   #sessionAwaited = false;
@@ -124,22 +124,23 @@ export class Resident {
   }
 
   async #register(): Promise<void> {
-    let host: string;
+    let address: ServingAddress;
     try {
-      host = await this.#deps.address();
+      address = await this.#deps.address();
     } catch {
-      this.#registeredHost = null;
+      this.#registered = null;
       this.#deps.report("edge-unregistered");
       return;
     }
-    if (host === this.#registeredHost || this.#deps.now() < this.#nextRegisterAt) {
-      if (host !== this.#registeredHost) this.#registeredHost = null;
+    const key = `${address.scheme}://${address.host}:${address.port}`;
+    if (key === this.#registered || this.#deps.now() < this.#nextRegisterAt) {
+      if (key !== this.#registered) this.#registered = null;
       return;
     }
-    this.#registeredHost = null;
+    this.#registered = null;
     try {
-      await this.#platform(() => this.#deps.lane.register(host, this.#deps.grounding.adePort, this.#coordinate));
-      this.#registeredHost = host;
+      await this.#platform(() => this.#deps.lane.register(address, this.#coordinate));
+      this.#registered = key;
       this.#registrationRefusal = null;
     } catch (error) {
       this.#nextRegisterAt = this.#deps.now() + REGISTER_RETRY_MS;
@@ -151,7 +152,7 @@ export class Resident {
 
   async #testify(): Promise<void> {
     const testimony = judge({
-      t3Healthy: this.#t3Healthy, registered: this.#registeredHost !== null, sessionAwaited: this.#sessionAwaited,
+      t3Healthy: this.#t3Healthy, registered: this.#registered !== null, sessionAwaited: this.#sessionAwaited,
       registrationRefusal: this.#registrationRefusal, coordinate: this.#coordinate,
     });
     const text = JSON.stringify(testimony);
@@ -336,7 +337,7 @@ async function main(): Promise<void> {
     healthy: () => healthy(grounding.adePort, fetch),
     t3Environment: serveEnvironment,
     mint: () => mintPairing(PAIRING_MINT_TTL_SECONDS, PAIRING_LABEL, args => runT3(args, 60_000)),
-    address: () => privateAddress(fetch),
+    address: () => servingAddress(grounding, fetch),
     readFacet: () => readOptional(grounding.facetFile),
     consumption: new OpenCodeConsumption(composition.binSqlite, join(home, OPENCODE_DB_RELATIVE_PATH), ATTESTED_PROVIDER),
     ledger: fileLedger(join(stateDir, "attested-consumption.json")),

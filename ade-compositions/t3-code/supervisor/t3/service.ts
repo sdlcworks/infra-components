@@ -3,7 +3,7 @@ import { access, chmod, copyFile, constants, mkdir, mkdtemp, readFile, rename, r
 import { isIPv4 } from "node:net";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import type { Composition } from "../config.ts";
+import type { Composition, LaunchGrounding, ServingAddress } from "../config.ts";
 import { OPENCODE_DB_RELATIVE_PATH } from "../cognition/consumption.ts";
 import { isRecord } from "../protocol.ts";
 
@@ -196,4 +196,9 @@ export async function privateAddress(request: typeof fetch): Promise<string> {
   const host = await metadata("local-ipv4", request);
   if (!isIPv4(host) || host === "0.0.0.0") throw new Error("imds-address-malformed");
   return host;
+}
+
+export async function servingAddress(grounding: Pick<LaunchGrounding, "serving" | "adePort">, request: typeof fetch): Promise<ServingAddress> {
+  if (grounding.serving !== null) return grounding.serving;
+  return { scheme: "http", host: await privateAddress(request), port: grounding.adePort };
 }

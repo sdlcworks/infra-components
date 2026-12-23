@@ -4,7 +4,7 @@ import { mkdtemp, readFile, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { COORDINATE, World } from "./resident-fixture.test.ts";
+import { COORDINATE, HTTP_ADDRESS, World } from "./resident-fixture.test.ts";
 import { removeTestimony, writeTestimony } from "./testimony.ts";
 
 test("testimony is met only after T3 health and an accepted registration", async () => {
@@ -27,7 +27,7 @@ test("testimony names edge-unregistered while IMDS is unreachable", async () => 
   await resident.tick();
   assert.deepEqual(world.latest(), { engine: { standing: "unmet", reason: "edge-unregistered" } });
   assert.equal(world.registrations.length, 0);
-  world.address = "10.0.0.5";
+  world.address = HTTP_ADDRESS;
   await resident.tick();
   assert.deepEqual(world.latest(), { engine: { standing: "met" }, attach: COORDINATE });
 });

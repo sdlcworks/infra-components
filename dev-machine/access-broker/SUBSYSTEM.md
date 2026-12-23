@@ -7,17 +7,21 @@ definition: >
   machine's own pairing admission, while credentialed acts — each
   presenting a credential the machine issued only downstream of that same
   conjunction and verifies itself — ride their own credential alone; it
-  forwards both as bytes to the machine's private serving port, and it
-  holds no workbench semantics, no pairing material at rest, and no power
-  authority. Its public origin joined with each run's registered name is
-  the one durable attach coordinate a machine ever publishes: the
-  coordinate names the run at this edge, so it survives every pause and
-  resume while the private address behind it changes. It exists because a
-  provided machine answers the anonymous world on no port, and because a
-  credential-gated address is by declared law not a task-boundary public
-  ingress — so admission brokering must live in a middle layer the
-  platform operates, never in the control plane's intent surface and
-  never on the machine.
+  forwards both as bytes to the environment's registered serving
+  coordinate, approached exactly as registered, and it holds no workbench
+  semantics, no pairing material at rest, no provision knowledge of its
+  own, and no power authority. Its public origin joined with each run's
+  registered name is the one durable attach coordinate a machine ever
+  publishes: the coordinate names the run at this edge, so it survives
+  every pause and resume while the registered coordinate behind it
+  changes. It exists because a provided machine's own serving coordinate
+  is never published — the world holds no name for a machine but this
+  edge's coordinate, and whatever a provision's transport exposes, the
+  environment grants entry to no one without its own pairing admission —
+  and because a credential-gated address is by declared law not a
+  task-boundary public ingress, so admission brokering must live in a
+  middle layer the platform operates, never in the control plane's
+  intent surface and never on the machine.
 inputs:
   - name: ade-session-traffic
     boundary: environment/operator
@@ -38,17 +42,23 @@ inputs:
   - name: machine-address-registry
     boundary: environment/platform-intent-surface
     description: >
-      Per-run name, current private serving address and holder principal,
-      read from the platform's custody on this node's own ordinary
-      authenticated read. Flows inward because the broker routes and
-      admits; it never discovers, and what answers where is the
-      environment's registered truth held by the platform, not this
-      edge's memory.
+      Per-run name, holder principal, and the registered serving
+      coordinate as a complete manner of approach — where the
+      environment answers this edge, under what confidentiality, and any
+      entry-manner proof its door requires of its dialer — read from the
+      platform's custody on this node's own ordinary authenticated read.
+      Flows inward because the broker routes and admits; it never
+      discovers and never interprets: what answers where, and how it
+      must be approached, is the environment's registered truth held by
+      the platform, dialled verbatim, not this edge's memory or
+      inference.
 outputs:
   - name: machine-admission
     description: >
-      Doubly-admitted workbench traffic forwarded onto the machine's
-      private port. Flows outward because the environment's own pairing
+      Doubly-admitted workbench traffic delivered to the environment's
+      registered serving coordinate in its registered manner of
+      approach. Flows outward because the environment's own pairing
       remains the final admission; the broker's judgment is necessary,
-      never sufficient.
+      never sufficient, and reaching the environment's door is never
+      entering it.
 ---

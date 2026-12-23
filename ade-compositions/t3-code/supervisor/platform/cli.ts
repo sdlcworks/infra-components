@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import type { LaunchGrounding } from "../config.ts";
+import type { LaunchGrounding, ServingAddress } from "../config.ts";
 import type { SealedPairing } from "../pairing/seal.ts";
 import { hasKeys, isRecord } from "../protocol.ts";
 
@@ -19,6 +19,7 @@ const CLI_MAX_OUTPUT_BYTES = 1024 * 1024;
 const MACHINE_SESSION_ENDED = "machine-session-ended";
 const MACHINE_SESSION_ENDED_PATTERN = /machine[_-]session[_-]ended/;
 const PLATFORM_UNAVAILABLE = "platform-unavailable";
+const SCHEMED_SERVING = "https";
 const KNOWN_REFUSALS = [
   "pairing-not-machine-session", "pairing-demand-absent", "pairing-envelope-invalid", "pairing-conflict",
   "resident-address-invalid", "resident-coordinate-foreign", "edge-unconfigured",
@@ -119,8 +120,9 @@ export class PlatformLane {
     }
   }
 
-  async register(host: string, port: number, coordinateValue: string): Promise<void> {
-    await this.#act(CLI_COMMANDS.register, { body: { private_address: { host, port }, coordinate: coordinateValue } });
+  async register({ scheme, host, port }: ServingAddress, coordinateValue: string): Promise<void> {
+    const privateAddress = { host, port, ...(scheme === SCHEMED_SERVING ? { scheme } : {}) };
+    await this.#act(CLI_COMMANDS.register, { body: { private_address: privateAddress, coordinate: coordinateValue } });
   }
 
   async attest(attestation: UsageAttestation): Promise<void> {
