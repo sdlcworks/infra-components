@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -18,7 +18,11 @@ const { E2bConfigurationSchema } = await loadSchemas();
 const sha256 = (value: string | Uint8Array) => createHash("sha256").update(value).digest("hex");
 const roots: string[] = [];
 const servers: Array<{ stop(force?: boolean): unknown }> = [];
+const stragglers: number[] = [];
 afterEach(() => {
+  for (const pid of stragglers.splice(0)) {
+    try { process.kill(pid, "SIGKILL"); } catch {}
+  }
   for (const server of servers.splice(0)) server.stop(true);
   for (const root of roots.splice(0)) {
     spawnSync("pkill", ["-f", root]);
@@ -84,6 +88,7 @@ function localSandboxes(scratch: string) {
       const result = spawnSync("/bin/bash", ["-c", command], { encoding: "utf8" });
       return { exitCode: result.status ?? 1, stdout: result.stdout, stderr: result.stderr };
     },
+    async host(sandboxId, port) { calls.push(`host:${sandboxId}:${port}`); return `${port}-${sandboxId}.e2b.test.invalid`; },
   };
   return { port, sandboxes, calls };
 }
@@ -102,6 +107,8 @@ function world() {
     lifecycle: { pausedRetentionSeconds: 86_400, cancelGraceMilliseconds: 5_000, providerPollMilliseconds: 50, commandPollMilliseconds: 50 },
     carriage: { root: join(scratch, "sdlc"), workingMaterialsRoot: join(scratch, "run", "sdlc-task"), maximumDeliveryBytes: 100_000_000 },
     guest: { nodePath: process.execPath, tarPath: "/usr/bin/tar", shellPath: "/bin/bash", pathDirectories: ["/usr/bin", "/bin"] },
+    machineClasses: { standard: { cpuCount: null, memoryMB: null }, large: { cpuCount: 4, memoryMB: 16_384 } },
+    defaultMachineClass: "standard",
   };
   const sandboxes = localSandboxes(scratch);
   let clock = Date.parse("2026-12-20T00:00:00Z");
@@ -161,6 +168,7 @@ test("launch delivers the program, runner and the act's machine session in the c
   assert.equal(sandboxes.sandboxes.get(runState.sandboxId)!.metadata[RUN_METADATA], runState.runDigest);
   assert.equal(materials(configuration).actIdentity, "act-launch");
   assert.equal(materials(configuration).machineSession.refreshHandle, "handle-act-launch");
+  assert.deepEqual(materials(configuration).servingCoordinate, { scheme: "https", host: `6768-${runState.sandboxId}.e2b.test.invalid`, port: 443 });
   const observed = await until(() => createObserve(dependencies)(context("act-observe", runState)), (account) => account.environmentStatus.emittedOutput !== undefined);
   assert.equal(observed.providerTestimony.kind === "witnessed" && observed.providerTestimony.standing, "live");
   assert.ok(observed.environmentStatus.deliveryClaimed && observed.environmentStatus.entryStarted);
@@ -179,6 +187,7 @@ test("a retried launch adopts the run's sandbox, keeps one carriage and replaces
   assert.equal(sandboxes.calls.filter((call) => call.startsWith("create:")).length, 1);
   assert.equal(materials(configuration).actIdentity, "act-retry");
   assert.equal(materials(configuration).machineSession.refreshHandle, "handle-act-retry");
+  assert.equal(retried.runState!.deliveryDigest, first.runState!.deliveryDigest);
   assert.deepEqual(readdirSync(configuration.carriage.workingMaterialsRoot), ["working-materials.json"]);
   const carriages = spawnSync("pgrep", ["-f", `^${process.execPath} ${join(configuration.carriage.root, "carriage.mjs")}`], { encoding: "utf8" }).stdout.trim().split("\n").filter(Boolean);
   assert.equal(carriages.length, 1);
@@ -198,6 +207,7 @@ test("pause is witnessed with the configured retention and resume redelivers the
   assert.equal(resumed.providerTestimony.kind === "witnessed" && resumed.providerTestimony.standing, "live");
   assert.equal(resumed.runState!.pauseWitnessedAt, null);
   assert.equal(materials(configuration).actIdentity, "act-resume");
+  assert.deepEqual(materials(configuration).servingCoordinate, { scheme: "https", host: `6768-${resumed.runState!.sandboxId}.e2b.test.invalid`, port: 443 });
 });
 
 test("observe restores a sandbox the provider paused on timeout without a platform pause, and reports gone once it is missing", async () => {
@@ -245,6 +255,7 @@ test("the realization admits the development machine's compute demand only withi
   const demand = { os: "linux", arch: "x86-64", cpu_cores: 2, memory_mib: 8192, disk_gib: 40, egress: "open", ingress: "none", confidential_inputs: false, recovery: "resumable", kind: null };
   const admit = (computeDemand: Record<string, any>) => provider.admitTask({ definitionMeta: { timeout: { mode: "absent" } }, computeDemand, relationshipConfig: configuration, allocationState });
   assert.deepEqual(admit(demand), { kind: "admitted", nativeRuntimeCeiling: { mode: "unbounded" } });
+  assert.deepEqual(admit({ ...demand, kind: "large" }), { kind: "admitted", nativeRuntimeCeiling: { mode: "unbounded" } });
   for (const refused of [{ cpu_cores: 4 }, { memory_mib: 16_384 }, { disk_gib: 64 }, { arch: "aarch64" }, { ingress: "public-endpoint" }])
     assert.equal((admit({ ...demand, ...refused }) as any).name, "e2b-compute-demand-not-admitted");
 });
@@ -342,4 +353,46 @@ test("the configuration admits only a provider pause at a keep-alive within the 
   assert.ok(E2bConfigurationSchema.safeParse({ ...configuration, sandbox: { ...configuration.sandbox, liveTimeoutSeconds: 86_400 } }).success);
   assert.ok(!E2bConfigurationSchema.safeParse({ ...configuration, sandbox: { ...configuration.sandbox, liveTimeoutSeconds: 86_401 } }).success);
   assert.ok(!E2bConfigurationSchema.safeParse({ ...configuration, sandbox: { ...configuration.sandbox, onTimeout: "kill" } }).success);
+});
+
+const carriageProgram = (configuration: E2bConfiguration) => `^${process.execPath} ${join(configuration.carriage.root, "carriage.mjs")}`;
+const carriages = (configuration: E2bConfiguration) =>
+  spawnSync("pgrep", ["-f", carriageProgram(configuration)], { encoding: "utf8" }).stdout.trim().split("\n").filter(Boolean);
+const settled = async (done: () => boolean) => until(async () => done(), Boolean);
+
+async function killCarriage(configuration: E2bConfiguration) {
+  spawnSync("pkill", ["-f", carriageProgram(configuration)]);
+  await settled(() => carriages(configuration).length === 0);
+}
+
+test("observe restarts a carriage that died, reaping its predecessor's session, and keeps one carriage under concurrent observes", async () => {
+  const { configuration, dependencies, context } = world();
+  const launched = await createLaunch(dependencies)(context("act-launch"));
+  await until(() => createObserve(dependencies)(context("act-observe", launched.runState)), (account) => account.environmentStatus.entryStarted !== null);
+  const straggler = spawn("sleep", ["300"], { detached: true, stdio: "ignore" });
+  straggler.unref();
+  stragglers.push(straggler.pid!);
+  await killCarriage(configuration);
+  const sessionFile = join(configuration.carriage.root, "carriage.session");
+  writeFileSync(sessionFile, String(straggler.pid));
+  const observe = createObserve(dependencies);
+  await Promise.all([observe(context("act-observe-a", launched.runState)), observe(context("act-observe-b", launched.runState))]);
+  await settled(() => carriages(configuration).length === 1);
+  await Bun.sleep(200);
+  assert.equal(carriages(configuration).length, 1);
+  await settled(() => { try { process.kill(straggler.pid!, 0); return false; } catch { return true; } });
+  assert.notEqual(readFileSync(sessionFile, "utf8").trim(), String(straggler.pid));
+});
+
+test("observe does not restart the carriage once the entry's exit is known", async () => {
+  const { configuration, dependencies, context } = world();
+  const launched = await createLaunch(dependencies)(context("act-launch"));
+  await until(() => createObserve(dependencies)(context("act-observe", launched.runState)), (account) => account.environmentStatus.entryStarted !== null);
+  await killCarriage(configuration);
+  await createObserve(dependencies)(context("act-observe", launched.runState, {
+    deliveryClaimed: { at: "x" }, entryStarted: { at: "x" },
+    entryExited: { at: "x", exitEvidence: { kind: "code", code: 0 }, output: { kind: "absent" } }, commandAcknowledgements: [],
+  }));
+  await Bun.sleep(300);
+  assert.equal(carriages(configuration).length, 0);
 });

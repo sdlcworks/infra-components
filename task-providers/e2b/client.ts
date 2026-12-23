@@ -15,6 +15,7 @@ import {
   TemplateNotFoundError,
   TimeoutError,
 } from "e2b";
+import type { E2bMachineSize } from "./machine-class";
 import type { E2bConfiguration, E2bCredentials } from "./schemas";
 
 export type E2bTemplateFacts = {
@@ -45,6 +46,7 @@ export type E2bCreateDemand = {
   metadata: Record<string, string>;
   timeoutMs: number;
   pausedRetentionMs: number;
+  size: E2bMachineSize;
 };
 
 export type E2bExecution = { exitCode: number; stdout: string; stderr: string };
@@ -61,6 +63,7 @@ export type E2bPort = {
   write(sandboxId: string, files: Array<{ path: string; data: Uint8Array }>): Promise<void>;
   read(sandboxId: string, path: string): Promise<Uint8Array | null>;
   exec(sandboxId: string, command: string): Promise<E2bExecution>;
+  host(sandboxId: string, port: number): Promise<string>;
 };
 
 const facts = (info: any): E2bSandboxFacts => ({
@@ -145,6 +148,8 @@ export function createE2bPort(configuration: E2bConfiguration, credentials: E2bC
         timeoutMs: demand.timeoutMs,
         allowInternetAccess: true,
         lifecycle: { onTimeout: "pause", pausedRetentionMs: demand.pausedRetentionMs },
+        ...(demand.size.cpuCount === null ? {} : { cpuCount: demand.size.cpuCount }),
+        ...(demand.size.memoryMB === null ? {} : { memoryMB: demand.size.memoryMB }),
       });
       handles.set(sandbox.sandboxId, Promise.resolve(sandbox));
       return sandbox.sandboxId;
@@ -201,6 +206,9 @@ export function createE2bPort(configuration: E2bConfiguration, credentials: E2bC
         if (error instanceof CommandExitError) return { exitCode: error.exitCode, stdout: error.stdout, stderr: error.stderr };
         throw error;
       }
+    },
+    async host(sandboxId, port) {
+      return (await handle(sandboxId)).getHost(port);
     },
   };
 }

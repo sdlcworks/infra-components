@@ -17,6 +17,7 @@ import {
   startCarriage,
   type E2bContext,
 } from "./delivery";
+import { machineClassSize } from "./machine-class";
 import type { E2bAllocationState, E2bRunState } from "./schemas";
 
 export type E2bDependencies = {
@@ -98,6 +99,8 @@ export function createLaunch(dependencies: E2bDependencies) {
     const allocation = context.allocationState;
     if (!allocation) return account(context, { outcome: taskProviderRefusal("e2b-allocation-state-required", null) });
     try {
+      const machineClass = machineClassSize(context.configuration, context.definition.meta.computeConstraints);
+      if (machineClass.kind === "refusal") return account(context, { outcome: machineClass.refusal });
       const delivery = await buildDelivery(context, dependencies.fetchContent);
       const runDigest = runDigestOf(context.runId);
       const metadata = { [RUN_METADATA]: runDigest, [CONFIGURATION_METADATA]: allocation.configurationDigest };
@@ -113,6 +116,7 @@ export function createLaunch(dependencies: E2bDependencies) {
           metadata,
           timeoutMs,
           pausedRetentionMs: context.configuration.lifecycle.pausedRetentionSeconds * 1000,
+          size: machineClass.size,
         });
       }
       let facts = await dependencies.port.info(sandboxId);
@@ -170,6 +174,7 @@ export function createObserve(dependencies: E2bDependencies) {
       } else {
         await dependencies.port.setTimeout(runState.sandboxId, timeoutMs);
       }
+      if (context.environmentStatus.entryExited === null) await startCarriage(dependencies.port, context, runState.sandboxId);
       const environmentStatus = await readEnvironmentStatus(dependencies.port, context, runState.sandboxId);
       return account(context, { runState: { ...runState, lastProviderState: "running" }, environmentStatus, providerTestimony: witnessed(dependencies, "live", nativeFacts(facts)) });
     } catch (error) {

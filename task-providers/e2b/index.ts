@@ -51,8 +51,7 @@ export function createE2bProvider(handlers: Record<keyof typeof acts, Handler>) 
         demand.memory_mib > qualified.memoryMiB ||
         demand.disk_gib > qualified.workspaceGiB ||
         demand.egress !== "open" ||
-        demand.ingress !== "none" ||
-        demand.kind !== null;
+        demand.ingress !== "none";
       return refused
         ? taskProviderRefusal("e2b-compute-demand-not-admitted", null)
         : { kind: "admitted", nativeRuntimeCeiling: { mode: "unbounded" } };

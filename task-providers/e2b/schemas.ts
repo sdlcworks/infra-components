@@ -5,6 +5,8 @@ const positive = z.number().int().positive();
 const digest = z.string().regex(/^[0-9a-f]{64}$/);
 const absolutePath = z.string().regex(/^(?:\/[A-Za-z0-9._+-]+)+$/).refine((value) => !value.split("/").includes(".."), "e2b-guest-path-invalid");
 
+export const E2bMachineClassSchema = z.strictObject({ cpuCount: positive.nullable(), memoryMB: positive.nullable() });
+
 export const E2bConfigurationSchema = z.strictObject({
   api: z.strictObject({
     domain: z.string().regex(/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/),
@@ -33,10 +35,14 @@ export const E2bConfigurationSchema = z.strictObject({
     shellPath: absolutePath,
     pathDirectories: z.tuple([absolutePath], absolutePath),
   }),
+  machineClasses: z.record(nonempty, E2bMachineClassSchema),
+  defaultMachineClass: nonempty,
 }).superRefine((value, context) => {
   const { root, workingMaterialsRoot } = value.carriage;
   if (root === workingMaterialsRoot || root.startsWith(workingMaterialsRoot + "/") || workingMaterialsRoot.startsWith(root + "/"))
     context.addIssue({ code: "custom", message: "e2b-carriage-roots-overlap" });
+  if (!Object.hasOwn(value.machineClasses, value.defaultMachineClass))
+    context.addIssue({ code: "custom", message: "e2b-default-machine-class-undeclared" });
 });
 export type E2bConfiguration = z.infer<typeof E2bConfigurationSchema>;
 

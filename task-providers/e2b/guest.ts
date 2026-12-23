@@ -1,6 +1,6 @@
 const program = String.raw`import { createHash } from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 
@@ -11,12 +11,39 @@ const runner = join(root, "task-runner");
 const contentRoot = join(root, "content");
 const commandRoot = join(root, "commands");
 const statusFile = join(root, "status.json");
+const sessionFile = join(root, "carriage.session");
 const hash = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
 if (hash(archive) !== delivery.archiveSha256) throw new Error("task-archive-digest-mismatch");
 if (hash(runner) !== delivery.runnerSha256) throw new Error("task-runner-digest-mismatch");
 const members = execFileSync(delivery.tarPath, ["-tzf", archive], { encoding: "utf8" });
 if (members.split("\n").some((member) => member.startsWith("/") || member.split("/").includes("..")))
   throw new Error("task-archive-path-refused");
+
+const sessionOf = (stat) => Number(stat.slice(stat.lastIndexOf(")") + 1).trim().split(/\s+/)[3]);
+const ownSession = () => sessionOf(readFileSync("/proc/self/stat", "utf8"));
+const session = ownSession();
+const recorded = existsSync(sessionFile) ? Number(readFileSync(sessionFile, "utf8").trim()) : 0;
+if (Number.isSafeInteger(recorded) && recorded > 0 && recorded !== session) {
+  for (const entry of readdirSync("/proc")) {
+    if (!/^\d+$/.test(entry)) continue;
+    let stat;
+    try {
+      stat = readFileSync(join("/proc", entry, "stat"), "utf8");
+    } catch {
+      continue;
+    }
+    if (sessionOf(stat) !== recorded) continue;
+    try {
+      process.kill(Number(entry), "SIGKILL");
+    } catch (error) {
+      if (error.code !== "ESRCH" && error.code !== "EPERM") throw error;
+    }
+  }
+}
+if (recorded !== session) {
+  writeFileSync(sessionFile + ".partial", String(session), { mode: 0o600 });
+  renameSync(sessionFile + ".partial", sessionFile);
+}
 
 let report = { sequence: 0, runId: delivery.runId, deliveryClaimed: null, entryStarted: null, entryExited: null, commandAcknowledgements: [] };
 if (existsSync(statusFile)) {

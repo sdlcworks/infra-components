@@ -7,6 +7,10 @@ import type { E2bAllocationState, E2bConfiguration, E2bCredentials, E2bRunState 
 
 export type E2bContext = TaskRealizationContext<E2bConfiguration, E2bCredentials, E2bAllocationState, E2bRunState>;
 
+export const RESIDENT_SERVING_PORT = 6768;
+export const PROVIDER_SERVING_SCHEME = "https";
+export const PROVIDER_SERVING_PORT = 443;
+
 export const sha256 = (value: Uint8Array | string) => createHash("sha256").update(value).digest("hex");
 
 export function canonical(value: unknown): string {
@@ -119,6 +123,11 @@ export async function placeWorkingMaterials(port: E2bPort, context: E2bContext, 
     actIdentity: context.actIdentity,
     cognitionFacet: context.cognitionFacet,
     machineSession: context.machineSession,
+    servingCoordinate: {
+      scheme: PROVIDER_SERVING_SCHEME,
+      host: await port.host(sandboxId, RESIDENT_SERVING_PORT),
+      port: PROVIDER_SERVING_PORT,
+    },
   }));
   await run(port, sandboxId, `mkdir -p -m 0700 ${quote(materialsRoot)} && chmod 0700 ${quote(materialsRoot)}`, "e2b-working-materials-placement-failed");
   await port.write(sandboxId, [{ path: staging, data: materials }]);
