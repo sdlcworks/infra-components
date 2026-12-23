@@ -101,7 +101,7 @@ test("a cached address expires after ADDRESS_TTL_MS", async (t) => {
     private_address: { host: "10.0.0.5", port: 3773 },
   });
   assert.deepEqual(await book.resolve(ALPHA), {
-    edgeName: ALPHA, runId: "run-1", organizationId: "org-1", holderPrincipalId: "holder-1", host: "10.0.0.5", port: 3773,
+    edgeName: ALPHA, runId: "run-1", organizationId: "org-1", holderPrincipalId: "holder-1", scheme: "http", host: "10.0.0.5", port: 3773,
   });
   platform.addresses.delete(ALPHA);
   now = ADDRESS_TTL_MS - 1;
@@ -187,4 +187,55 @@ test("a lapsed edge credential makes routing a named 503, never a cached forward
   });
   assert.equal(await book.resolve(ALPHA), "unavailable");
   assert.equal(platform.addressReads.length, 0);
+});
+
+test("provision domains are optional, normalized, and refused when malformed", () => {
+  assert.deepEqual(loadConfig(brokerEnv()).provisionDomains, []);
+  assert.deepEqual(loadConfig(brokerEnv({ SDLC_MACHINE_PROVISION_DOMAINS: "" })).provisionDomains, []);
+  assert.deepEqual(loadConfig(brokerEnv({ SDLC_MACHINE_PROVISION_DOMAINS: ".e2b.app, Sandbox.Example.Test" })).provisionDomains, ["e2b.app", "sandbox.example.test"]);
+  for (const value of ["e2b..app", "*.e2b.app", "e2b.app/x", "app", ".e2b.app,", "10.0.0.0"])
+    assert.throws(() => loadConfig(brokerEnv({ SDLC_MACHINE_PROVISION_DOMAINS: value })), new ConfigError("SDLC_MACHINE_PROVISION_DOMAINS"));
+});
+
+const at = (address: { scheme?: string; host: string; port: unknown }) => ({
+  edge_name: ALPHA, run_id: "run-1", organization_id: "org-1", holder_principal_id: "holder-1", private_address: address,
+});
+
+test("an https run address is admitted only inside a recognized provision domain at port 443", async (t) => {
+  const platform = await platformFixture(t);
+  let now = 0;
+  const book = new PlatformAddressBook(
+    platform.origin, { current: async () => EDGE_ACCESS_TOKEN }, undefined, () => now, ["provision.example.test"],
+  );
+  platform.addresses.set(ALPHA, at({ scheme: "https", host: "6768-sbx.provision.example.test", port: 443 }));
+  assert.deepEqual(await book.resolve(ALPHA), {
+    edgeName: ALPHA, runId: "run-1", organizationId: "org-1", holderPrincipalId: "holder-1",
+    scheme: "https", host: "6768-sbx.provision.example.test", port: 443,
+  });
+  for (const address of [
+    { scheme: "https", host: "6768-sbx.elsewhere.test", port: 443 },
+    { scheme: "https", host: "6768-sbxprovision.example.test", port: 443 },
+    { scheme: "https", host: "provision.example.test", port: 443 },
+    { scheme: "https", host: "6768-SBX.provision.example.test", port: 443 },
+    { scheme: "https", host: "6768-sbx.provision.example.test.", port: 443 },
+    { scheme: "https", host: "6768-sbx.provision.example.test", port: 8443 },
+    { scheme: "https", host: "6768-sbx.provision.example.test", port: "443" },
+    { scheme: "https", host: "10.0.0.5", port: 443 },
+    { scheme: "ftp", host: "10.0.0.5", port: 3773 },
+    { scheme: "http", host: "6768-sbx.provision.example.test", port: 443 },
+  ]) {
+    platform.addresses.set(ALPHA, at(address));
+    now += ADDRESS_TTL_MS;
+    assert.equal(await book.resolve(ALPHA), "unavailable", JSON.stringify(address));
+  }
+  platform.addresses.set(ALPHA, at({ scheme: "http", host: "10.0.0.5", port: 3773 }));
+  now += ADDRESS_TTL_MS;
+  assert.equal((await book.resolve(ALPHA) as { scheme: string }).scheme, "http");
+});
+
+test("without provision domains every https run address is refused", async (t) => {
+  const platform = await platformFixture(t);
+  const book = new PlatformAddressBook(platform.origin, { current: async () => EDGE_ACCESS_TOKEN }, undefined, () => 0);
+  platform.addresses.set(ALPHA, at({ scheme: "https", host: "6768-sbx.provision.example.test", port: 443 }));
+  assert.equal(await book.resolve(ALPHA), "unavailable");
 });

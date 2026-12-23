@@ -14,7 +14,7 @@ export const EDGE_CLIENT_ID = "sdlc-held-identity";
 
 export type RunAddressRecord = {
   edge_name: string; run_id: string; organization_id: string; holder_principal_id: string;
-  private_address: { host: string; port: number };
+  private_address: { scheme?: string; host: string; port: unknown };
 };
 
 export async function platformFixture(t: TestContext) {

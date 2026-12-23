@@ -8,6 +8,7 @@ import { EdgeCredential, PlatformAddressBook } from "../src/addresses.ts";
 import { ADDRESS_TTL_MS } from "../src/constants.ts";
 import { discover } from "../src/discovery.ts";
 import { PlatformOAuth } from "../src/registration.ts";
+import type { UpstreamDial } from "../src/proxy.ts";
 import { createPublicServer } from "../src/server.ts";
 import { listen, send } from "./fixtures.ts";
 import { platformEnv, platformFixture, PRINCIPAL, type RunAddressRecord } from "./platform-fixture.ts";
@@ -21,7 +22,7 @@ export const GHOST = "c".repeat(32);
 
 type RecordedRequest = { path: string; headers: IncomingHttpHeaders; rawHeaders: string[] };
 
-export async function brokerFixture(t: TestContext, overrides: NodeJS.ProcessEnv = {}) {
+export async function brokerFixture(t: TestContext, overrides: NodeJS.ProcessEnv = {}, options: { dial?: UpstreamDial } = {}) {
   let now = 0;
   const platform = await platformFixture(t);
   const config = loadConfig(platformEnv(platform, overrides));
@@ -29,7 +30,7 @@ export async function brokerFixture(t: TestContext, overrides: NodeJS.ProcessEnv
   const credential = await EdgeCredential.load(
     config.edgeCredentialFile, config.stateDir, await discover(config.platformOrigin), undefined, () => now,
   );
-  const addresses = new PlatformAddressBook(config.platformOrigin, credential, undefined, () => now);
+  const addresses = new PlatformAddressBook(config.platformOrigin, credential, undefined, () => now, config.provisionDomains);
   const adeRequests: RecordedRequest[] = [];
   const upgrades: RecordedRequest[] = [];
   const machineSockets = new Set<Socket>();
@@ -65,7 +66,7 @@ export async function brokerFixture(t: TestContext, overrides: NodeJS.ProcessEnv
     private_address: { host: "127.0.0.1", port: adePort },
   };
   platform.addresses.set(ALPHA, run);
-  const port = await listen(t, createPublicServer(config, addresses, oauth, () => now));
+  const port = await listen(t, createPublicServer(config, addresses, oauth, () => now, options.dial));
 
   function place(edgeName: string, patch: Partial<RunAddressRecord> = {}) {
     platform.addresses.set(edgeName, { ...run, edge_name: edgeName, ...patch });

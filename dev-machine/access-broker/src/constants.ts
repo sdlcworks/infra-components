@@ -39,3 +39,7 @@ export const RUN_ADDRESS_READ_PATH = "/devenvironment/run-address/read";
 export const RUN_ADDRESS_ABSENT = "run-address-absent";
 export const EDGE_PLATFORM_UNAVAILABLE = "edge-platform-unavailable";
 export const EDGE_CREDENTIAL_STATE_FILE = "edge-credential.json";
+export const PROVISION_DOMAINS_ENV = "SDLC_MACHINE_PROVISION_DOMAINS";
+export const PROVIDER_SERVING_PORT = 443;
+export const UPSTREAM_SCHEMES = ["http", "https"] as const;
+export const DEFAULT_UPSTREAM_SCHEME = "http";

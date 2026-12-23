@@ -7,7 +7,7 @@ async function main(): Promise<void> {
   const config = loadConfig(process.env);
   const oauth = await PlatformOAuth.start(config);
   const credential = await EdgeCredential.load(config.edgeCredentialFile, config.stateDir, oauth.endpoints);
-  const addresses = new PlatformAddressBook(config.platformOrigin, credential);
+  const addresses = new PlatformAddressBook(config.platformOrigin, credential, undefined, undefined, config.provisionDomains);
   const server = createPublicServer(config, addresses, oauth);
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);

@@ -2,7 +2,8 @@ import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { BlockList, isIP } from "node:net";
 import { join } from "node:path";
 import {
-  ADDRESS_TTL_MS, EDGE_CREDENTIAL_STATE_FILE, EDGE_NAME_PATTERN, RENEWAL_SKEW_SECONDS, RUN_ADDRESS_ABSENT, RUN_ADDRESS_READ_PATH,
+  ADDRESS_TTL_MS, DEFAULT_UPSTREAM_SCHEME, EDGE_CREDENTIAL_STATE_FILE, EDGE_NAME_PATTERN, MACHINE_NAME_PATTERN,
+  PROVIDER_SERVING_PORT, RENEWAL_SKEW_SECONDS, RUN_ADDRESS_ABSENT, RUN_ADDRESS_READ_PATH, UPSTREAM_SCHEMES,
 } from "./constants.ts";
 import { isLoopback } from "./config.ts";
 import { platformRequest, type Discovered } from "./discovery.ts";
@@ -15,10 +16,13 @@ PRIVATE_NETWORKS.addSubnet("172.16.0.0", 12);
 PRIVATE_NETWORKS.addSubnet("192.168.0.0", 16);
 const LOOPBACK_NETWORK = new BlockList();
 LOOPBACK_NETWORK.addSubnet("127.0.0.0", 8);
+const MAX_HOSTNAME_LENGTH = 253;
 
 export type RunAddress = {
-  edgeName: string; runId: string; organizationId: string; holderPrincipalId: string; host: string; port: number;
+  edgeName: string; runId: string; organizationId: string; holderPrincipalId: string;
+  scheme: UpstreamScheme; host: string; port: number;
 };
+export type UpstreamScheme = typeof UPSTREAM_SCHEMES[number];
 export type Resolution = RunAddress | "absent" | "unavailable";
 
 export function edgeNameOfHost(host: string, machineDomain: string): string | null {
@@ -134,7 +138,19 @@ export class EdgeCredential {
   }
 }
 
-function parseRunAddress(edgeName: string, value: unknown, allowLoopback: boolean): RunAddress | undefined {
+export function provisionHost(host: string, domains: readonly string[]): boolean {
+  return isIP(host) === 0 && host.length <= MAX_HOSTNAME_LENGTH &&
+    host.split(".").every((label) => MACHINE_NAME_PATTERN.test(label)) &&
+    domains.some((domain) => host.endsWith(`.${domain}`));
+}
+
+function upstreamScheme(value: unknown): UpstreamScheme | undefined {
+  return UPSTREAM_SCHEMES.find((scheme) => scheme === value);
+}
+
+function parseRunAddress(
+  edgeName: string, value: unknown, allowLoopback: boolean, provisionDomains: readonly string[],
+): RunAddress | undefined {
   const root = value && typeof value === "object" && "data" in value && value.data && typeof value.data === "object"
     ? value.data as Record<string, unknown> : value as Record<string, unknown> | null;
   if (!root || typeof root !== "object") return;
@@ -142,11 +158,17 @@ function parseRunAddress(edgeName: string, value: unknown, allowLoopback: boolea
   const address = private_address as Record<string, unknown> | null | undefined;
   const host = address?.host;
   const port = address?.port;
+  const scheme = upstreamScheme(address?.scheme ?? DEFAULT_UPSTREAM_SCHEME);
   if (edge_name !== edgeName || !text(run_id) || !text(organization_id) || !text(holder_principal_id)) return;
-  if (typeof host !== "string" || isIP(host) !== 4) return;
-  if (!PRIVATE_NETWORKS.check(host) && !(allowLoopback && LOOPBACK_NETWORK.check(host))) return;
-  if (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65535) return;
-  return { edgeName, runId: run_id, organizationId: organization_id, holderPrincipalId: holder_principal_id, host, port };
+  if (scheme === undefined || typeof host !== "string" || typeof port !== "number") return;
+  if (scheme === "https") {
+    if (port !== PROVIDER_SERVING_PORT || !provisionHost(host, provisionDomains)) return;
+  } else {
+    if (isIP(host) !== 4) return;
+    if (!PRIVATE_NETWORKS.check(host) && !(allowLoopback && LOOPBACK_NETWORK.check(host))) return;
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return;
+  }
+  return { edgeName, runId: run_id, organizationId: organization_id, holderPrincipalId: holder_principal_id, scheme, host, port };
 }
 
 function refusalKind(value: unknown): unknown {
@@ -165,11 +187,13 @@ export class PlatformAddressBook {
   private readonly fetch: typeof globalThis.fetch;
   private readonly now: () => number;
   private readonly allowLoopback: boolean;
+  private readonly provisionDomains: readonly string[];
 
   constructor(
     platformOrigin: string, credential: { current(): Promise<string> },
-    fetch = globalThis.fetch, now: () => number = Date.now,
+    fetch = globalThis.fetch, now: () => number = Date.now, provisionDomains: readonly string[] = [],
   ) {
+    this.provisionDomains = provisionDomains;
     this.platformOrigin = platformOrigin;
     this.allowLoopback = isLoopback(new URL(platformOrigin));
     this.credential = credential;
@@ -201,6 +225,6 @@ export class PlatformAddressBook {
       return "unavailable";
     }
     if (!response.ok) return refusalKind(payload) === RUN_ADDRESS_ABSENT ? "absent" : "unavailable";
-    return parseRunAddress(edgeName, payload, this.allowLoopback) ?? "unavailable";
+    return parseRunAddress(edgeName, payload, this.allowLoopback, this.provisionDomains) ?? "unavailable";
   }
 }

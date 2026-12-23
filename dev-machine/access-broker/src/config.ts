@@ -1,5 +1,8 @@
 import { BlockList, isIP } from "node:net";
-import { MACHINE_NAME_PATTERN, OAUTH_SCOPE_ENV } from "./constants.ts";
+import { MACHINE_NAME_PATTERN, OAUTH_SCOPE_ENV, PROVISION_DOMAINS_ENV } from "./constants.ts";
+
+const MAX_DOMAIN_LENGTH = 253;
+const MIN_PROVISION_DOMAIN_LABELS = 2;
 
 export class ConfigError extends Error {
   constructor(key: string) {
@@ -20,6 +23,7 @@ export type BrokerConfig = {
   consoleMachineUrl: string;
   consoleOrigin: string;
   clientId: string;
+  provisionDomains: string[];
 };
 
 export function isLoopback(url: URL): boolean {
@@ -66,6 +70,19 @@ function consoleTemplate(value: string): string | undefined {
   }
 }
 
+function provisionDomains(value: string | undefined): string[] {
+  if (!value?.trim()) return [];
+  return value.split(",").map((entry) => {
+    const domain = entry.trim().toLowerCase().replace(/^\./, "");
+    const labels = domain.split(".");
+    if (!domain || labels.length < MIN_PROVISION_DOMAIN_LABELS || domain.length > MAX_DOMAIN_LENGTH ||
+        !labels.every((label) => MACHINE_NAME_PATTERN.test(label)) || isIP(domain) !== 0) {
+      throw new ConfigError(PROVISION_DOMAINS_ENV);
+    }
+    return domain;
+  });
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv): BrokerConfig {
   function required<T>(key: string, parse: (value: string) => T | undefined): T {
     const value = env[key]?.trim();
@@ -93,5 +110,6 @@ export function loadConfig(env: NodeJS.ProcessEnv): BrokerConfig {
     consoleMachineUrl,
     consoleOrigin: new URL(consoleMachineUrl.replaceAll("{machineName}", "machine")).origin,
     clientId: required("BROKER_CLIENT_ID", (value) => /^[\x21-\x7e]+$/.test(value) ? value : undefined),
+    provisionDomains: provisionDomains(env[PROVISION_DOMAINS_ENV]),
   };
 }
