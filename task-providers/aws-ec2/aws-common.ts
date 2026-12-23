@@ -122,6 +122,7 @@ export function awsClientConfig(
       new NodeHttpHandler({
         connectionTimeout: parsedClient.connectionTimeoutMilliseconds,
         requestTimeout: parsedClient.requestTimeoutMilliseconds,
+        throwOnRequestTimeout: true,
       }),
   };
 }
