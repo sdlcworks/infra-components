@@ -7,3 +7,4 @@ actors:
   - platform-intent-surface
   - cognition-world
   - operator              # the human principal acting through the platform's interactive surfaces (terminal and console), including that medium's own testimony (interactivity, geometry)
+  - seated-agent          # the agent working in a machine seat: the member's delegated coding intelligence inside the development environment, which reads its orientation where the environment placed it and acts on the platform only through the terminal-client door it was given

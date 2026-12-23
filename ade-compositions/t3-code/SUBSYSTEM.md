@@ -26,7 +26,19 @@ definition: >
   attestation. It seeds the orchestrator's provider instance from the
   delivered provided-cognition facet in the facet's one canonical shape
   and attests witnessed consumption back to the platform — the
-  environment is the only witness of use. The agent orchestrator it
+  environment is the only witness of use. It orients the agents seated in
+  the environment: every seat's working surroundings carry the platform's
+  one door — the terminal client the provision placed, acting under the
+  run's own machine-session custody, whose use by a seat never holds up
+  the environment's own conduct — and the one guide, a plainly worded
+  orientation stating the platform's capabilities, the orchestration
+  arcs, and the boundaries that are never bypassed: every platform act
+  goes through the door, providers are never approached directly, and
+  code moves only by push to the platform-bound repository under the
+  platform-issued credential. The guide is seeded idempotently where the
+  seat's agent reads instructions, drifted guide text is restored to the
+  shipped words, and a guide that cannot seed is a named standing of this
+  node, never a stopped environment. The agent orchestrator it
   serves is its interior; vendor identity ends here, so the platform
   gains and loses orchestrator kinds with zero platform change. No party
   outside the environment may mint its admissions, witness its
@@ -61,13 +73,28 @@ inputs:
     description: >
       The grounding the task program's entry hands this process at
       launch: the run's identity, its machine-session credential custody,
-      the edge's public origin, and — where the provision's surroundings
+      the edge's public origin, the placement of the platform's terminal
+      client within the provision — the one door this node sets on every
+      seat's path — and — where the provision's surroundings
       cannot themselves disclose it — the serving coordinate at which the
       provision answers the edge. Flows inward because this node speaks
       as the machine only by what the machine's own establishment gave
       it, and mints the attach coordinate only from what it is handed
       plus what it is.
 outputs:
+  - name: seat-orientation
+    boundary: environment/seated-agent
+    description: >
+      The orientation this node stands in every seat's working
+      surroundings for the agents seated there: the platform's one door —
+      the terminal client on the seat's path, acting under the run's own
+      machine-session custody — and the one guide naming the platform's
+      capabilities, the orchestration arcs, and the never-bypassed
+      boundaries. Flows outward because an agent chooses its acts by what
+      it reads before it acts, so the boundaries must already stand where
+      instructions are read; the orientation carries direction and
+      placement, never a secret of its own, and a guide that cannot seed
+      is this node's named standing, never silence.
   - name: environment-status-testimony
     boundary: environment/platform-intent-surface
     description: >
