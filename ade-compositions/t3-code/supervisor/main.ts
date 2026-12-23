@@ -8,12 +8,13 @@ import { OpenCodeConsumption, OPENCODE_DB_RELATIVE_PATH, type Consumption, type 
 import { ProviderEnvironmentSeeder } from "./cognition/env-seeder.ts";
 import { FacetError, parseCarriage, type ProviderInstanceSeeder } from "./cognition/seed.ts";
 import { loadComposition, loadGrounding, type LaunchGrounding, type ServingAddress } from "./config.ts";
+import { seedGuide } from "./guide/guide.ts";
 import { mintPairing } from "./pairing/mint.ts";
 import { sealPairing } from "./pairing/seal.ts";
 import { coordinate, PlatformLane, PlatformRefused, type PendingDemand } from "./platform/cli.ts";
 import { hasErrno, x25519Spki } from "./protocol.ts";
 import { deployPolicy, policyServed, recordPolicyServed } from "./t3/policy.ts";
-import { previewEnvironment, previewNote, previewUrlTemplate, seedPreviewNote } from "./t3/preview.ts";
+import { previewEnvironment, previewNote, previewUrlTemplate } from "./t3/preview.ts";
 import { addProject, workspaceCheckouts } from "./t3/projects.ts";
 import {
   ensureInstalled, healthy, prepareBrowserHost, runExecutable, seatToolPaths, servingAddress, t3Environment, t3Executable, t3Home, T3Server,
@@ -353,8 +354,8 @@ async function main(): Promise<void> {
   const resident = new Resident({
     grounding, bootId, lane: new PlatformLane(grounding), seeder,
     async prepare() {
-      await seedPreviewNote(home, previewTemplate === null ? null : previewNote(previewTemplate, grounding.adePort))
-        .catch(() => report("preview-note-unseeded"));
+      await seedGuide(home, previewTemplate === null ? null : previewNote(previewTemplate, grounding.adePort))
+        .catch(() => report("guide-unseeded"));
       await ensureInstalled(composition, home, runExecutable);
       await prepareBrowserHost(composition, home, runExecutable).catch(() => report("browser-host-unprepared"));
       const policy = await deployPolicy({ check: async staged => { await runT3(["policy", "check", staged], 30_000); } })

@@ -66,16 +66,19 @@ this machine with a literal `{port}`, derived from the run's identity and the
 edge's origin; it is absent on a machine registered over `https`, because the
 edge serves no previews for it.
 
-## Preview address
+## Guide
 
-T3 and its sessions carry `SDLC_PREVIEW_URL_TEMPLATE`, the public address of a
-server on this machine with a literal `{port}`, derived from the run's identity
-and the edge's origin. A marked note giving the same address is kept in
-`~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md`, and in OpenCode's own global
-`AGENTS.md` only where one exists, since OpenCode otherwise reads Claude's. The
-note is rewritten when a new run changes the address; text outside its markers
-is never touched. A machine registered over `https` gets neither, because the
-edge serves no previews for it.
+At start the supervisor keeps one guide for the seat's agents in the holder's
+home:
+
+- `~/.claude/skills/sdlc/SKILL.md` says how to use the platform from the machine:
+  sending work upstream, checking a request, and finding everything else. It is
+  restored to the shipped text whenever it differs.
+- A marked note in `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md` gives the
+  boundaries, points to the skill file and, where the machine has one, gives its
+  preview address. It is placed in OpenCode's own global `AGENTS.md` only where
+  one exists, since OpenCode otherwise reads Claude's. It is replaced in place
+  when its text changes; text outside its markers is never touched.
 
 ## Provided cognition and its account
 
