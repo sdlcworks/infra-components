@@ -57,3 +57,20 @@ export function devMachineTemplate(Template, definition) {
       `cd /opt/sdlc/prebake && HOME=/root ${nix} eval --raw --no-update-lock-file --no-write-lock-file --apply 'program: builtins.concatStringsSep "\\n" (builtins.attrNames (builtins.getContext program))' path:/opt/sdlc/prebake#apps.x86_64-linux.dev-machine.program > dependencies && HOME=/root xargs /root/.nix-profile/bin/nix-store --add-root /opt/sdlc/prebake/entry --indirect --realise < dependencies`,
     ], { user: "root" });
 }
+
+const DEFINITION_PROGRAM_INVALID = "dev-machine-definition-program-invalid";
+
+const filled = (value) => typeof value === "string" && value !== "";
+
+export function definitionProgram(document) {
+  const program = document?.program;
+  const entries = program?.entry_files;
+  if (!filled(program?.flake_nix) || !filled(program?.flake_lock) || !Array.isArray(entries) || entries.length === 0 ||
+      !entries.every((entry) => typeof entry?.path === "string" && typeof entry?.content === "string"))
+    throw new Error(DEFINITION_PROGRAM_INVALID);
+  return {
+    flakeNix: program.flake_nix,
+    flakeLock: program.flake_lock,
+    entryFiles: entries.map(({ path, content }) => ({ path, content })),
+  };
+}
