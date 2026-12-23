@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import { test } from "bun:test";
 import { loadAwsCommon, loadClient, loadLifecycle, loadSupervisorLane } from "./load-aws-ec2";
 
-const { createCancel, createResume, createPause, createRetire } = await loadLifecycle();
+const { createObserve, createCancel, createResume, createPause, createRetire } = await loadLifecycle();
 const { classifyAwsError } = await loadAwsCommon();
 const { createAwsEc2Clients } = await loadClient();
 const { REALIZATION_SLOT_SCAN_BOUND } = await loadSupervisorLane();
@@ -184,6 +184,17 @@ test("an accurate counter writes the next slot", async () => {
   const account = await createResume(w.dependencies)(w.context("resume-act"));
   assert.equal(ackedSequence(account), 16);
 });
+
+for (const state of ["stopping", "shutting-down"]) {
+  test(`observe answers pending while the instance is ${state}`, async () => {
+    const w = world("running", 14);
+    w.setInstanceState(state);
+    const account: any = await createObserve(w.dependencies)(w.context("observe-act"));
+    assert.deepEqual(account.outcome, { kind: "witnessed" });
+    assert.equal(account.providerTestimony.standing, "pending");
+    assert.equal(account.runState.lastProviderState, state);
+  });
+}
 
 test("a pause that outlasts its wait answers pending and the next act finishes it", async () => {
   const w = world("running", 14, false);

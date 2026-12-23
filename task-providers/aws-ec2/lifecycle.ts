@@ -58,10 +58,9 @@ function account(context: Context, additions: Partial<Account>): Account {
 }
 
 function standing(state: string, paused: boolean): Exclude<ProviderTestimony, { kind: "silent" }>["standing"] {
-  if (state === "pending") return "pending";
+  if (state === "pending" || state === "stopping" || state === "shutting-down") return "pending";
   if (state === "running") return "live";
   if (state === "stopped") return paused ? "paused" : "conflict";
-  if (state === "stopping" || state === "shutting-down") return "terminal";
   if (state === "terminated" || state === "missing") return "gone";
   return "conflict";
 }
