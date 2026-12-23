@@ -123,9 +123,8 @@ function cleanupDescriptor(id: string, act: "cancel" | "retire", partial: boolea
   }
   const targets = [["pods", runState.pod, pod], ["ingressroutes", runState.ingressRoute, ingressRoute], ["services", runState.service, service], ["secrets", carriageIdentity, carriageSecret], ["secrets", statusIdentity, statusSecret], ["secrets", commandIdentity, commandSecret], ["rolebindings", runState.roleBinding, roleBinding], ["roles", runState.role, role], ["serviceaccounts", runState.serviceAccount, serviceAccount]] as const;
   const requests = targets.map(([plural, item]) => request("DELETE", `${plural === "roles" || plural === "rolebindings" ? "/apis/rbac.authorization.k8s.io/v1" : plural === "ingressroutes" ? "/apis/traefik.io/v1alpha1" : "/api/v1"}/namespaces/tasks/${plural}/${item.name}`, { apiVersion: "v1", kind: "DeleteOptions", preconditions: { uid: item.uid } }, "application/json"));
-  const remaining = partial ? ["scenario-pod"] : [];
   const script = partial ? [{ request: requests[0], response: { kind: "service-error", status: 500, code: "InternalError", headers: {}, body: { apiVersion: "v1", kind: "Status", reason: "InternalError" } }, externalEffect: {} }] : [];
-  return { version: 1, id: `kubernetes-${id}`, providerMember: "kubernetes", traces: [partial ? "partial retirement" : "full retirement"], forbiddenAccountScalars: ["scenario-bearer-token"], taskContent: scenarioTaskContent, world: { kind: "kubernetes-https", initialState: { resources: initialResources }, script }, acts: [{ step: "01-retire", demand, expectedAccount: { version: 1, actIdentity: `kubernetes-${id}-01-retire`, runId, allocationState, runState: partial ? runState : null, providerTestimony: { kind: "witnessed", standing: "gone", observedAt: { $expect: { kind: "iso-8601", anchor: "step-start", offsetSeconds: 0, toleranceMilliseconds: 600_000 } }, native: { remaining } }, environmentStatus: silentEnvironment, retention: null, outcome: { kind: "witnessed" } }, expectedWorld: { requests, effects: { resources: [] }, environmentCount: 0 } }] } as unknown as ProviderScenarioDescriptor;
+  return { version: 1, id: `kubernetes-${id}`, providerMember: "kubernetes", traces: [partial ? "partial retirement" : "full retirement"], forbiddenAccountScalars: ["scenario-bearer-token"], taskContent: scenarioTaskContent, world: { kind: "kubernetes-https", initialState: { resources: initialResources }, script }, acts: [{ step: "01-retire", demand, expectedAccount: { version: 1, actIdentity: `kubernetes-${id}-01-retire`, runId, allocationState, runState: partial ? runState : null, providerTestimony: partial ? { kind: "silent" } : { kind: "witnessed", standing: "gone", observedAt: { $expect: { kind: "iso-8601", anchor: "step-start", offsetSeconds: 0, toleranceMilliseconds: 600_000 } }, native: { remaining: [] } }, environmentStatus: silentEnvironment, retention: null, outcome: partial ? { kind: "lost-answer", operation: "RetireObjects", detail: { remaining: ["scenario-pod"] } } : { kind: "witnessed" } }, expectedWorld: { requests, effects: { resources: [] }, environmentCount: 0 } }] } as unknown as ProviderScenarioDescriptor;
 }
 
 const rbacDenialMessage = 'forbidden: User "system:serviceaccount:tasks:sdlc-task-provider" cannot get path "/version"';
@@ -541,6 +540,37 @@ export function registerKubernetesClaims(api: KubernetesClaimApi): void {
     const account = await createRetire(claimDependencies())(context);
     const deletes = fixture.requests.slice(start).filter((r) => r.method === "DELETE").map((r) => r.path.split("/").slice(-2)[0]);
     expect(account.runState === null && deletes[0] === "pods" && deletes[1] === "ingressroutes" && deletes[2] === "services" && fixture.store.size === 0, `deletes:${deletes.join(",")}`);
+  }));
+  api.test("a failed pod delete is a lost answer", "lifecycle", () => withFixture({ serverDefaults: true, intercept: async (method, path) => method === "DELETE" && path.includes("/pods/") ? { code: 500, body: { apiVersion: "v1", kind: "Status", reason: "InternalError" } } : null }, async (fixture) => {
+    const { context } = await launched(fixture, "run-retire-pod-failed"); const state = context.runState!;
+    const account = await createRetire(claimDependencies())(context);
+    expect(canonicalize(account.outcome) === canonicalize({ kind: "lost-answer", operation: "RetireObjects", detail: { remaining: [state.pod.name] } }), `outcome:${JSON.stringify(account.outcome)}`);
+    expect(account.providerTestimony.kind === "silent" && canonicalize(account.runState) === canonicalize(state), `account:${JSON.stringify(account)}`);
+  }));
+  api.test("retire names what it may not remove", "lifecycle", () => withFixture({ serverDefaults: true, forbid: (method, path) => method === "DELETE" && path.includes("/secrets/") }, async (fixture) => {
+    const { context } = await launched(fixture, "run-retire-denied"); const state = context.runState!;
+    const account = await createRetire(claimDependencies())(context);
+    const remaining = [...state.deliverySecrets, state.carriageSecret, ...state.statusSecrets, state.commandSecret].map((item) => item.name);
+    expect(canonicalize(account.outcome) === canonicalize({ kind: "refusal", name: "kubernetes-retire-refused", detail: { remaining } }), `outcome:${JSON.stringify(account.outcome)}`);
+    expect(account.providerTestimony.kind === "witnessed" && account.providerTestimony.standing === "gone" && canonicalize(account.runState) === canonicalize(state), `account:${JSON.stringify(account)}`);
+  }));
+  api.test("a repeated retire finishes a partial one", "lifecycle", async () => {
+    let failed = false;
+    await withFixture({ serverDefaults: true, intercept: async (method, path) => {
+      if (failed || method !== "DELETE" || !path.includes("/secrets/")) return null;
+      failed = true; return { code: 503, body: { apiVersion: "v1", kind: "Status", reason: "ServiceUnavailable" } };
+    } }, async (fixture) => {
+      const { context } = await launched(fixture, "run-retire-repeated");
+      const first = await createRetire(claimDependencies())(context);
+      expect(first.outcome.kind === "lost-answer" && first.runState !== null && fixture.store.size === 1, `first:${JSON.stringify(first.outcome)}`);
+      const second = await createRetire(claimDependencies())({ ...context, runState: first.runState });
+      expect(second.outcome.kind === "witnessed" && second.runState === null && fixture.store.size === 0, `second:${JSON.stringify(second.outcome)}:${Array.from(fixture.store.keys()).join(",")}`);
+    });
+  });
+  api.test("retire leaves an object that took over the run's name", "lifecycle", () => withFixture({ serverDefaults: true, intercept: async (method, path) => method === "DELETE" && path.includes("/services/") ? { code: 409, body: { apiVersion: "v1", kind: "Status", reason: "Conflict" } } : null }, async (fixture) => {
+    const { context } = await launched(fixture, "run-retire-taken");
+    const account = await createRetire(claimDependencies())(context);
+    expect(account.outcome.kind === "witnessed" && account.runState === null, `retire:${JSON.stringify(account)}`);
   }));
   api.test("attach announced by a conforming program is the route's address end to end", "lifecycle", () => withFixture({ serverDefaults: true }, async (fixture) => {
     const runId = "e0fe281c-07a0-4592-8d2e-d3e350456285";

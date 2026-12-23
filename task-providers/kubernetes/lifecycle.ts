@@ -1,4 +1,4 @@
-import { taskProviderRefusal, type TaskEnactmentAccount, type TaskProviderOutcome } from "@sdlcworks/components/task";
+import { taskProviderLostAnswer, taskProviderRefusal, type TaskEnactmentAccount, type TaskProviderOutcome } from "@sdlcworks/components/task";
 import { KubernetesClientError, type KubernetesApiClient } from "./client";
 import { clone, digest } from "./canonical";
 import { buildDelivery, kubernetesDeliveryPayload } from "./delivery";
@@ -151,6 +151,9 @@ export function createCancel(dependencies: KubernetesDependencies): KubernetesHa
   };
 }
 
+const retireDenials = new Set(["kubernetes-access-denied", "kubernetes-unauthenticated", "kubernetes-admission-refused", "kubernetes-invalid-object"]);
+const denied = (error: unknown) => error instanceof KubernetesClientError && error.result.kind === "refusal" && retireDenials.has(error.result.name);
+
 export function createRetire(dependencies: KubernetesDependencies): KubernetesHandler {
   return async (context) => {
     const account = base(context);
@@ -158,9 +161,11 @@ export function createRetire(dependencies: KubernetesDependencies): KubernetesHa
       if (!context.runState) return { ...account, runState: null, providerTestimony: { kind: "witnessed", standing: "gone", observedAt: dependencies.now().toISOString(), native: { remaining: [] } }, outcome: { kind: "witnessed" } };
       const client = dependencies.createClient(context.credentials, context.configuration); const state = context.runState;
       const targets = [["pods", state.pod] as const, ["ingressroutes", state.ingressRoute] as const, ["services", state.service] as const, ...state.deliverySecrets.map((item) => ["secrets", item] as const), ["secrets", state.carriageSecret] as const, ...state.statusSecrets.map((item) => ["secrets", item] as const), ["secrets", state.commandSecret] as const, ["rolebindings", state.roleBinding] as const, ["roles", state.role] as const, ["serviceaccounts", state.serviceAccount] as const];
-      const remaining: string[] = [];
-      for (const [plural, item] of targets) { const path = plural === "roles" || plural === "rolebindings" ? rbacPath(state.namespace, plural, item.name) : plural === "ingressroutes" ? ingressRoutePath(state.namespace, item.name) : apiPath(state.namespace, plural, item.name); try { await client.request({ method: "DELETE", path, query: {}, body: { apiVersion: "v1", kind: "DeleteOptions", preconditions: { uid: item.uid } }, contentType: "application/json", expectedStatusCodes: [200, 202, 404] }); } catch { remaining.push(item.name); } }
-      return { ...account, runState: remaining.length ? state : null, providerTestimony: { kind: "witnessed", standing: "gone", observedAt: dependencies.now().toISOString(), native: { remaining } }, outcome: { kind: "witnessed" } };
+      const remaining: string[] = []; let everyFailureDenied = true;
+      for (const [plural, item] of targets) { const path = plural === "roles" || plural === "rolebindings" ? rbacPath(state.namespace, plural, item.name) : plural === "ingressroutes" ? ingressRoutePath(state.namespace, item.name) : apiPath(state.namespace, plural, item.name); try { await client.request({ method: "DELETE", path, query: {}, body: { apiVersion: "v1", kind: "DeleteOptions", preconditions: { uid: item.uid } }, contentType: "application/json", expectedStatusCodes: [200, 202, 404, 409] }); } catch (error) { remaining.push(item.name); everyFailureDenied &&= denied(error); } }
+      const providerTestimony = remaining.includes(state.pod.name) ? account.providerTestimony : { kind: "witnessed" as const, standing: "gone" as const, observedAt: dependencies.now().toISOString(), native: { remaining } };
+      if (remaining.length === 0) return { ...account, runState: null, providerTestimony, outcome: { kind: "witnessed" } };
+      return { ...account, providerTestimony, outcome: everyFailureDenied ? taskProviderRefusal("kubernetes-retire-refused", { remaining }) : taskProviderLostAnswer("RetireObjects", { remaining }) };
     } catch (error) { return { ...account, outcome: failure(error, "kubernetes-retire-failed") }; }
   };
 }
