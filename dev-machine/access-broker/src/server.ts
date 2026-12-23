@@ -1,4 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
+import { connect } from "node:tls";
 import { createServer, STATUS_CODES, type IncomingMessage, type OutgoingHttpHeaders, type Server } from "node:http";
 import type { BrokerConfig } from "./config.ts";
 import {
@@ -12,7 +13,7 @@ import { edgeNameOfHost, type PlatformAddressBook, type RunAddress } from "./add
 import { GrantEnded, PlatformUnavailable } from "./oauth.ts";
 import { createPkce, randomToken } from "./pkce.ts";
 import { resolvePrincipal } from "./principal.ts";
-import { forwardHttp, forwardUpgrade, type ForwardedRequest, type PrivateTarget } from "./proxy.ts";
+import { forwardHttp, forwardUpgrade, type ForwardedRequest, type UpstreamDial, type UpstreamTarget } from "./proxy.ts";
 import type { PlatformOAuth } from "./registration.ts";
 import {
   AdmissionCodes, EdgeSessions, HandoffTickets, OAuthTransactions, sessionCookie, sessionIdFromCookie, type EdgeSession,
@@ -22,7 +23,7 @@ type Reply = {
   status: number; body?: string; location?: string; cookie?: string; json?: boolean; allowOrigin?: string;
   allowCredentials?: true; preflight?: { method: string; headers: string };
 };
-type Decision = Reply | { session?: EdgeSession; target: PrivateTarget; forward: ForwardedRequest; conveyance: Reply };
+type Decision = Reply | { session?: EdgeSession; target: UpstreamTarget; forward: ForwardedRequest; conveyance: Reply };
 
 const NOT_FOUND: Reply = { status: 404, body: "This machine is unavailable." };
 const EXPIRED: Reply = { status: 400, body: "This sign-in link has expired. Return to your machine and try again." };
@@ -170,6 +171,7 @@ function hostLabel(hostname: string, machineDomain: string): string | undefined 
 
 export function createPublicServer(
   config: BrokerConfig, addresses: PlatformAddressBook, oauth: PlatformOAuth, now: () => number = Date.now,
+  dial: UpstreamDial = connect,
 ): Server {
   const transactions = new OAuthTransactions();
   const handoffs = new HandoffTickets();
@@ -304,6 +306,7 @@ export function createPublicServer(
       return { ...EDGE_UNAVAILABLE, allowOrigin: upgrade ? undefined : config.consoleOrigin };
     }
     const registered = resolved;
+    if (preview && registered.scheme === "https") return NOT_FOUND;
 
     if (preview && destination.path === BROKER_PREVIEW_ADMISSION_PATH) {
       return admitPreview(req, label, registered, upgrade);
@@ -332,7 +335,7 @@ export function createPublicServer(
       const edge = sessions.get(sessionIdFromCookie(req.headers.cookie), label);
       const edgeCredentials = edge ? [edge.id, edge.handoffTicket, edge.accessToken, edge.refreshToken] : [];
       return {
-        target: { host: registered.host, port: registered.port },
+        target: { scheme: registered.scheme, host: registered.host, port: registered.port },
         forward: {
           host: origin.host, protocol: origin.protocol, isCredential: (value) => edgeCredentials.includes(value),
           ...(upgrade ? {} : { allowOrigin: config.consoleOrigin }),
@@ -358,7 +361,7 @@ export function createPublicServer(
     if (preview && preview.port === registered.port) return NOT_FOUND;
     return {
       session,
-      target: { host: registered.host, port: preview ? preview.port : registered.port },
+      target: { scheme: registered.scheme, host: registered.host, port: preview ? preview.port : registered.port },
       forward: {
         host: origin.host, protocol: origin.protocol,
         isCredential: (value) => value === session.id || value === session.handoffTicket
@@ -377,7 +380,7 @@ export function createPublicServer(
     void decide(req).then((result) => {
       if (res.destroyed) return;
       if ("status" in result) reply(result);
-      else forwardHttp(req, res, result.target, result.forward, () => reply(result.conveyance));
+      else forwardHttp(req, res, result.target, result.forward, () => reply(result.conveyance), dial);
     }).catch(() => reply(UNAVAILABLE));
   });
 
@@ -399,7 +402,7 @@ export function createPublicServer(
       else {
         if (result.session) socket.once("close", sessions.watch(result.session, () => socket.destroy()));
         if (!socket.destroyed) {
-          forwardUpgrade(req, socket, head, result.target, result.forward, () => reply(result.conveyance));
+          forwardUpgrade(req, socket, head, result.target, result.forward, () => reply(result.conveyance), dial);
         }
       }
     }).catch(() => reply(UNAVAILABLE));

@@ -1,5 +1,6 @@
 import { request, type IncomingHttpHeaders, type IncomingMessage, type OutgoingHttpHeaders, type ServerResponse } from "node:http";
-import { createConnection } from "node:net";
+import { createConnection, type Socket } from "node:net";
+import { connect, type ConnectionOptions, type TLSSocket } from "node:tls";
 import type { Duplex } from "node:stream";
 import { EDGE_SESSION_COOKIE, UPGRADE_IDLE_TIMEOUT_SECONDS, UPSTREAM_CONNECT_TIMEOUT_MILLISECONDS } from "./constants.ts";
 
@@ -8,7 +9,9 @@ const HOP_HEADERS = [
   "te", "trailer", "transfer-encoding", "upgrade",
 ];
 
-export type PrivateTarget = { host: string; port: number };
+export type UpstreamTarget = { scheme: "http" | "https"; host: string; port: number };
+export type UpstreamDial = (options: ConnectionOptions) => TLSSocket;
+const UPSTREAM_ALPN = ["http/1.1"];
 export type ForwardedRequest = {
   host: string;
   protocol: "http" | "https";
@@ -34,7 +37,11 @@ function cookieValue(cookie: string): string {
   return separator < 0 ? "" : cookie.slice(separator + 1).trim().replace(/^"(.*)"$/, "$1");
 }
 
-function upstreamHeaders(req: IncomingMessage, forward: ForwardedRequest): OutgoingHttpHeaders {
+function dialTls(target: UpstreamTarget, dial: UpstreamDial): TLSSocket {
+  return dial({ host: target.host, port: target.port, servername: target.host, ALPNProtocols: UPSTREAM_ALPN });
+}
+
+function upstreamHeaders(req: IncomingMessage, forward: ForwardedRequest, target: UpstreamTarget): OutgoingHttpHeaders {
   const headers = endToEnd(req.headers);
   delete headers.host;
   const cookieHeader = headers.cookie;
@@ -52,7 +59,7 @@ function upstreamHeaders(req: IncomingMessage, forward: ForwardedRequest): Outgo
     (cookie) => cookie && cookieName(cookie) !== EDGE_SESSION_COOKIE && !forward.isCredential(cookieValue(cookie)),
   );
   if (cookies && cookies.length) headers.cookie = cookies.join("; ");
-  headers.host = forward.host;
+  headers.host = target.scheme === "https" ? target.host : forward.host;
   if (req.socket.remoteAddress) headers["x-forwarded-for"] = req.socket.remoteAddress;
   headers["x-forwarded-proto"] = forward.protocol;
   headers["x-forwarded-host"] = forward.host;
@@ -60,11 +67,13 @@ function upstreamHeaders(req: IncomingMessage, forward: ForwardedRequest): Outgo
 }
 
 export function forwardHttp(
-  req: IncomingMessage, res: ServerResponse, target: PrivateTarget, forward: ForwardedRequest, onFailure: () => void,
+  req: IncomingMessage, res: ServerResponse, target: UpstreamTarget, forward: ForwardedRequest, onFailure: () => void,
+  dial: UpstreamDial = connect,
 ): void {
   const upstream = request({
-    ...target, method: req.method, path: req.url,
-    headers: upstreamHeaders(req, forward), agent: false,
+    host: target.host, port: target.port, method: req.method, path: req.url,
+    headers: upstreamHeaders(req, forward, target),
+    ...(target.scheme === "https" ? { createConnection: () => dialTls(target, dial) } : { agent: false }),
   }, (response) => {
     response.once("error", () => res.destroy());
     const headers = endToEnd(response.headers);
@@ -80,7 +89,7 @@ export function forwardHttp(
   });
   const timeout = setTimeout(() => upstream.destroy(new Error("upstream-connect-timeout")), UPSTREAM_CONNECT_TIMEOUT_MILLISECONDS);
   upstream.once("socket", (socket) => {
-    if (socket.connecting) socket.once("connect", () => clearTimeout(timeout));
+    if (socket.connecting) socket.once(target.scheme === "https" ? "secureConnect" : "connect", () => clearTimeout(timeout));
     else clearTimeout(timeout);
   });
   upstream.once("close", () => clearTimeout(timeout));
@@ -95,9 +104,11 @@ export function forwardHttp(
 }
 
 export function forwardUpgrade(
-  req: IncomingMessage, client: Duplex, head: Buffer, target: PrivateTarget, forward: ForwardedRequest, onFailure: () => void,
+  req: IncomingMessage, client: Duplex, head: Buffer, target: UpstreamTarget, forward: ForwardedRequest, onFailure: () => void,
+  dial: UpstreamDial = connect,
 ): void {
-  const upstream = createConnection(target);
+  const upstream: Socket = target.scheme === "https"
+    ? dialTls(target, dial) : createConnection({ host: target.host, port: target.port });
   let connected = false;
   upstream.setTimeout(UPSTREAM_CONNECT_TIMEOUT_MILLISECONDS);
   upstream.on("timeout", () => upstream.destroy(new Error("upstream-timeout")));
@@ -108,10 +119,10 @@ export function forwardUpgrade(
     else onFailure();
   });
   client.once("close", () => upstream.destroy());
-  upstream.once("connect", () => {
+  upstream.once(target.scheme === "https" ? "secureConnect" : "connect", () => {
     connected = true;
     upstream.setTimeout(UPGRADE_IDLE_TIMEOUT_SECONDS * 1000);
-    const headers = upstreamHeaders(req, forward);
+    const headers = upstreamHeaders(req, forward, target);
     headers.connection = "Upgrade";
     headers.upgrade = "websocket";
     const lines = [`${req.method} ${req.url} HTTP/${req.httpVersion}`];

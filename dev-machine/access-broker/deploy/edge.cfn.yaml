@@ -31,6 +31,9 @@ Parameters:
   SeedImageUri:
     Type: String
     Default: public.ecr.aws/docker/library/busybox:1.37
+  ProvisionDomains:
+    Type: String
+    Default: ".e2b.app"
 
 Resources:
   Logs:
@@ -207,6 +210,7 @@ Resources:
             - { Name: BROKER_STATE_DIR, Value: /var/lib/broker }
             - { Name: BROKER_CONSOLE_MACHINE_URL, Value: !Ref ConsoleMachineUrl }
             - { Name: BROKER_EDGE_CREDENTIAL_FILE, Value: /var/lib/broker/seed-credential.json }
+            - { Name: SDLC_MACHINE_PROVISION_DOMAINS, Value: !Ref ProvisionDomains }
           LogConfiguration:
             LogDriver: awslogs
             Options:
