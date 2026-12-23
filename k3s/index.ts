@@ -44,6 +44,11 @@ import {
 } from "./workload-volumes";
 import { ProbeSchema, buildProbe } from "./workload-probes";
 import {
+  ResourceQuantitySchema,
+  buildResources,
+  type ResourceQuantity,
+} from "./workload-resources";
+import {
   PostgresClusterConfigSchema,
   buildPostgresClusterSpec,
 } from "./postgres-cluster";
@@ -161,12 +166,6 @@ const AdditionalDiskSchema = z.object({
   sizeGb: z.number().min(1).max(65536),
   type: DiskType.default("pd-balanced"),
   autoDelete: z.boolean().default(true),
-});
-
-// Cluster-wide default container resource quantities.
-const ResourceQuantitySchema = z.object({
-  cpu: z.string().describe('CPU quantity, e.g. "500m" or "2"'),
-  memory: z.string().describe('Memory quantity, e.g. "512Mi" or "2Gi"'),
 });
 
 // Per-namespace ResourceQuota applied during allocateWithPulumiCtx.
@@ -4607,11 +4606,6 @@ async function waitForRollout(
 
 // ---- Workload Builder Helpers ----
 
-interface ResourceQuantity {
-  cpu: string;
-  memory: string;
-}
-
 interface WorkloadBuilderBase {
   name: string;
   namespaceName: string;
@@ -4625,19 +4619,6 @@ interface WorkloadBuilderBase {
     (strings: TemplateStringsArray, ...values: any[]): string;
   };
   opts: pulumi.CustomResourceOptions;
-}
-
-function buildResources(
-  limits: ResourceQuantity | undefined,
-  requests: ResourceQuantity | undefined,
-): k8s.types.input.core.v1.ResourceRequirements | undefined {
-  if (!limits && !requests) return undefined;
-  return {
-    limits: limits ? { cpu: limits.cpu, memory: limits.memory } : undefined,
-    requests: requests
-      ? { cpu: requests.cpu, memory: requests.memory }
-      : undefined,
-  };
 }
 
 function buildTolerations(
