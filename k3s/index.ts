@@ -1631,9 +1631,12 @@ component.implement(gcloudDeclaration, {
       };
     });
 
-    state.defaultResourceLimits = pulumi.output(defaultResourceLimits);
-    state.defaultResourceRequests = pulumi.output(defaultResourceRequests);
-    state.defaultNamespaceQuota = pulumi.output(defaultNamespaceQuota);
+    state.defaultResourceLimits =
+      defaultResourceLimits as typeof state.defaultResourceLimits;
+    state.defaultResourceRequests =
+      defaultResourceRequests as typeof state.defaultResourceRequests;
+    state.defaultNamespaceQuota =
+      defaultNamespaceQuota as typeof state.defaultNamespaceQuota;
     (state as any).useCnpgOperator = Object.keys(config.postgresClusterConfig).length > 0;
 
     // ---- 8b. Create the default "components" Namespace ----
@@ -1964,6 +1967,7 @@ loki.write "grafana_cloud" {
         $`cnpg-operator`,
         {
           chart: "cloudnative-pg",
+          version: "0.29.1",
           namespace: "cnpg-system",
           createNamespace: true,
           repositoryOpts: {
