@@ -31,6 +31,8 @@ import type { AwsEc2AllocationState, AwsEc2Configuration, AwsEc2Credentials, Aws
 type Context = TaskRealizationContext<AwsEc2Configuration, AwsEc2Credentials, AwsEc2AllocationState, AwsEc2RunState>;
 type Account = TaskEnactmentAccount<AwsEc2AllocationState, AwsEc2RunState>;
 
+export const TRANSITION_WAIT_MILLISECONDS = 30_000;
+
 const protectedTags = {
   run: "sdlc:run-digest",
   configuration: "sdlc:configuration-digest",
@@ -56,10 +58,9 @@ function account(context: Context, additions: Partial<Account>): Account {
 }
 
 function standing(state: string, paused: boolean): Exclude<ProviderTestimony, { kind: "silent" }>["standing"] {
-  if (state === "pending") return "pending";
+  if (state === "pending" || state === "stopping" || state === "shutting-down") return "pending";
   if (state === "running") return "live";
   if (state === "stopped") return paused ? "paused" : "conflict";
-  if (state === "stopping" || state === "shutting-down") return "terminal";
   if (state === "terminated" || state === "missing") return "gone";
   return "conflict";
 }
@@ -203,13 +204,36 @@ export function createObserve(dependencies: AwsEc2Dependencies) {
   };
 }
 
-async function pollState(dependencies: AwsEc2Dependencies, context: Context, wanted: string) {
+type PendingTransition = { kind: "pending"; output: any; instance: any };
+
+async function pollState(
+  dependencies: AwsEc2Dependencies,
+  context: Context,
+  wanted: string,
+): Promise<Awaited<ReturnType<typeof readScopedInstance>> | PendingTransition> {
+  const deadline = dependencies.now().getTime() + TRANSITION_WAIT_MILLISECONDS;
   for (;;) {
     const scoped = await readScopedInstance(dependencies, context);
     if (scoped.kind !== "found") return scoped;
     if (scoped.instance.State?.Name === wanted) return scoped;
-    await dependencies.sleep(context.configuration.lifecycle.providerPollMilliseconds);
+    const remaining = deadline - dependencies.now().getTime();
+    if (remaining <= 0) return { ...scoped, kind: "pending" };
+    await dependencies.sleep(Math.min(remaining, context.configuration.lifecycle.providerPollMilliseconds));
   }
+}
+
+function pendingAccount(
+  dependencies: AwsEc2Dependencies,
+  context: Context,
+  transition: PendingTransition,
+  runState: AwsEc2RunState,
+  environmentStatus: EnvironmentStatusReport,
+): Account {
+  return account(context, {
+    runState: { ...runState, lastProviderState: transition.instance.State?.Name as AwsEc2RunState["lastProviderState"] },
+    environmentStatus,
+    providerTestimony: { kind: "witnessed", standing: "pending", observedAt: dependencies.now().toISOString(), native: nativeJSON(transition.output) },
+  });
 }
 
 export function createPause(dependencies: AwsEc2Dependencies) {
@@ -221,6 +245,7 @@ export function createPause(dependencies: AwsEc2Dependencies) {
         return account(context, { outcome: taskProviderRefusal("ec2-pause-state-invalid", scoped.kind === "found" ? nativeJSON(scoped.output) : scoped.native) });
       if (state !== "running") {
         const stopped = await pollState(dependencies, context, "stopped");
+        if (stopped.kind === "pending") return pendingAccount(dependencies, context, stopped, context.runState!, context.environmentStatus);
         if (stopped.kind !== "found") return account(context, { outcome: taskProviderRefusal("ec2-hibernation-unwitnessed", stopped.native) });
         const pausedAt = context.runState!.pauseWitnessedAt ?? dependencies.now().toISOString();
         const converged = { ...context.runState!, lastProviderState: "stopped" as const, pauseWitnessedAt: pausedAt };
@@ -247,6 +272,7 @@ export function createPause(dependencies: AwsEc2Dependencies) {
       if (scoped.instance.HibernationOptions?.Configured !== true || response.StoppingInstances?.[0]?.InstanceId !== context.runState!.instanceId)
         return account(context, { runState, environmentStatus, outcome: taskProviderRefusal("ec2-hibernation-unwitnessed", nativeJSON(response)) });
       const stopped = await pollState(dependencies, context, "stopped");
+      if (stopped.kind === "pending") return pendingAccount(dependencies, context, stopped, runState, environmentStatus);
       if (stopped.kind !== "found") return account(context, { runState, environmentStatus, outcome: taskProviderRefusal("ec2-hibernation-unwitnessed", stopped.native) });
       const pausedAt = dependencies.now().toISOString();
       runState = { ...runState, lastProviderState: "stopped", pauseWitnessedAt: pausedAt };
@@ -279,6 +305,7 @@ export function createResume(dependencies: AwsEc2Dependencies) {
       );
       if (state === "stopped") await dependencies.ec2.send(new StartInstancesCommand({ InstanceIds: [context.runState!.instanceId] }));
       const running = await pollState(dependencies, context, "running");
+      if (running.kind === "pending") return pendingAccount(dependencies, context, running, context.runState!, context.environmentStatus);
       if (running.kind !== "found") return account(context, { outcome: taskProviderLostAnswer("StartInstances", running.native) });
       let environmentStatus = await environment(dependencies, context);
       let runState = context.runState!;
@@ -310,8 +337,9 @@ export function createCancel(dependencies: AwsEc2Dependencies) {
       let carriage = context.runState.carriage;
       let environmentStatus: EnvironmentStatusReport;
       let terminal;
-      if (scoped.kind === "missing" || scoped.instance.State?.Name === "stopped" || scoped.instance.State?.Name === "terminated") {
-        terminal = scoped.kind === "found" && scoped.instance.State?.Name === "stopped"
+      const state = scoped.kind === "found" ? scoped.instance.State?.Name : "missing";
+      if (state === "missing" || state === "stopped" || state === "shutting-down" || state === "terminated") {
+        terminal = state === "stopped" || state === "shutting-down"
           ? await terminate(dependencies, context)
           : scoped;
         environmentStatus = await environment(dependencies, context);
@@ -327,8 +355,10 @@ export function createCancel(dependencies: AwsEc2Dependencies) {
         }
         terminal = await terminate(dependencies, context);
       }
+      const runState = { ...context.runState, carriage, commandSequence: carriage.lastCommandSequence };
+      if (terminal.kind === "pending") return pendingAccount(dependencies, context, terminal, runState, environmentStatus);
       const native = terminal.kind === "found" ? nativeJSON(terminal.output) : terminal.native;
-      return account(context, { runState: { ...context.runState, carriage, commandSequence: carriage.lastCommandSequence, lastProviderState: terminal.kind === "missing" ? "missing" : "terminated" }, environmentStatus, providerTestimony: { kind: "witnessed", standing: terminal.kind === "conflict" ? "conflict" : terminal.kind === "missing" ? "gone" : "terminal", observedAt: dependencies.now().toISOString(), native }, outcome: terminal.kind === "conflict" ? taskProviderRefusal("ec2-run-scope-conflict", null) : { kind: "witnessed" } });
+      return account(context, { runState: { ...runState, lastProviderState: terminal.kind === "missing" ? "missing" : "terminated" }, environmentStatus, providerTestimony: { kind: "witnessed", standing: terminal.kind === "conflict" ? "conflict" : terminal.kind === "missing" ? "gone" : "terminal", observedAt: dependencies.now().toISOString(), native }, outcome: terminal.kind === "conflict" ? taskProviderRefusal("ec2-run-scope-conflict", null) : { kind: "witnessed" } });
     } catch (error) {
       return account(context, { outcome: typeof error === "object" && error !== null && "kind" in error ? error as any : classifyAwsError("Cancel", "mutation", error) });
     }
@@ -343,6 +373,7 @@ export function createRetire(dependencies: AwsEc2Dependencies) {
       let terminal: Awaited<ReturnType<typeof pollState>> = scoped;
       if (scoped.kind === "found" && scoped.instance.State?.Name !== "terminated") terminal = await terminate(dependencies, context);
       if (terminal.kind === "conflict") return account(context, { providerTestimony: { kind: "witnessed", standing: "conflict", observedAt: dependencies.now().toISOString(), native: terminal.native }, outcome: taskProviderRefusal("ec2-run-scope-conflict", null) });
+      if (terminal.kind === "pending") return pendingAccount(dependencies, context, terminal, context.runState, context.environmentStatus);
       await sweepWorkingMaterials(dependencies.s3, context.runState.carriage);
       const attached = context.configuration.attachedVolume;
       if (context.runState.attachedVolumeOwnership === "run" && context.runState.attachedVolumeId && attached.mode === "create-per-run" && attached.deleteOnRetire) {

@@ -28,10 +28,10 @@ import { ordinaryEc2Input, packageEc2Program, putWorkingMaterials } from "./deli
 import { machineClassConfiguration } from "./machine-class";
 import { awsCloudInitProgram, awsGuestCarriageProgram } from "./guest";
 import type { AwsEc2Dependencies } from "./index";
+import { TRANSITION_WAIT_MILLISECONDS } from "./lifecycle";
 import type { AwsEc2AllocationState, AwsEc2Configuration, AwsEc2Credentials, AwsEc2RunState } from "./schemas";
 
 type Context = TaskRealizationContext<AwsEc2Configuration, AwsEc2Credentials, AwsEc2AllocationState, AwsEc2RunState>;
-const ROOT_VOLUME_SETTLE_MILLISECONDS = 120_000;
 const protectedTagKeys = ["sdlc:run-digest", "sdlc:configuration-digest", "sdlc:archive-sha256", "sdlc:tree-sha256", "sdlc:client-token"];
 
 function ebsShape(volume: AwsEc2Configuration["rootVolume"] | Extract<AwsEc2Configuration["attachedVolume"], { mode: "create-per-run" | "persistent-keyed" }>) {
@@ -103,6 +103,25 @@ function exactInstance(instance: any, input: RunInstancesCommandInput, allocatio
   return instance && instance.ImageId === input.ImageId && instance.InstanceType === input.InstanceType && instance.SubnetId === allocation.network.subnetId && instance.IamInstanceProfile?.Arn === allocation.instanceProfileArn && instance.HibernationOptions?.Configured === true && protectedTagKeys.every((key) => tags[key] === expectedTags[key]);
 }
 
+async function availableVolumeId(
+  dependencies: AwsEc2Dependencies,
+  context: Context,
+  volumeId: string,
+  initialState: Volume["State"],
+): Promise<string> {
+  const deadline = dependencies.now().getTime() + TRANSITION_WAIT_MILLISECONDS;
+  let state = initialState;
+  while (state === "creating") {
+    const remaining = deadline - dependencies.now().getTime();
+    if (remaining <= 0) break;
+    await dependencies.sleep(Math.min(remaining, context.configuration.lifecycle.providerPollMilliseconds));
+    const result = await dependencies.ec2.send(new DescribeVolumesCommand({ VolumeIds: [volumeId] }));
+    state = result.Volumes?.[0]?.State;
+  }
+  if (state !== "available") throw taskProviderLostAnswer("CreateVolume", { volumeId });
+  return volumeId;
+}
+
 async function persistentVolumeId(
   dependencies: AwsEc2Dependencies,
   context: Context,
@@ -131,12 +150,12 @@ async function persistentVolumeId(
     throw taskProviderRefusal("ec2-persistent-volume-ambiguous", awsNativeJSON(described));
   const existing = volumes[0];
   if (existing) {
-    if (existing.State !== "available")
+    if (existing.State !== "available" && existing.State !== "creating")
       throw taskProviderRefusal("ec2-persistent-volume-in-use", awsNativeJSON(described));
     if (existing.AvailabilityZone !== zone)
       throw taskProviderRefusal("ec2-persistent-volume-zone-mismatch", awsNativeJSON(described));
     if (!existing.VolumeId) throw taskProviderLostAnswer("DescribeVolumes", null);
-    return existing.VolumeId;
+    return availableVolumeId(dependencies, context, existing.VolumeId, existing.State);
   }
 
   const { VolumeSize, ...shape } = ebsShape(volume);
@@ -145,16 +164,8 @@ async function persistentVolumeId(
     ClientToken: sha256(`create\0${keyDigest}`),
     TagSpecifications: [{ ResourceType: "volume", Tags: tags }],
   }));
-  const volumeId = created.VolumeId;
-  if (!volumeId) throw taskProviderLostAnswer("CreateVolume", null);
-  let state = created.State;
-  while (state === "creating") {
-    await dependencies.sleep(context.configuration.lifecycle.providerPollMilliseconds);
-    const result = await dependencies.ec2.send(new DescribeVolumesCommand({ VolumeIds: [volumeId] }));
-    state = result.Volumes?.[0]?.State;
-  }
-  if (state !== "available") throw taskProviderLostAnswer("CreateVolume", { volumeId });
-  return volumeId;
+  if (!created.VolumeId) throw taskProviderLostAnswer("CreateVolume", null);
+  return availableVolumeId(dependencies, context, created.VolumeId, created.State);
 }
 
 export function createLaunch(dependencies: AwsEc2Dependencies) {
@@ -258,7 +269,7 @@ export function createLaunch(dependencies: AwsEc2Dependencies) {
       const instanceId = output.Instances?.[0]?.InstanceId;
       if (!instanceId) return { ...base, outcome: taskProviderLostAnswer("RunInstances", null) };
       let rootVolumeId: string | undefined;
-      const settleDeadline = dependencies.now().getTime() + ROOT_VOLUME_SETTLE_MILLISECONDS;
+      const settleDeadline = dependencies.now().getTime() + TRANSITION_WAIT_MILLISECONDS;
       for (let attempt = 0; !rootVolumeId && (attempt === 0 || dependencies.now().getTime() < settleDeadline); attempt += 1) {
         if (attempt > 0) await dependencies.sleep(Math.min(context.configuration.lifecycle.providerPollMilliseconds, Math.max(0, settleDeadline - dependencies.now().getTime())));
         const described = await dependencies.ec2.send(new DescribeInstancesCommand({ InstanceIds: [instanceId] }));

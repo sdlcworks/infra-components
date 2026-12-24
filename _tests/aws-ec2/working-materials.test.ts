@@ -319,11 +319,22 @@ test("retiring the run sweeps every act's working materials", async () => {
   assert.deepEqual([...w.objects.keys()].filter((key) => key.startsWith(materialsPrefix)), []);
 });
 
-async function launchSettling(unmappedDescriptions: number, pollMilliseconds = 100) {
+const keyedVolume = {
+  mode: "persistent-keyed", deviceName: "/dev/sdf", keyInputPointer: "/machine", deleteOnRetire: false,
+  volumeType: "gp3", sizeGiB: 64, iops: null, throughputMiBps: null, encrypted: true, kmsKeyId: null,
+};
+
+async function launchSettling(unmappedDescriptions: number, pollMilliseconds = 100, keyed: { exists: boolean; states: string[] } | null = null) {
   const world = bucket();
   let described = 0;
   const describedCount = () => described;
   let tags: Array<{ Key: string; Value: string }> = [];
+  const volumeStates = [...(keyed?.states ?? [])];
+  const keyedVolumeReading = () => ({
+    VolumeId: "vol-keyed", AvailabilityZone: "test-region-1a",
+    State: volumeStates.length > 1 ? volumeStates.shift() : volumeStates[0],
+  });
+  let attached = false;
   const ec2 = {
     async send(command: any) {
       const name = command.constructor.name;
@@ -332,6 +343,13 @@ async function launchSettling(unmappedDescriptions: number, pollMilliseconds = 1
         tags = command.input.TagSpecifications[0].Tags;
         return { Instances: [{ InstanceId: "i-settling" }] };
       }
+      if (name === "DescribeVolumesCommand")
+        return { Volumes: command.input.VolumeIds || keyed?.exists ? [keyedVolumeReading()] : [] };
+      if (name === "CreateVolumeCommand") return keyedVolumeReading();
+      if (name === "AttachVolumeCommand") {
+        attached = true;
+        return {};
+      }
       if (name !== "DescribeInstancesCommand") throw new Error("unexpected ec2 " + name);
       described += 1;
       return {
@@ -339,7 +357,10 @@ async function launchSettling(unmappedDescriptions: number, pollMilliseconds = 1
           InstanceId: "i-settling", ImageId: "ami-test-invalid", InstanceType: "m6i.large", SubnetId: "subnet-test-invalid",
           IamInstanceProfile: { Arn: "arn:test:invalid:instance-profile/machine" }, HibernationOptions: { Configured: true },
           State: { Name: "pending" }, Tags: tags,
-          BlockDeviceMappings: described > unmappedDescriptions ? [{ DeviceName: "/dev/xvda", Ebs: { VolumeId: "vol-settled" } }] : [],
+          BlockDeviceMappings: [
+            ...(described > unmappedDescriptions ? [{ DeviceName: "/dev/xvda", Ebs: { VolumeId: "vol-settled" } }] : []),
+            ...(attached ? [{ DeviceName: keyedVolume.deviceName, Ebs: { VolumeId: "vol-keyed" } }] : []),
+          ],
         }] }],
       };
     },
@@ -349,6 +370,10 @@ async function launchSettling(unmappedDescriptions: number, pollMilliseconds = 1
   const sleep = async (milliseconds: number) => { slept.push(milliseconds); clock += milliseconds; };
   const context = launchContext({ cognitionFacet: null, machineSession });
   context.configuration.lifecycle.providerPollMilliseconds = pollMilliseconds;
+  if (keyed) {
+    context.configuration.attachedVolume = keyedVolume;
+    context.inputDocument = { machine: "machine-1" };
+  }
   const account = await createLaunch({ ec2, iam: { send: async () => ({}) }, s3: world.s3, now: () => new Date(clock), sleep } as any)(context);
   return { ...world, account, slept, described: describedCount() };
 }
@@ -366,11 +391,25 @@ test("launch loses the answer when the root volume never maps within its time bo
   const { account, objects, slept } = await launchSettling(Number.POSITIVE_INFINITY);
   assert.equal(account.outcome.kind, "lost-answer");
   assert.ok(!objects.has(`${runPrefix}/launch-ready.json`));
-  assert.equal(slept.reduce((total, milliseconds) => total + milliseconds, 0), 120_000);
+  assert.equal(slept.reduce((total, milliseconds) => total + milliseconds, 0), 30_000);
 });
 
 test("a slow provider poll cadence never stretches the root volume wait past its time bound", async () => {
   const { account, slept } = await launchSettling(Number.POSITIVE_INFINITY, 45_000);
   assert.equal(account.outcome.kind, "lost-answer");
-  assert.deepEqual(slept, [45_000, 45_000, 30_000]);
+  assert.deepEqual(slept, [30_000]);
+});
+
+test("launch waits for its own volume that is still being created", async () => {
+  const { account, calls } = await launchSettling(0, 100, { exists: true, states: ["creating", "creating", "available"] });
+  assert.deepEqual(account.outcome, { kind: "witnessed" });
+  assert.equal(account.runState.attachedVolumeId, "vol-keyed");
+  assert.equal(calls.includes("ec2:CreateVolumeCommand"), false);
+});
+
+test("launch loses the answer when a volume never finishes creating", async () => {
+  const { account, slept } = await launchSettling(0, 100, { exists: false, states: ["creating"] });
+  assert.equal(account.outcome.kind, "lost-answer");
+  assert.equal((account.outcome as any).operation, "CreateVolume");
+  assert.equal(slept.reduce((total, milliseconds) => total + milliseconds, 0), 30_000);
 });

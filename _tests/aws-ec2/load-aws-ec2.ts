@@ -9,6 +9,14 @@ function realization(member: string) {
   return import(join(import.meta.dir, "..", "..", "task-providers", "aws-ec2", member));
 }
 
+export function loadAwsCommon(): Promise<typeof import("../../task-providers/aws-ec2/aws-common")> {
+  return realization("aws-common.ts");
+}
+
+export function loadClient(): Promise<typeof import("../../task-providers/aws-ec2/client")> {
+  return realization("client.ts");
+}
+
 export function loadGuest(): Promise<typeof import("../../task-providers/aws-ec2/guest")> {
   return realization("guest.ts");
 }
