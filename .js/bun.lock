@@ -28,7 +28,7 @@
         "@pulumi/pulumi": "3.213.0",
         "@pulumi/tailscale": "0.30.0",
         "@pulumi/tls": "^5.3.0",
-        "@sdlcworks/components": "https://github.com/sdlcworks/public-releases/releases/download/components/0.0.94/sdlcworks-components-0.0.94.tgz",
+        "@sdlcworks/components": "https://github.com/sdlcworks/public-releases/releases/download/components/0.0.95/sdlcworks-components-0.0.95.tgz",
         "@smithy/node-http-handler": "4.9.13",
         "e2b": "2.68.0",
         "js-yaml": "^4.1.1",
@@ -232,7 +232,7 @@
 
     "@pulumi/tls": ["@pulumi/tls@5.5.1", "", { "dependencies": { "@pulumi/pulumi": "^3.142.0" } }, "sha512-xwOtj3Ytb3GyXRaLDQ/Aldtwy3RQvmRi6yvZ0kEl++ldrwlRWWcpYnLYC0sWtlXhEonxdi3bne1Mijk80AKdBw=="],
 
-    "@sdlcworks/components": ["@sdlcworks/components@https://github.com/sdlcworks/public-releases/releases/download/components/0.0.94/sdlcworks-components-0.0.94.tgz", { "dependencies": { "@sdlcworks/providers": "https://github.com/sdlcworks/public-releases/releases/download/providers/0.0.4/sdlcworks-providers-0.0.4.tgz" }, "peerDependencies": { "@pulumi/aws": "^7.14.0", "@pulumi/cloudflare": "6.19.0", "@pulumi/gcp": "^9.6.0", "@pulumi/pulumi": "3.213.0", "typescript": "^5.0.0", "zod": "^4.0.0" }, "optionalPeers": ["@pulumi/aws", "@pulumi/cloudflare", "@pulumi/gcp"] }, "sha512-k3SEBpNzjCCExNrkn5qhghavPKQGSLnNMW51KmnnIdvw6nmvD+4j+RpDV4VWs2ONM4jBcXMzPBuw4QH/O6xpvA=="],
+    "@sdlcworks/components": ["@sdlcworks/components@https://github.com/sdlcworks/public-releases/releases/download/components/0.0.95/sdlcworks-components-0.0.95.tgz", { "dependencies": { "@sdlcworks/providers": "https://github.com/sdlcworks/public-releases/releases/download/providers/0.0.4/sdlcworks-providers-0.0.4.tgz" }, "peerDependencies": { "@pulumi/aws": "^7.14.0", "@pulumi/cloudflare": "6.19.0", "@pulumi/gcp": "^9.6.0", "@pulumi/pulumi": "3.213.0", "typescript": "^5.0.0", "zod": "^4.0.0" }, "optionalPeers": ["@pulumi/aws", "@pulumi/cloudflare", "@pulumi/gcp"] }, "sha512-Nzx5x6vkhGUT8pNHUKp0iST+aGUy5tm9m4A+qzWB5yegD8+WRUGAIklgYhgMtVtoifD9S4yuiKbp0UbAxJPwCw=="],
 
     "@sdlcworks/providers": ["@sdlcworks/providers@https://github.com/sdlcworks/public-releases/releases/download/providers/0.0.4/sdlcworks-providers-0.0.4.tgz", { "peerDependencies": { "zod": "^4.0.0" } }, "sha512-MFTdj0/P5kamwIzuinWSUJ3Y9I4deXF5TOO1Qvnqu+I2CQgZ4NuWzsy4bAXAcK+LkxXj0jqhN6OLAbuk+8qqRw=="],
 
