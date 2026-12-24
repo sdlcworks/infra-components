@@ -1886,6 +1886,7 @@ loki.write "grafana_cloud" {
           $`grafana-alloy`,
           {
             chart: "alloy",
+            version: "1.16.0",
             name: "alloy",
             namespace: "monitoring",
             createNamespace: true,

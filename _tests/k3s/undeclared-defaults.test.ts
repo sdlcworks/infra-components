@@ -153,3 +153,21 @@ test("the postgres operator release names an exact chart version", async () => {
   const [operator] = ofType(".Release").filter(({ chart }) => chart === "cloudnative-pg");
   expect(operator.version).toBe("0.29.1");
 });
+
+test("the monitoring agent release names an exact chart version", async () => {
+  await provisionThenAllocate({
+    monitoring: {
+      enabled: true,
+      mode: "hosted",
+      grafanaCloud: {
+        apiKey: "unused",
+        prometheusEndpoint: "https://metrics.invalid",
+        lokiEndpoint: "https://logs.invalid",
+        instanceId: "1",
+        lokiUserId: "2",
+      },
+    },
+  });
+  const [agent] = ofType(".Release").filter(({ chart }) => chart === "alloy");
+  expect(agent.version).toBe("1.16.0");
+});
