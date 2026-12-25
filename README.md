@@ -43,7 +43,6 @@ Users reference this repo as an infra source in their SDLC project configuration
 | `artifact-registries/gcp-artifact-registry/` | GCP Artifact Registry (Docker, npm) |
 | `artifact-registries/github-releases/` | GitHub Releases |
 | `artifact-registries/azure-devops-npm/` | Azure DevOps npm feed |
-| `artifact-registries/npm-public/` | Public npm registry |
 
 ### URL Registers
 

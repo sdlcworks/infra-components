@@ -63,7 +63,7 @@ const credentialed: Credentialed[] = [
 ];
 
 const worldOnly = [
-  "azure", "discord", "github", "gitlab", "google-workspace", "local-linux", "local-macos", "machine-local", "npm",
+  "azure", "discord", "github", "gitlab", "google-workspace", "local-linux", "local-macos", "machine-local",
   "slack", "tailscale",
 ];
 
