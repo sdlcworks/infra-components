@@ -1,0 +1,12 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "rootDir": "../..",
+    "types": ["bun"]
+  },
+  "include": [
+    "../../task-providers/aws-ec2/**",
+    "./*.ts"
+  ]
+}

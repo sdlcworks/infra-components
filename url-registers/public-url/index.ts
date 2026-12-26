@@ -1,3 +1,5 @@
+import cloudflareDeclaration from "../../providers/cloudflare";
+
 import * as pulumi from "@pulumi/pulumi";
 import * as cloudflare from "@pulumi/cloudflare";
 import * as gcp from "@pulumi/gcp";
@@ -11,7 +13,6 @@ import {
   type ProxiedRoute,
 } from "./dns-cloudflare";
 import { provisionGcpLb } from "./ingress-gcp";
-import { cloudflareProviderFromCredentials } from "../../_internal/cloudflare-provider";
 
 // Single URL register that owns the co-required invariant: a public hostname
 // is BOTH published in DNS AND accepted by the backend's ingress. Splitting
@@ -58,26 +59,15 @@ const register = new URLRegister({
   configSchema: ConfigSchema,
 });
 
-register.implement("cloudflare", {
+register.implement(cloudflareDeclaration, {
   provision: async (ctx) => {
     const config = ctx.config as unknown as Config;
     const { components, $ } = ctx;
 
-    const cfProvider = cloudflareProviderFromCredentials(
-      $`cf-provider`,
-      ctx.getCredentials,
-    );
-    const cfCreds = ctx.getCredentials() as { CLOUDFLARE_ACCOUNT_ID?: string };
-    const accountId = cfCreds.CLOUDFLARE_ACCOUNT_ID;
-    if (!accountId) {
-      throw new Error(
-        "public-url: CLOUDFLARE_ACCOUNT_ID missing in credentials",
-      );
-    }
-
+    const cfCreds = ctx.provider;
     const zone = cloudflare.getZoneOutput(
       { filter: { name: config.domain } },
-      { provider: cfProvider },
+      { provider: ctx.actor },
     );
 
     // GCP provider needed only if any record is gcp-lb mode. Constructed
@@ -135,7 +125,7 @@ register.implement("cloudflare", {
           fqdn,
           target: originHost,
           proxied: true,
-          provider: cfProvider,
+          provider: ctx.actor,
         });
         if (!entry.metadata.requiredHost) {
           proxiedRoutes.push({ appName, fqdn, originHost });
@@ -166,23 +156,27 @@ register.implement("cloudflare", {
         zoneId: zone.zoneId,
         fqdn,
         ipAddress: lb.ipAddress,
-        provider: cfProvider,
+        provider: ctx.actor,
       });
 
       results[appName] = lb.publicUrl;
     }
 
     if (proxiedRoutes.length > 0) {
+      const accountId = cfCreds.CLOUDFLARE_ACCOUNT_ID;
+      if (!accountId) {
+        throw new Error("public-url: CLOUDFLARE_ACCOUNT_ID is required for proxied host-rewrite routes");
+      }
       createWorkerHostRewrite($, {
         accountId,
         zoneId: zone.zoneId,
         routes: proxiedRoutes,
-        provider: cfProvider,
+        provider: ctx.actor,
       });
     }
 
     return results;
   },
-});
+}, ["name-registration"] as const);
 
 export default register;

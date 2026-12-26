@@ -1,3 +1,5 @@
+import awsDeclaration from "../providers/aws";
+
 import { z } from "zod";
 
 import { InfraComponent } from "@sdlcworks/components";
@@ -323,11 +325,9 @@ const component = new InfraComponent({
   }),
 });
 
-component.implement("aws", {
-  pulumi: async ({ $, inputs, aws: provider }) => {
-    const awsOpts: pulumi.CustomResourceOptions = provider
-      ? { provider }
-      : {};
+component.implement(awsDeclaration, {
+  pulumi: async ({ $, inputs, actor }) => {
+    const awsOpts: pulumi.CustomResourceOptions = { provider: actor };
 
     const {
       type,
@@ -557,7 +557,7 @@ component.implement("aws", {
       securityGroupId: securityGroup.id,
     };
   },
-});
+}, ["infrastructure"] as const);
 
 function validateAbsentNetworkSettings(
   config: z.infer<typeof ConfigSchema>,

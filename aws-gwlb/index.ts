@@ -1,3 +1,5 @@
+import awsDeclaration from "../providers/aws";
+
 import { z } from "zod";
 import {
   InfraComponent,
@@ -64,11 +66,11 @@ const component = new InfraComponent({
   }),
 });
 
-component.implement("aws", {
+component.implement(awsDeclaration, {
   stateSchema: z.object({}),
   initialState: {},
 
-  pulumi: async ({ $, inputs, aws: provider }) => {
+  pulumi: async ({ $, inputs, actor }) => {
     const {
       vpcId,
       subnetIds,
@@ -79,7 +81,7 @@ component.implement("aws", {
       crossZone,
     } = inputs as Config;
 
-    const awsOpts: pulumi.CustomResourceOptions = { provider };
+    const awsOpts: pulumi.CustomResourceOptions = { provider: actor };
 
     let targetType: "ip" | "instance" | undefined;
 
@@ -224,6 +226,6 @@ component.implement("aws", {
       targetGroupArn: targetGroup.arn,
     };
   },
-});
+}, ["infrastructure"] as const);
 
 export default component;

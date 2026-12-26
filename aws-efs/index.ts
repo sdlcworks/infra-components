@@ -1,3 +1,5 @@
+import awsDeclaration from "../providers/aws";
+
 import { z } from "zod";
 
 import { InfraComponent } from "@sdlcworks/components";
@@ -336,7 +338,7 @@ function buildFileSystemPolicy(
   });
 }
 
-component.implement("aws", {
+component.implement(awsDeclaration, {
   stateSchema: z.object({
     region: z.string().optional(),
     kmsKeyArnFingerprint: z.string().optional(),
@@ -355,11 +357,9 @@ component.implement("aws", {
     clientSecurityGroupIds: {},
   },
 
-  pulumi: async ({ $, inputs, state, aws: provider }) => {
+  pulumi: async ({ $, inputs, state, actor }) => {
     const config = inputs as Config;
-    const awsOpts: pulumi.CustomResourceOptions = provider
-      ? { provider }
-      : {};
+    const awsOpts: pulumi.CustomResourceOptions = { provider: actor };
     const consumers = resolveConsumers(config.consumers);
     const consumerFingerprints = (state.consumerFingerprints ?? {}) as Record<string, string>;
 
@@ -552,6 +552,6 @@ component.implement("aws", {
 
     return outputs;
   },
-});
+}, ["infrastructure"] as const);
 
 export default component;

@@ -1,3 +1,5 @@
+import awsDeclaration from "../providers/aws";
+
 import { z } from "zod";
 
 import {
@@ -97,7 +99,7 @@ const component = new InfraComponent({
   }),
 });
 
-component.implement("aws", {
+component.implement(awsDeclaration, {
   stateSchema: z.object({
     bucketName: z.string(),
     arn: z.string(),
@@ -111,7 +113,7 @@ component.implement("aws", {
     regionalDomainName: "",
   },
 
-  pulumi: async ({ $, inputs, state, aws: provider }) => {
+  pulumi: async ({ $, inputs, state, actor }) => {
     const {
       versioning,
       forceDestroy,
@@ -121,7 +123,7 @@ component.implement("aws", {
       labels,
     } = inputs as Config;
 
-    const awsOpts: pulumi.CustomResourceOptions = { provider };
+    const awsOpts: pulumi.CustomResourceOptions = { provider: actor };
 
     const bucket = new aws.s3.Bucket(
       $`s3`,
@@ -257,6 +259,6 @@ component.implement("aws", {
       }),
     }),
   ],
-});
+}, ["infrastructure"] as const);
 
 export default component;

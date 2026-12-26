@@ -14,20 +14,47 @@ export type CapturedResource = {
   opts?: Record<string, unknown>;
 };
 
+export type CapturedCall = {
+  args: Record<string, unknown>;
+  opts?: Record<string, unknown>;
+};
+
 export const captured: {
+  r2Buckets: CapturedResource[];
+  r2Domains: CapturedResource[];
   workersScripts: CapturedResource[];
   workersSubdomains: CapturedResource[];
   cloudRunServices: CapturedResource[];
   cloudflareProviders: CapturedResource[];
   dnsRecords: CapturedResource[];
   workerCustomDomains: CapturedResource[];
+  gcpResources: (CapturedResource & { kind: string })[];
+  dynamicResources: (CapturedResource & { kind: string })[];
+  githubProviders: CapturedResource[];
+  githubOrganizationSettings: CapturedResource[];
+  githubMemberships: CapturedResource[];
+  githubRepositoryCollaborators: CapturedResource[];
+  gitlabResources: (CapturedResource & { kind: string })[];
+  gitlabGroupLookups: CapturedCall[];
+  tailscaleResources: (CapturedResource & { kind: string })[];
 } = {
+  r2Buckets: [],
+  r2Domains: [],
   workersScripts: [],
   workersSubdomains: [],
   cloudRunServices: [],
   cloudflareProviders: [],
   dnsRecords: [],
   workerCustomDomains: [],
+  gcpResources: [],
+  dynamicResources: [],
+  githubProviders: [],
+  githubOrganizationSettings: [],
+  githubMemberships: [],
+  githubRepositoryCollaborators: [],
+  gitlabResources: [],
+  gitlabGroupLookups: [],
+  tailscaleResources: [],
 };
 
 export function resetCaptured(): void {
@@ -36,17 +63,173 @@ export function resetCaptured(): void {
   }
 }
 
+class MockOutput<T = unknown> {
+  constructor(readonly value: T) {}
+
+  apply<U>(f: (value: Awaited<T>) => U) {
+    if (this.value instanceof Promise) return output(this.value.then(f));
+    return output(f(this.value as Awaited<T>));
+  }
+
+  async promise(): Promise<T> {
+    return this.value;
+  }
+}
+
+function output<T>(value: T | MockOutput<T>): MockOutput<T> {
+  return value instanceof MockOutput ? value : new MockOutput(value);
+}
+
+function resolveOutputValue(value: unknown): unknown {
+  if (value instanceof MockOutput) return resolveOutputValue(value.value);
+  if (Array.isArray(value)) return value.map(resolveOutputValue);
+  if (value !== null && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, entry]) => [key, resolveOutputValue(entry)]),
+    );
+  }
+  return value;
+}
+
+export function resolveOutput<T>(value: T): T {
+  return resolveOutputValue(value) as T;
+}
+
+class DynamicResource {
+  constructor(
+    _provider: unknown,
+    name: string,
+    inputs: Record<string, unknown>,
+    opts?: Record<string, unknown>,
+  ) {
+    captured.dynamicResources.push({
+      kind: this.constructor.name,
+      name,
+      args: inputs,
+      opts,
+    });
+  }
+}
+
 mock.module("@pulumi/pulumi", () => ({
-  output: (v: unknown) => ({ apply: (f: (x: unknown) => unknown) => f(v) }),
+  output,
   Output: {
-    isInstance: () => false,
-    create: (v: unknown) => v,
+    isInstance: (value: unknown) => value instanceof MockOutput,
+    create: output,
   },
   interpolate: (strings: TemplateStringsArray, ...values: unknown[]) =>
     String.raw({ raw: strings }, ...values),
-  all: (arr: unknown[]) => ({ apply: (f: (x: unknown) => unknown) => f(arr) }),
+  all: (values: unknown) => output(resolveOutputValue(values)),
   secret: (v: unknown) => v,
   Provider: class {},
+  runtime: { isDryRun: () => false },
+  dynamic: { Resource: DynamicResource },
+}));
+
+class GithubResource {
+  id: MockOutput<string>;
+
+  constructor(
+    collection: CapturedResource[],
+    name: string,
+    args: Record<string, unknown>,
+    opts?: Record<string, unknown>,
+  ) {
+    this.id = output(`${name}-external-id`);
+    collection.push({ name, args, opts });
+  }
+}
+
+mock.module("@pulumi/github", () => ({
+  Provider: class extends GithubResource {
+    constructor(name: string, args: Record<string, unknown>, opts?: Record<string, unknown>) {
+      super(captured.githubProviders, name, args, opts);
+    }
+  },
+  OrganizationSettings: class extends GithubResource {
+    constructor(name: string, args: Record<string, unknown>, opts?: Record<string, unknown>) {
+      super(captured.githubOrganizationSettings, name, args, opts);
+    }
+  },
+  Membership: class extends GithubResource {
+    constructor(name: string, args: Record<string, unknown>, opts?: Record<string, unknown>) {
+      super(captured.githubMemberships, name, args, opts);
+    }
+  },
+  RepositoryCollaborator: class extends GithubResource {
+    constructor(name: string, args: Record<string, unknown>, opts?: Record<string, unknown>) {
+      super(captured.githubRepositoryCollaborators, name, args, opts);
+    }
+  },
+}));
+
+class GitlabResource {
+  id: MockOutput<string>;
+
+  constructor(
+    kind: string,
+    name: string,
+    args: Record<string, unknown>,
+    opts?: Record<string, unknown>,
+  ) {
+    this.id = output(`${name}-external-id`);
+    captured.gitlabResources.push({ kind, name, args, opts });
+  }
+}
+
+mock.module("@pulumi/gitlab", () => ({
+  Provider: class extends GitlabResource {
+    constructor(name: string, args: Record<string, unknown>, opts?: Record<string, unknown>) {
+      super("Provider", name, args, opts);
+    }
+  },
+  GroupMembership: class extends GitlabResource {
+    constructor(name: string, args: Record<string, unknown>, opts?: Record<string, unknown>) {
+      super("GroupMembership", name, args, opts);
+    }
+  },
+  ProjectMembership: class extends GitlabResource {
+    constructor(name: string, args: Record<string, unknown>, opts?: Record<string, unknown>) {
+      super("ProjectMembership", name, args, opts);
+    }
+  },
+  getGroupOutput: (
+    args: Record<string, unknown>,
+    opts?: Record<string, unknown>,
+  ) => {
+    captured.gitlabGroupLookups.push({ args, opts });
+    return {
+      groupId: output(321),
+      fullPath: output(String(args.fullPath)),
+    };
+  },
+}));
+
+class TailscaleResource {
+  id: MockOutput<string>;
+
+  constructor(
+    kind: string,
+    name: string,
+    args: Record<string, unknown>,
+    opts?: Record<string, unknown>,
+  ) {
+    this.id = output(`${name}-external-id`);
+    captured.tailscaleResources.push({ kind, name, args, opts });
+  }
+}
+
+mock.module("@pulumi/tailscale", () => ({
+  Provider: class extends TailscaleResource {
+    constructor(name: string, args: Record<string, unknown>, opts?: Record<string, unknown>) {
+      super("Provider", name, args, opts);
+    }
+  },
+  TailnetSettings: class extends TailscaleResource {
+    constructor(name: string, args: Record<string, unknown>, opts?: Record<string, unknown>) {
+      super("TailnetSettings", name, args, opts);
+    }
+  },
 }));
 
 mock.module("@pulumi/cloudflare", () => ({
@@ -55,10 +238,12 @@ mock.module("@pulumi/cloudflare", () => ({
       captured.cloudflareProviders.push({ name, args });
     }
   },
+  R2Bucket: class { constructor(name: string, args: Record<string,unknown>, opts?: Record<string,unknown>) { captured.r2Buckets.push({name,args,opts}); } },
+  R2ManagedDomain: class { domain="public.example.test"; constructor(name: string, args: Record<string,unknown>, opts?: Record<string,unknown>) { captured.r2Domains.push({name,args,opts}); } },
   getZoneOutput: () => ({ zoneId: "zone-1" }),
   DnsRecord: class {
-    constructor(name: string, args: Record<string, unknown>) {
-      captured.dnsRecords.push({ name, args });
+    constructor(name: string, args: Record<string, unknown>, opts?: Record<string, unknown>) {
+      captured.dnsRecords.push({ name, args, opts });
     }
   },
   WorkersScript: class {
@@ -76,8 +261,8 @@ mock.module("@pulumi/cloudflare", () => ({
   },
   WorkersRoute: class {},
   WorkersCustomDomain: class {
-    constructor(name: string, args: Record<string, unknown>) {
-      captured.workerCustomDomains.push({ name, args });
+    constructor(name: string, args: Record<string, unknown>, opts?: Record<string, unknown>) {
+      captured.workerCustomDomains.push({ name, args, opts });
     }
   },
 }));
@@ -91,21 +276,26 @@ class GcpResource {
   location = "us-central1";
   selfLink = "https://gcp.example/self-link";
   privateKey = "key-json";
-  constructor(name: string, args: Record<string, unknown>) {
+  constructor(name: string, args: Record<string, unknown>, opts?: Record<string, unknown>) {
     this.name = name;
+    captured.gcpResources.push({ kind: new.target.name, name, args, opts });
     if (name.includes("service")) {
-      captured.cloudRunServices.push({ name, args });
+      captured.cloudRunServices.push({ name, args, opts });
     }
   }
 }
 
+const gcpKind = (kind: string) => ({ [kind]: class extends GcpResource {} })[kind];
+
 mock.module("@pulumi/gcp", () => ({
-  serviceaccount: { Account: GcpResource, Key: GcpResource },
-  cloudrunv2: { Service: GcpResource, ServiceIamMember: GcpResource },
+  serviceaccount: { Account: gcpKind("Account"), Key: gcpKind("Key") },
+  cloudrunv2: { Service: gcpKind("Service"), ServiceIamMember: gcpKind("ServiceIamMember") },
   compute: {
-    RegionNetworkEndpointGroup: GcpResource,
-    BackendService: GcpResource,
+    RegionNetworkEndpointGroup: gcpKind("RegionNetworkEndpointGroup"),
+    BackendService: gcpKind("BackendService"),
   },
+  projects: { IAMMember: gcpKind("IAMMember") },
+  secretmanager: { SecretIamMember: gcpKind("SecretIamMember") },
 }));
 
 mock.module("../_internal/gcp-helpers", () => ({

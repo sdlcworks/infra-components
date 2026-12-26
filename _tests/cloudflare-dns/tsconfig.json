@@ -1,0 +1,15 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "rootDir": "../..",
+    "allowImportingTsExtensions": true
+  },
+  "include": [
+    "../../providers/cloudflare/index.ts",
+    "./provider-acquisition-instruction.test.ts",
+    "./redeemed-credential-material.test.ts",
+    "./world-credential-material.test.ts",
+    "./credential-material-succession.test.ts"
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "rootDir": "../..",
+    "allowImportingTsExtensions": true
+  },
+  "include": [
+    "../../providers/google-workspace/index.ts",
+    "../../organization-integrations/google-workspace-domain/index.ts",
+    "./provider.test.ts",
+    "./integration.test.ts"
+  ]
+}

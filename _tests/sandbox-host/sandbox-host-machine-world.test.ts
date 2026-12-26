@@ -67,7 +67,7 @@ afterEach(() => {
 });
 async function deploy(f: ReturnType<typeof fixture>, port: number, release = "r1", command = SERVE) {
   const { default: host } = await loadSandboxHost();
-  return host.providers["e2b-local"]!.upsertArtifacts!(f.ctx(port, release, command)) as Promise<any>;
+  return host.providers["machine-local"]!.upsertArtifacts!(f.ctx(port, release, command)) as Promise<any>;
 }
 
 test("machine release serves loopback, reuses custody and preserves data on replacement", async () => {
@@ -111,7 +111,7 @@ test.each(["missing", "closed", "expired", "permissions", "symlink", "identity",
   if (reason === "control") {
     const { default: host } = await loadSandboxHost(); const ctx = f.ctx(await freePort());
     ctx.envStore[COMPONENT].SDLC_WORKSPACE_SESSION_FILE = f.session;
-    await expect(host.providers["e2b-local"]!.upsertArtifacts!(ctx)).rejects.toThrow("sandbox-host-session-invalid");
+    await expect(host.providers["machine-local"]!.upsertArtifacts!(ctx)).rejects.toThrow("sandbox-host-session-invalid");
   } else await expect(deploy(f, await freePort())).rejects.toThrow("sandbox-host-session-invalid");
   expect(fs.existsSync(f.dir)).toBe(false);
 });
@@ -172,7 +172,7 @@ test("custody symlink refuses without touching foreign data", async () => {
 test("detached guard remains effective after the invoking worker exits", async () => {
   const f = fixture(); const port = await freePort();
   const loader = path.resolve(import.meta.dir, "load-sandbox-host.ts");
-  const code = `const {loadSandboxHost}=await import(${JSON.stringify(loader)});const {default:host}=await loadSandboxHost();await host.providers['e2b-local'].upsertArtifacts(${JSON.stringify(f.ctx(port))});process.exit(0);`;
+  const code = `const {loadSandboxHost}=await import(${JSON.stringify(loader)});const {default:host}=await loadSandboxHost();await host.providers['machine-local'].upsertArtifacts(${JSON.stringify(f.ctx(port))});process.exit(0);`;
   const child = spawn(process.execPath, ["-e", code], { env: { ...process.env }, stdio: ["ignore", "pipe", "pipe"] });
   let error = ""; child.stderr.on("data", data => error += data);
   const status = await new Promise(resolve => child.once("exit", resolve));
@@ -196,7 +196,7 @@ test("distinct admitted namespaces never enumerate or retire each other's compon
   expect(fs.readFileSync(path.join(first.dir, "data", "keep"), "utf8")).toBe("first namespace");
   first.activate();
   const { default: host } = await loadSandboxHost();
-  const firstOut = await host.providers["e2b-local"]!.pulumi({ inputs: { ingress_domain: "e2b.app" }, state: {} } as any);
+  const firstOut = await host.providers["machine-local"]!.pulumi({ inputs: { ingress_domain: "e2b.app" }, state: {} } as any);
   const witnessed = await (firstOut as any).realized_serving_endpoints.apply((value: unknown) => value);
   expect(witnessed[COMPONENT].port).toBe(firstPort);
   expect(first.pid()).toBe(firstPid);
@@ -258,7 +258,7 @@ test("witnessed enumeration excludes foreign takeover while its supervisor lives
   const foreign = net.createServer();
   await new Promise<void>(resolve => foreign.listen(port, "127.0.0.1", resolve));
   cleanups.push(() => foreign.close());
-  const output = await host.providers["e2b-local"]!.pulumi({ inputs: { ingress_domain: "e2b.app" }, state: {} } as any);
+  const output = await host.providers["machine-local"]!.pulumi({ inputs: { ingress_domain: "e2b.app" }, state: {} } as any);
   expect((output as any).realized_serving_endpoints.apply((value: unknown) => value)).toEqual({});
   expect(foreign.listening).toBe(true);
 });
@@ -302,7 +302,7 @@ test.each(["0", "01", "1.0", "1e2", "18446744073709551616"])("noncanonical revis
 
 async function freshObservation(f: ReturnType<typeof fixture>): Promise<string> {
   const loader = path.resolve(import.meta.dir, "load-sandbox-host.ts");
-  const code = `const {loadSandboxHost}=await import(${JSON.stringify(loader)});try{const {default:host}=await loadSandboxHost();await host.providers['e2b-local'].pulumi({inputs:{ingress_domain:'e2b.app'},state:{}});console.log('accepted')}catch(error){console.log(error.message)}process.exit(0)`;
+  const code = `const {loadSandboxHost}=await import(${JSON.stringify(loader)});try{const {default:host}=await loadSandboxHost();await host.providers['machine-local'].pulumi({inputs:{ingress_domain:'e2b.app'},state:{}});console.log('accepted')}catch(error){console.log(error.message)}process.exit(0)`;
   const environment: NodeJS.ProcessEnv = { ...process.env, ...f.env }; delete environment.E2B_SANDBOX_ID;
   const child = spawn(process.execPath, ["-e", code], { env: environment, stdio: ["ignore", "pipe", "pipe"] });
   let output = ""; let error = "";
@@ -403,7 +403,7 @@ test("overlapping workers cannot orphan a second component launch", async () => 
   expect(await until(async () => fs.existsSync(started))).toBe(true);
   await expect(deploy(f, port, "r1", command)).rejects.toThrow("sandbox-host-custody-busy");
   const loader = path.resolve(import.meta.dir, "load-sandbox-host.ts");
-  const code = `const {loadSandboxHost}=await import(${JSON.stringify(loader)});try{const {default:host}=await loadSandboxHost();await host.providers['e2b-local'].upsertArtifacts(${JSON.stringify(f.ctx(port, "r1", command))});console.log('accepted')}catch(error){console.log(error.message)}process.exit(0)`;
+  const code = `const {loadSandboxHost}=await import(${JSON.stringify(loader)});try{const {default:host}=await loadSandboxHost();await host.providers['machine-local'].upsertArtifacts(${JSON.stringify(f.ctx(port, "r1", command))});console.log('accepted')}catch(error){console.log(error.message)}process.exit(0)`;
   const child = spawn(process.execPath, ["-e", code], { env: { ...process.env, ...f.env }, stdio: ["ignore", "pipe", "pipe"] });
   let output = ""; child.stdout.on("data", data => output += data);
   expect(await new Promise<number | null>(resolve => child.once("exit", code => resolve(code)))).toBe(0);

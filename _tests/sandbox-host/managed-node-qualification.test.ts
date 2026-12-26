@@ -9,7 +9,7 @@ test("actual Node runtime qualifies its native clock before resident disclosure"
   try{
     const built=await Bun.build({entrypoints:[path.resolve(import.meta.dir,"../../sandbox-host/index.ts")],target:"node",format:"esm",outdir:root,naming:path.basename(file),external:["@sdlcworks/components","@pulumi/pulumi","zod"]});
     expect(built.success).toBe(true);
-    const source=`import component from ${JSON.stringify(file)}; const result=await component.providers['e2b-local'].managedEffects.plan({target:{phase:'deploy'}});process.stdout.write(JSON.stringify(result));`;
+    const source=`import component from ${JSON.stringify(file)}; const result=await component.providers['machine-local'].managedEffects.plan({target:{phase:'deploy'}});process.stdout.write(JSON.stringify(result));`;
     const result=spawnSync("node",["--input-type=module","-e",source],{encoding:"utf8",timeout:10000,env:{...process.env,SDLC_WORKSPACE_CLOCK_EXECUTABLE:""}});
     if(result.status!==0)throw new Error(result.stderr);
     const coverage=JSON.parse(result.stdout);
@@ -57,7 +57,7 @@ darwin("declared native capability qualifies Node and preserves the controller c
     const source = `import component,{readAdmissionClock,serializedClock} from ${JSON.stringify(file)};
 import {spawnSync} from 'node:child_process';
 const before=readAdmissionClock();
-const coverage=await component.providers['e2b-local'].managedEffects.plan({target:{phase:'deploy'}});
+const coverage=await component.providers['machine-local'].managedEffects.plan({target:{phase:'deploy'}});
 const saved=process.env.SDLC_WORKSPACE_CLOCK_EXECUTABLE;
 process.env.SDLC_WORKSPACE_CLOCK_EXECUTABLE='/unavailable/authored-replacement';
 const retained=readAdmissionClock();
@@ -90,7 +90,7 @@ darwin("Node refuses missing, relative and non-clock capabilities before effect 
     const built = await Bun.build({entrypoints:[path.resolve(import.meta.dir,"../../sandbox-host/index.ts")],target:"node",format:"esm",outdir:root,naming:path.basename(file),external:["@sdlcworks/components","@pulumi/pulumi","zod"]});
     expect(built.success).toBe(true);
     for(const executable of ["", "bun", "/unavailable/clock", "/usr/bin/true"]) {
-      const source = `import component from ${JSON.stringify(file)};process.stdout.write(JSON.stringify(await component.providers['e2b-local'].managedEffects.plan({target:{phase:'deploy'}})));`;
+      const source = `import component from ${JSON.stringify(file)};process.stdout.write(JSON.stringify(await component.providers['machine-local'].managedEffects.plan({target:{phase:'deploy'}})));`;
       const result = spawnSync("node", ["--input-type=module","-e",source], {encoding:"utf8",timeout:5000,env:{...process.env,SDLC_WORKSPACE_CLOCK_EXECUTABLE:executable}});
       expect(result.status).toBe(0);
       expect(JSON.parse(result.stdout)).toMatchObject({supported:false,refusal_reason:"resident-clock-unavailable",observation_supported:false,cessation_supported:false});

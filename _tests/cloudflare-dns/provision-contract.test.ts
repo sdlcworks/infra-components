@@ -6,6 +6,8 @@ import {
   resetCaptured,
 } from "./load-cloudflare-dns";
 
+const ACTOR = { actor: "cloudflare" };
+
 function provisionCtx(overrides: Record<string, unknown> = {}): any {
   return {
     $: namingTag,
@@ -24,10 +26,11 @@ function provisionCtx(overrides: Record<string, unknown> = {}): any {
         metadata: { host: "simplefs.io", protocol: "https", port: 443 },
       },
     },
-    getCredentials: () => ({
+    provider: {
       CLOUDFLARE_API_TOKEN: "cf-token",
       CLOUDFLARE_ACCOUNT_ID: "cf-account",
-    }),
+    },
+    actor: ACTOR,
     ...overrides,
   };
 }
@@ -44,19 +47,12 @@ describe("cloudflare-dns provision contract", () => {
     expect(captured.workerCustomDomains.length).toBe(1);
   });
 
-  test("authenticates through a provider built from the bound credential", async () => {
+  test("acts through the injected convergence actor", async () => {
     const register = (await loadCloudflareDns()).default;
     const provision = register.getProvision("cloudflare")!;
     await provision(provisionCtx());
-    expect(captured.cloudflareProviders.length).toBe(1);
-    expect(captured.cloudflareProviders[0]!.args.apiToken).toBe("cf-token");
-  });
-
-  test("a binding without an API token is refused by name", async () => {
-    const register = (await loadCloudflareDns()).default;
-    const provision = register.getProvision("cloudflare")!;
-    expect(
-      provision(provisionCtx({ getCredentials: () => ({}) })),
-    ).rejects.toThrow("CLOUDFLARE_API_TOKEN");
+    expect(captured.cloudflareProviders.length).toBe(0);
+    for (const record of captured.dnsRecords) expect(record.opts?.provider).toBe(ACTOR);
+    for (const domain of captured.workerCustomDomains) expect(domain.opts?.provider).toBe(ACTOR);
   });
 });

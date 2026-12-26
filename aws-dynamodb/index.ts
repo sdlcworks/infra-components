@@ -1,3 +1,5 @@
+import awsDeclaration from "../providers/aws";
+
 import { z } from "zod";
 
 import {
@@ -264,7 +266,7 @@ function localSecondaryIndexes(table: TableConfig): aws.types.input.dynamodb.Tab
   }));
 }
 
-component.implement("aws", {
+component.implement(awsDeclaration, {
   stateSchema: z.object({
     region: z.string().optional(),
     tableFingerprints: z.record(z.string(), z.string()).default({}),
@@ -281,11 +283,9 @@ component.implement("aws", {
     allocations: {},
   },
 
-  pulumi: async ({ $, inputs, state, aws: provider }) => {
+  pulumi: async ({ $, inputs, state, actor }) => {
     const { tables } = inputs as Config;
-    const awsOpts: pulumi.CustomResourceOptions = provider
-      ? { provider }
-      : {};
+    const awsOpts: pulumi.CustomResourceOptions = { provider: actor };
 
     const region = aws.getRegionOutput({}, awsOpts).name;
     const tableNames: Record<string, pulumi.Output<string>> = {};
@@ -409,6 +409,6 @@ component.implement("aws", {
       },
     }),
   ]),
-});
+}, ["infrastructure"] as const);
 
 export default component;

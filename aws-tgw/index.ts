@@ -1,3 +1,5 @@
+import awsDeclaration from "../providers/aws";
+
 import { z } from "zod";
 
 import { InfraComponent } from "@sdlcworks/components";
@@ -153,11 +155,11 @@ const component = new InfraComponent({
   }),
 });
 
-component.implement("aws", {
+component.implement(awsDeclaration, {
   stateSchema: z.object({}),
   initialState: {},
 
-  pulumi: async ({ $, inputs, aws: provider }) => {
+  pulumi: async ({ $, inputs, actor }) => {
     const {
       defaultRouteTableAssociation,
       defaultRouteTablePropagation,
@@ -170,9 +172,7 @@ component.implement("aws", {
       multicast,
     } = inputs as Config;
 
-    const awsOpts: pulumi.CustomResourceOptions = provider
-      ? { provider }
-      : {};
+    const awsOpts: pulumi.CustomResourceOptions = { provider: actor };
 
     const transitGateway = new aws.ec2transitgateway.TransitGateway(
       $`${TGW_RESOURCE_NAME}`,
@@ -334,6 +334,6 @@ component.implement("aws", {
           : undefined,
     };
   },
-});
+}, ["infrastructure"] as const);
 
 export default component;

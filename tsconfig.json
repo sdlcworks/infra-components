@@ -4,6 +4,7 @@
     "rootDir": ".",
     "baseUrl": ".",
     "paths": {
+      "@sdlcworks/providers": ["./.js/node_modules/.bun/node_modules/@sdlcworks/providers"],
       "*": ["./.js/node_modules/*"]
     },
     "typeRoots": ["./.js/node_modules/@types"]

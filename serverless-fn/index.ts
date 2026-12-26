@@ -32,7 +32,8 @@ import {
   PostgresCI,
 } from "../_internal/interfaces";
 
-import { cloudflareProviderFromCredentials } from "../_internal/cloudflare-provider";
+import gcloudDeclaration from "../providers/gcloud";
+import cloudflareDeclaration from "../providers/cloudflare";
 import {
   mintGcpAccessToken,
   waitForCloudRunOperation,
@@ -55,7 +56,14 @@ function artifactFilePath(uri: string): string {
 }
 
 
-const CLOUDFLARE_API_BASE = "https://api.cloudflare.com/client/v4";
+const DEFAULT_CLOUDFLARE_API_BASE = "https://api.cloudflare.com/client/v4";
+
+function cloudflareApiBase(credentials: Record<string, unknown>): string {
+  const base = credentials.CLOUDFLARE_API_BASE;
+  return typeof base === "string" && base.length > 0
+    ? base.replace(/\/+$/, "")
+    : DEFAULT_CLOUDFLARE_API_BASE;
+}
 const ASSETS_BINDING_NAME = "ASSETS";
 const WORKER_MAIN_MODULE = "index.js";
 const WORKER_ASSETS_WORKER_DIR = "worker";
@@ -170,7 +178,6 @@ const RELEASE_WITNESS_PATH = "/.well-known/sdlc-release";
 const RELEASE_WITNESS_VERSION = 1;
 const RELEASE_WITNESS_MODULE = "__sdlc_release_witness.js";
 const PROOF_TIMEOUT_MS = 5_000;
-const CLOUDFLARE_API_TIMEOUT_MS = 15_000;
 const PROOF_ATTEMPTS = 30;
 const PROOF_RETRY_MS = 2_000;
 const PROOF_MAX_BYTES = 4_096;
@@ -231,55 +238,28 @@ export default wrapped;`;
   return [...modules, { name: RELEASE_WITNESS_MODULE, content, contentType: ESM_MODULE_CONTENT_TYPE }];
 }
 
-class TransientRouteObservation extends Error {}
-
-async function observeRoutesOnce(proof: PublicReleaseProof, apiToken: string): Promise<{ pattern: string; script?: string }[]> {
-  let response: Response;
-  try {
-    response = await fetch(`${CLOUDFLARE_API_BASE}/zones/${proof.route.zoneId}/workers/routes`, {
-      headers: { Authorization: `Bearer ${apiToken}` }, signal: AbortSignal.timeout(CLOUDFLARE_API_TIMEOUT_MS), redirect: "error",
-    });
-  } catch (error) {
-    throw new TransientRouteObservation(`${PROOF_REFUSAL}: route observation unreachable (${error instanceof Error ? error.message : String(error)})`);
-  }
-  if (response.status === 429 || response.status >= 500) throw new TransientRouteObservation(`${PROOF_REFUSAL}: route observation failed (${response.status})`);
+async function exactRoute(proof: PublicReleaseProof, scriptName: string, apiToken: string, apiBase: string): Promise<boolean> {
+  const response = await fetch(`${apiBase}/zones/${proof.route.zoneId}/workers/routes`, {
+    headers: { Authorization: `Bearer ${apiToken}` }, signal: AbortSignal.timeout(PROOF_TIMEOUT_MS), redirect: "error",
+  });
   if (!response.ok) throw new Error(`${PROOF_REFUSAL}: route observation failed (${response.status})`);
   const payload = await response.json() as { success?: boolean; result?: { pattern: string; script?: string }[] };
   if (payload.success === false || !Array.isArray(payload.result)) throw new Error(`${PROOF_REFUSAL}: invalid route observation`);
-  return payload.result;
-}
-
-async function observeRoutes(proof: PublicReleaseProof, apiToken: string): Promise<{ pattern: string; script?: string }[]> {
-  let lastError: unknown;
-  for (let attempt = 0; attempt < PROOF_ATTEMPTS; attempt++) {
-    try {
-      return await observeRoutesOnce(proof, apiToken);
-    } catch (error) {
-      if (!(error instanceof TransientRouteObservation)) throw error;
-      lastError = error;
-    }
-    if (attempt + 1 < PROOF_ATTEMPTS) await new Promise((resolve) => setTimeout(resolve, PROOF_RETRY_MS * (attempt + 1)));
-  }
-  throw lastError;
-}
-
-async function exactRoute(proof: PublicReleaseProof, scriptName: string, apiToken: string): Promise<boolean> {
-  const routes = await observeRoutes(proof, apiToken);
-  const matches = routes.filter((route) => route.pattern === proof.route.pattern);
+  const matches = payload.result.filter((route) => route.pattern === proof.route.pattern);
   if (matches.length > 1 || matches.some((route) => route.script !== scriptName)) throw new Error(`${ROUTE_REFUSAL}: exact route has a foreign holder`);
   return matches.length === 1;
 }
 
-async function reconcileRoute(proof: PublicReleaseProof, scriptName: string, apiToken: string): Promise<void> {
-  if (await exactRoute(proof, scriptName, apiToken)) return;
+async function reconcileRoute(proof: PublicReleaseProof, scriptName: string, apiToken: string, apiBase: string): Promise<void> {
+  if (await exactRoute(proof, scriptName, apiToken, apiBase)) return;
   try {
-    await fetch(`${CLOUDFLARE_API_BASE}/zones/${proof.route.zoneId}/workers/routes`, {
+    await fetch(`${apiBase}/zones/${proof.route.zoneId}/workers/routes`, {
       method: "POST", headers: { Authorization: `Bearer ${apiToken}`, "Content-Type": "application/json" },
       body: JSON.stringify({ pattern: proof.route.pattern, script: scriptName }),
-      signal: AbortSignal.timeout(CLOUDFLARE_API_TIMEOUT_MS), redirect: "error",
+      signal: AbortSignal.timeout(PROOF_TIMEOUT_MS), redirect: "error",
     });
   } catch {}
-  if (!await exactRoute(proof, scriptName, apiToken)) throw new Error(`${PROOF_REFUSAL}: route creation unconfirmed`);
+  if (!await exactRoute(proof, scriptName, apiToken, apiBase)) throw new Error(`${PROOF_REFUSAL}: route creation unconfirmed`);
 }
 
 const forbiddenAddresses = new BlockList();
@@ -354,6 +334,7 @@ interface DeployArgs {
   accountId: string;
   scriptName: string;
   apiToken: string;
+  apiBase: string;
   artifactPath: string;
   witness?: ReleaseWitness;
   settings: ScriptSettings;
@@ -399,16 +380,52 @@ function extractArtifact(artifactPath: string, prefix: string): string {
   return dir;
 }
 
+const ASSET_ROOT_RULE_FILES = ["_headers", "_redirects"] as const;
+
+type AssetRootRules = Partial<Record<(typeof ASSET_ROOT_RULE_FILES)[number], string>>;
+
+function isRuleUrlLine(line: string): boolean {
+  return line.startsWith("/") || /^https?:\/\//i.test(line);
+}
+
+function assetRootRules(root: string): AssetRootRules {
+  const rules: AssetRootRules = {};
+  for (const name of ASSET_ROOT_RULE_FILES) {
+    const file = join(root, name);
+    if (!existsSync(file) || !statSync(file).isFile()) continue;
+    let text: string;
+    try {
+      text = new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(file));
+    } catch {
+      throw new Error(`serverless-fn(cloudflare): asset root ${name} is not valid UTF-8`);
+    }
+    if (name === "_headers") {
+      for (const raw of text.split(/\r?\n/)) {
+        const line = raw.trim();
+        if (line === "" || line.startsWith("#")) continue;
+        if (isRuleUrlLine(line)) break;
+        throw new Error(
+          `serverless-fn(cloudflare): asset root _headers declares a header before any URL line: '${line}'`,
+        );
+      }
+    }
+    rules[name] = text;
+  }
+  return rules;
+}
+
 function assetsMetadata(
   settings: ScriptSettings,
   jwt: string,
   notFoundDefault: string,
-): { jwt: string; config: { html_handling: string; not_found_handling: string } } {
+  rules: AssetRootRules,
+): { jwt: string; config: Record<string, string> } {
   return {
     jwt,
     config: {
       html_handling: settings.assets?.html_handling ?? DEFAULT_HTML_HANDLING,
       not_found_handling: settings.assets?.not_found_handling ?? notFoundDefault,
+      ...rules,
     },
   };
 }
@@ -417,9 +434,14 @@ async function uploadAssetManifest(
   accountId: string,
   scriptName: string,
   apiToken: string,
+  apiBase: string,
   distDir: string,
+  rules: AssetRootRules,
 ): Promise<string> {
-  const files = walkFiles(distDir);
+  const ruleFiles = Object.keys(rules);
+  const files = walkFiles(distDir).filter(
+    (file) => !ruleFiles.includes(relative(distDir, file)),
+  );
   const byHash = new Map<string, { path: string; content: Buffer }>();
   const manifest: Record<string, { hash: string; size: number }> = {};
 
@@ -436,7 +458,7 @@ async function uploadAssetManifest(
   );
 
   const sessionResponse = await fetch(
-    `${CLOUDFLARE_API_BASE}/accounts/${accountId}/workers/scripts/${scriptName}/assets-upload-session`,
+    `${apiBase}/accounts/${accountId}/workers/scripts/${scriptName}/assets-upload-session`,
     {
       method: "POST",
       headers: {
@@ -472,7 +494,7 @@ async function uploadAssetManifest(
       );
     }
     const uploadResponse = await fetch(
-      `${CLOUDFLARE_API_BASE}/accounts/${accountId}/workers/assets/upload?base64=true`,
+      `${apiBase}/accounts/${accountId}/workers/assets/upload?base64=true`,
       {
         method: "POST",
         headers: { Authorization: `Bearer ${session.result.jwt}` },
@@ -497,6 +519,7 @@ async function putWorkerScript(
   accountId: string,
   scriptName: string,
   apiToken: string,
+  apiBase: string,
   metadata: Record<string, unknown>,
   modules: WorkerModule[],
   witness?: ReleaseWitness,
@@ -520,7 +543,7 @@ async function putWorkerScript(
     );
   }
   const response = await fetch(
-    `${CLOUDFLARE_API_BASE}/accounts/${accountId}/workers/scripts/${scriptName}`,
+    `${apiBase}/accounts/${accountId}/workers/scripts/${scriptName}`,
     {
       method: "PUT",
       headers: { Authorization: `Bearer ${apiToken}` },
@@ -547,6 +570,7 @@ async function deployScript(args: DeployArgs): Promise<void> {
     args.accountId,
     args.scriptName,
     args.apiToken,
+    args.apiBase,
     { ...baseMetadata(args.settings), bindings: args.bindings },
     [
       {
@@ -561,20 +585,24 @@ async function deployScript(args: DeployArgs): Promise<void> {
 
 async function deployStaticSite(args: DeployArgs): Promise<void> {
   const distDir = extractArtifact(args.artifactPath, "sdlc-static-site-");
+  const rules = assetRootRules(distDir);
   const jwt = await uploadAssetManifest(
     args.accountId,
     args.scriptName,
     args.apiToken,
+    args.apiBase,
     distDir,
+    rules,
   );
   await putWorkerScript(
     args.accountId,
     args.scriptName,
     args.apiToken,
+    args.apiBase,
     {
       ...baseMetadata(args.settings),
       bindings: [...args.bindings, { type: "assets", name: ASSETS_BINDING_NAME }],
-      assets: assetsMetadata(args.settings, jwt, STATIC_SITE_NOT_FOUND_HANDLING),
+      assets: assetsMetadata(args.settings, jwt, STATIC_SITE_NOT_FOUND_HANDLING, rules),
     },
     [
       {
@@ -606,20 +634,24 @@ async function deployWorkerWithAssets(args: DeployArgs): Promise<void> {
     content: readFileSync(file),
     contentType: workerModuleContentType(file),
   }));
+  const rules = assetRootRules(assetsDir);
   const jwt = await uploadAssetManifest(
     args.accountId,
     args.scriptName,
     args.apiToken,
+    args.apiBase,
     assetsDir,
+    rules,
   );
   await putWorkerScript(
     args.accountId,
     args.scriptName,
     args.apiToken,
+    args.apiBase,
     {
       ...baseMetadata(args.settings),
       bindings: [...args.bindings, { type: "assets", name: ASSETS_BINDING_NAME }],
-      assets: assetsMetadata(args.settings, jwt, WORKER_ASSETS_NOT_FOUND_HANDLING),
+      assets: assetsMetadata(args.settings, jwt, WORKER_ASSETS_NOT_FOUND_HANDLING, rules),
     },
     modules,
     args.witness,
@@ -758,45 +790,149 @@ const AllocationSchema = z.object({
   region: z.string(),
   serviceUri: z.string(),
   ingressHosts: z.array(z.string()).default([]),
+  serviceAccountEmail: z.string().optional(),
 });
 
+const CloudRunIdentitySchema = z.discriminatedUnion("mode", [
+  z.object({ mode: z.literal("default") }).strict(),
+  z.object({ mode: z.literal("dedicated") }).strict(),
+  z.object({ mode: z.literal("existing"), email: z.string().email() }).strict(),
+]);
 
-const component = new InfraComponent({
-  metadata: {
-    stateful: false,
-    proxiable: true,
-  },
-  acceptedArtifactTypes: [
-    DeploymentArtifactType.oci_spec_image,
-    DeploymentArtifactType.file,
-  ],
-  connectionTypes: {
-    internal: {
-      description: "allows internal VPC communication to this service",
-      interface: InternalServiceCI,
-    },
-    postgres: {
-      description:
-        "consumer-side: a Cloud Run service connects to a Postgres database",
-      interface: PostgresCI,
-    },
-    "r2-bucket": {
-      description:
-        "consumer-side: a Cloud Run service connects to an R2 bucket",
-      interface: R2BucketCI,
-    },
-  } as const,
-  connectionInterfaces: [
-    ServiceAccountCI,
-    BackendServiceCI,
-    CloudRunServiceHTTPCI,
-    CloudRunJobHTTPCI,
-    ServiceBindingCI,
-    HTTPPublicCI,
-    R2BucketCI,
-    PublicCI,
-  ],
-  configSchema: z.object({
+export const HttpServiceSchema = z.object({
+  publicReleaseProof: PublicReleaseProofSchema.optional(),
+  service: z.string().optional(),
+  region: z.string().default("us-central1"),
+  containerPort: z.number().default(8080),
+  cpu: z.string().default("1"),
+  memory: z.string().default("512Mi"),
+  minInstances: z.number().min(0).default(0),
+  maxInstances: z.number().min(1).default(100),
+  concurrency: z.number().min(1).optional(),
+  cpuIdle: z.boolean().default(true),
+  startupCpuBoost: z.boolean().default(true),
+  ingress: z.object({
+    rules: z.array(IngressRuleSchema).default([]),
+  }).optional(),
+  traffic: z.enum(["all", "internal", "internal-and-cloud-load-balancing"]).default("all"),
+  public: z.boolean().default(true),
+  identity: CloudRunIdentitySchema.optional(),
+  vpcAccess: z
+    .object({
+      network: z.string().optional(),
+      subnetwork: z.string().min(1),
+      egress: z.enum(["private-ranges-only", "all-traffic"]).default("private-ranges-only"),
+    })
+    .strict()
+    .optional(),
+  cloudSqlInstances: z.array(z.string().regex(/^[^:]+:[^:]+:[^:]+$/)).default([]),
+  secretEnvironmentVariables: z
+    .array(z.object({ name: z.string().min(1), secret: z.string().min(1), version: z.string().default("latest") }).strict())
+    .default([]),
+  timeoutSeconds: z.number().int().min(1).max(3600).default(300),
+  executionEnvironment: z.enum(["gen1", "gen2"]).optional(),
+  healthCheckPath: z.string().startsWith("/").optional(),
+  labels: z.record(z.string(), z.string()).default({}),
+});
+
+export type HttpService = z.infer<typeof HttpServiceSchema>;
+
+const INGRESS_FOR_TRAFFIC: Record<HttpService["traffic"], string> = {
+  all: "INGRESS_TRAFFIC_ALL",
+  internal: "INGRESS_TRAFFIC_INTERNAL_ONLY",
+  "internal-and-cloud-load-balancing": "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER",
+};
+
+const CLOUD_SQL_VOLUME = "cloudsql";
+const CLOUD_SQL_MOUNT = "/cloudsql";
+
+export function resolvedIdentity(spec: HttpService): z.infer<typeof CloudRunIdentitySchema> {
+  const needsGrants = spec.cloudSqlInstances.length > 0 || spec.secretEnvironmentVariables.length > 0;
+  const identity = spec.identity ?? (needsGrants ? { mode: "dedicated" as const } : { mode: "default" as const });
+  if (identity.mode === "default" && needsGrants) {
+    throw new Error(
+      "serverless-fn(gcloud): Cloud SQL instances and secrets need a service identity that can be granted access; use identity mode \"dedicated\" or \"existing\"",
+    );
+  }
+  return identity;
+}
+
+export function serviceAccountIdFor(resourceName: string): string {
+  return `run-${createHash("sha256").update(resourceName).digest("hex").slice(0, 16)}`;
+}
+
+export function cloudRunTemplate(
+  spec: HttpService,
+  image: string,
+  env: Record<string, string>,
+  serviceAccount: pulumi.Input<string> | undefined,
+) {
+  const cpuFractional = parseFloat(spec.cpu) < 1;
+  const plainEnv = Object.entries(env)
+    .filter(([key]) => !spec.secretEnvironmentVariables.some((secret) => secret.name === key))
+    .map(([name, value]) => ({ name, value }));
+  const secretEnv = spec.secretEnvironmentVariables.map((secret) => ({
+    name: secret.name,
+    valueSource: { secretKeyRef: { secret: secret.secret, version: secret.version } },
+  }));
+  const envs = [...plainEnv, ...secretEnv];
+  const usesCloudSql = spec.cloudSqlInstances.length > 0;
+  return {
+    serviceAccount,
+    timeout: `${spec.timeoutSeconds}s`,
+    executionEnvironment: spec.executionEnvironment
+      ? `EXECUTION_ENVIRONMENT_${spec.executionEnvironment.toUpperCase()}`
+      : undefined,
+    maxInstanceRequestConcurrency: spec.concurrency,
+    scaling: { minInstanceCount: spec.minInstances, maxInstanceCount: spec.maxInstances },
+    vpcAccess: spec.vpcAccess
+      ? {
+          networkInterfaces: [{ network: spec.vpcAccess.network, subnetwork: spec.vpcAccess.subnetwork }],
+          egress: spec.vpcAccess.egress === "all-traffic" ? "ALL_TRAFFIC" : "PRIVATE_RANGES_ONLY",
+        }
+      : undefined,
+    volumes: usesCloudSql
+      ? [{ name: CLOUD_SQL_VOLUME, cloudSqlInstance: { instances: spec.cloudSqlInstances } }]
+      : undefined,
+    containers: [
+      {
+        image,
+        resources: {
+          limits: { cpu: spec.cpu, memory: spec.memory },
+          cpuIdle: cpuFractional || spec.cpuIdle,
+          startupCpuBoost: cpuFractional ? false : spec.startupCpuBoost,
+        },
+        ports: { name: "http1", containerPort: spec.containerPort },
+        envs: envs.length > 0 ? envs : undefined,
+        volumeMounts: usesCloudSql ? [{ name: CLOUD_SQL_VOLUME, mountPath: CLOUD_SQL_MOUNT }] : undefined,
+        startupProbe: spec.healthCheckPath
+          ? { httpGet: { path: spec.healthCheckPath, port: spec.containerPort } }
+          : undefined,
+      },
+    ],
+  };
+}
+
+type RunEnv = { name: string; value?: string; valueSource?: unknown };
+
+export function redeployedTemplate<T extends { containers?: Array<Record<string, unknown>> }>(
+  template: T,
+  image: string,
+  env: Record<string, string>,
+): T {
+  const { revision: _revision, ...reusable } = template as T & { revision?: unknown };
+  const [first = {}, ...rest] = template.containers ?? [];
+  const existing = (first.env ?? []) as RunEnv[];
+  const kept = existing.filter((entry) => entry.valueSource !== undefined);
+  const secretNames = new Set(kept.map((entry) => entry.name));
+  const plain = Object.entries(env)
+    .filter(([name]) => !secretNames.has(name))
+    .map(([name, value]) => ({ name, value }));
+  return { ...reusable, containers: [{ ...first, image, env: [...kept, ...plain] }, ...rest] } as T;
+}
+
+
+const ConfigSchema = z.object({
     region: z.string().default("us-central1").optional(),
 
     ingress: IngressType.default("INGRESS_TRAFFIC_ALL").optional(),
@@ -859,24 +995,46 @@ const component = new InfraComponent({
           .default("404-page"),
       })
       .optional(),
-  }),
+  });
+
+const component = new InfraComponent({
+  metadata: {
+    stateful: false,
+    proxiable: true,
+  },
+  acceptedArtifactTypes: [
+    DeploymentArtifactType.oci_spec_image,
+    DeploymentArtifactType.file,
+  ],
+  connectionTypes: {
+    internal: {
+      description: "allows internal VPC communication to this service",
+      interface: InternalServiceCI,
+    },
+    postgres: {
+      description:
+        "consumer-side: a Cloud Run service connects to a Postgres database",
+      interface: PostgresCI,
+    },
+    "r2-bucket": {
+      description:
+        "consumer-side: a Cloud Run service connects to an R2 bucket",
+      interface: R2BucketCI,
+    },
+  } as const,
+  connectionInterfaces: [
+    ServiceAccountCI,
+    BackendServiceCI,
+    CloudRunServiceHTTPCI,
+    CloudRunJobHTTPCI,
+    ServiceBindingCI,
+    HTTPPublicCI,
+    R2BucketCI,
+    PublicCI,
+  ],
+  configSchema: ConfigSchema,
   appComponentTypes: {
-    "http-service": z.object({
-      publicReleaseProof: PublicReleaseProofSchema.optional(),
-      service: z.string().optional(),
-      region: z.string().default("us-central1"),
-      containerPort: z.number().default(8080),
-      cpu: z.string().default("1"),
-      memory: z.string().default("512Mi"),
-      minInstances: z.number().min(0).default(0),
-      maxInstances: z.number().min(1).default(100),
-      concurrency: z.number().min(1).optional(),
-      cpuIdle: z.boolean().default(true),
-      startupCpuBoost: z.boolean().default(true),
-      ingress: z.object({
-        rules: z.array(IngressRuleSchema).default([]),
-      }).optional(),
-    }),
+    "http-service": HttpServiceSchema,
     "default": z.object({ publicReleaseProof: PublicReleaseProofSchema.optional() }),
   },
   outputSchema: z.object({
@@ -891,7 +1049,8 @@ const component = new InfraComponent({
 });
 
 
-component.implement("gcloud", {
+
+component.implement(gcloudDeclaration, {
   stateSchema: z.object({
     serviceName: z.string(),
     region: z.string(),
@@ -907,55 +1066,49 @@ component.implement("gcloud", {
   }),
   initialState: { allocations: {} },
 
-  pulumi: async ({
-    $,
-    inputs,
-    state,
-    buildArtifacts,
-    envStore,
-    getCredentials,
-    gcp: gcpProvider,
-  }) => {
+  pulumi: async (ctx) => {
+    const { $, state, buildArtifacts, envStore, provider: world, actor } = ctx;
+    const config = ctx.inputs as unknown as z.infer<typeof ConfigSchema>;
     const {
-      region,
-      ingress,
+      region = "us-central1",
+      ingress = "INGRESS_TRAFFIC_ALL",
       vpcAccess,
-      containerPort,
+      containerPort = 8080,
       environmentVariables,
       secretEnvironmentVariables,
-      resources,
-      minScale,
-      maxScale,
-      maxConcurrency,
-      executionEnvironment,
-      requestTimeout,
+      resources = { cpu: "1000m", memory: "512Mi" },
+      minScale = 0,
+      maxScale = 100,
+      maxConcurrency = 80,
+      executionEnvironment = "EXECUTION_ENVIRONMENT_GEN2",
+      requestTimeout = "300s",
       startupTimeout,
-      sessionAffinity,
+      sessionAffinity = false,
       loadBalancerIntegration,
-    } = inputs;
+    } = config;
 
     const hasAppComponentTargets =
       Object.keys(buildArtifacts).length > 0 ||
       Object.keys(envStore).length > 0;
 
     if (hasAppComponentTargets) {
-      const project = (getCredentials() as Record<string, string>).GCP_PROJECT_ID;
+      const project = world.GCP_PROJECT_ID;
       state.region = region;
       state.project = project;
       state.containerPort = containerPort;
       return {
-        id: "",
-        name: "",
-        uri: "",
-        latestReadyRevision: "",
-        location: region,
+        id: pulumi.output(""),
+        name: pulumi.output(""),
+        uri: pulumi.output(""),
+        latestReadyRevision: pulumi.output(""),
+        location: pulumi.output(region),
+        backendServiceId: pulumi.output(undefined),
+        negId: pulumi.output(undefined),
       };
     }
 
 
-    const gcpOpts: pulumi.CustomResourceOptions = gcpProvider
-      ? { provider: gcpProvider }
-      : {};
+    const gcpOpts: pulumi.CustomResourceOptions = { provider: actor };
 
     const componentEntries = Object.entries(buildArtifacts);
     const containerImage =
@@ -969,11 +1122,11 @@ component.implement("gcloud", {
     }, gcpOpts);
 
     const envVars = [
-      ...environmentVariables.map((env) => ({
+      ...environmentVariables.map((env: z.infer<typeof EnvVarSchema>) => ({
         name: env.name,
         value: env.value,
       })),
-      ...secretEnvironmentVariables.map((env) => ({
+      ...secretEnvironmentVariables.map((env: z.infer<typeof SecretEnvVarSchema>) => ({
         name: env.name,
         valueSource: {
           secretKeyRef: {
@@ -1017,12 +1170,10 @@ component.implement("gcloud", {
               },
               startupCpuBoost: true,
             },
-            ports: [
-              {
-                name: "http1",
-                containerPort: containerPort,
-              },
-            ],
+            ports: {
+              name: "http1",
+              containerPort,
+            },
             envs: envVars.length > 0 ? envVars : undefined,
             startupProbe: startupTimeout
               ? {
@@ -1037,7 +1188,7 @@ component.implement("gcloud", {
       },
     }, gcpOpts);
 
-    const project = (getCredentials() as Record<string, string>).GCP_PROJECT_ID;
+    const project = world.GCP_PROJECT_ID;
 
     const httpTriggerSa = new gcp.serviceaccount.Account($`http-trigger-sa`, {
       accountId: $`http-sa`,
@@ -1108,13 +1259,13 @@ component.implement("gcloud", {
     }
 
     return {
-      id: service.id,
-      name: service.name,
-      uri: service.uri,
-      latestReadyRevision: service.latestReadyRevision,
-      location: service.location,
-      backendServiceId: backendServiceId,
-      negId: negId,
+      id: pulumi.output(service.id),
+      name: pulumi.output(service.name),
+      uri: pulumi.output(service.uri),
+      latestReadyRevision: pulumi.output(service.latestReadyRevision),
+      location: pulumi.output(service.location),
+      backendServiceId: pulumi.output(backendServiceId),
+      negId: pulumi.output(negId),
     };
   },
 
@@ -1125,24 +1276,10 @@ component.implement("gcloud", {
     $,
     buildArtifact,
     envStore,
-    gcp: gcpProvider,
   }) => {
-    const region: string = deploymentConfig.region ?? "us-central1";
-    const containerPort: number = deploymentConfig.containerPort ?? 8080;
-    const cpu: string = deploymentConfig.cpu ?? "1";
-    const memory: string = deploymentConfig.memory ?? "512Mi";
-    const minInstances: number = deploymentConfig.minInstances ?? 0;
-    const maxInstances: number = deploymentConfig.maxInstances ?? 100;
-    const concurrency: number | undefined = deploymentConfig.concurrency;
-    const cpuIdle: boolean = deploymentConfig.cpuIdle ?? true;
-    const startupCpuBoost: boolean = deploymentConfig.startupCpuBoost ?? true;
-    const ingress = deploymentConfig.ingress as
-      | { rules?: Array<{ host: string; path: string }> }
-      | undefined;
-
-    const gcpOpts: pulumi.CustomResourceOptions = gcpProvider
-      ? { provider: gcpProvider }
-      : {};
+    const spec = HttpServiceSchema.parse(deploymentConfig ?? {});
+    const region = spec.region;
+    const project = (state as any).project as string | undefined;
 
     if (
       buildArtifact &&
@@ -1159,58 +1296,59 @@ component.implement("gcloud", {
       "us-docker.pkg.dev/cloudrun/container/hello";
 
     const envForComponent = (envStore?.[name] ?? {}) as Record<string, string>;
-    const envEntries = Object.entries(envForComponent).map(([k, v]) => ({
-      name: k,
-      value: v,
-    }));
+    const identity = resolvedIdentity(spec);
 
-    const cpuFractional = parseFloat(cpu) < 1;
-    const effectiveCpuIdle = cpuFractional || cpuIdle;
-    const effectiveStartupCpuBoost = cpuFractional ? false : startupCpuBoost;
+    let serviceAccountEmail: pulumi.Input<string> | undefined;
+    if (identity.mode === "dedicated") {
+      const account = new gcp.serviceaccount.Account($`run-sa-${name}`, {
+        accountId: serviceAccountIdFor($`run-sa-${name}`),
+        displayName: `Cloud Run identity for ${name}`,
+      });
+      serviceAccountEmail = account.email;
+    } else if (identity.mode === "existing") {
+      serviceAccountEmail = identity.email;
+    }
+
+    const grants: pulumi.Resource[] = [];
+    if (serviceAccountEmail !== undefined) {
+      const member = pulumi.interpolate`serviceAccount:${serviceAccountEmail}`;
+      if (spec.cloudSqlInstances.length > 0) {
+        if (!project) {
+          throw new Error("serverless-fn(gcloud): Cloud SQL access needs the project id from the gcloud credential");
+        }
+        grants.push(new gcp.projects.IAMMember($`cloudsql-client-${name}`, { project, role: "roles/cloudsql.client", member }));
+      }
+      for (const secret of spec.secretEnvironmentVariables) {
+        grants.push(
+          new gcp.secretmanager.SecretIamMember($`secret-access-${name}-${secret.name.toLowerCase()}`, {
+            project,
+            secretId: secret.secret,
+            role: "roles/secretmanager.secretAccessor",
+            member,
+          }),
+        );
+      }
+    }
 
     const service = new gcp.cloudrunv2.Service(
       $`service-${name}`,
       {
         location: region,
-        ingress: "INGRESS_TRAFFIC_ALL",
-        template: {
-          maxInstanceRequestConcurrency: concurrency as any,
-          scaling: {
-            minInstanceCount: minInstances,
-            maxInstanceCount: maxInstances,
-          },
-          containers: [
-            {
-              image: containerImage,
-              resources: {
-                limits: { cpu, memory },
-                cpuIdle: effectiveCpuIdle,
-                startupCpuBoost: effectiveStartupCpuBoost,
-              },
-              ports: {
-                name: "http1",
-                containerPort,
-              } as any,
-              envs: envEntries.length > 0 ? envEntries : undefined,
-            },
-          ],
-        },
+        ingress: INGRESS_FOR_TRAFFIC[spec.traffic],
+        labels: Object.keys(spec.labels).length > 0 ? spec.labels : undefined,
+        template: cloudRunTemplate(spec, containerImage, envForComponent, serviceAccountEmail) as any,
       },
-      gcpOpts,
+      grants.length > 0 ? { dependsOn: grants } : undefined,
     );
 
-    new gcp.cloudrunv2.ServiceIamMember(
-      $`public-invoker-${name}`,
-      {
+    if (spec.public) {
+      new gcp.cloudrunv2.ServiceIamMember($`public-invoker-${name}`, {
         location: region,
         name: service.name,
         role: "roles/run.invoker",
         member: "allUsers",
-      },
-      gcpOpts,
-    );
-
-    const ingressHosts = (ingress?.rules ?? []).map((r) => r.host);
+      });
+    }
 
     if (!(state as any).allocations) {
       (state as any).allocations = {};
@@ -1219,7 +1357,8 @@ component.implement("gcloud", {
       serviceName: service.name,
       region,
       serviceUri: service.uri,
-      ingressHosts,
+      ingressHosts: (spec.ingress?.rules ?? []).map((rule) => rule.host),
+      serviceAccountEmail,
     };
   },
 
@@ -1297,7 +1436,7 @@ component.implement("gcloud", {
     }),
   ],
 
-  upsertArtifacts: async ({ buildArtifacts, state, envStore, getCredentials, deploymentConfigs }) => {
+  upsertArtifacts: async ({ buildArtifacts, state, envStore, provider, deploymentConfigs }) => {
     const componentEntries = Object.entries(buildArtifacts);
     for (const [componentName] of componentEntries) {
       if (deploymentConfigs?.[componentName]?.publicReleaseProof !== undefined) {
@@ -1309,14 +1448,8 @@ component.implement("gcloud", {
       return;
     }
 
-    const creds = (getCredentials() as Record<string, string>) || {};
-    const projectId = creds.GCP_PROJECT_ID;
-    const saKey = creds.GCP_SERVICE_ACCOUNT_KEY;
-    if (!projectId || !saKey) {
-      throw new Error(
-        "serverless-fn(gcloud): GCP_PROJECT_ID and GCP_SERVICE_ACCOUNT_KEY must be present in cloud_credentials.gcloud",
-      );
-    }
+    const projectId = provider.GCP_PROJECT_ID;
+    const saKey = provider.GCP_SERVICE_ACCOUNT_KEY;
 
     const accessToken = await mintGcpAccessToken(saKey);
 
@@ -1345,35 +1478,31 @@ component.implement("gcloud", {
 
       const { serviceName, region } = allocation;
       const imageUri = artifactInfo.artifact.uri;
-      const envForComponent = envStore[componentName] ?? {};
-      const envEntries = Object.entries(envForComponent).map(([k, v]) => ({
-        name: k,
-        value: v,
-      }));
+      const envForComponent = (envStore[componentName] ?? {}) as Record<string, string>;
 
       console.error(
         `Deploying ${imageUri} → serverless-fn/${serviceName} in ${region} ` +
           `(env keys: ${Object.keys(envForComponent).join(", ") || "<none>"})`,
       );
 
-      const url =
-        `https://run.googleapis.com/v2/projects/${projectId}/locations/${region}/services/${serviceName}` +
-        `?updateMask=template`;
-      const patchRes = await fetch(url, {
+      const serviceUrl = `https://run.googleapis.com/v2/projects/${projectId}/locations/${region}/services/${serviceName}`;
+      const currentRes = await fetch(serviceUrl, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+      if (!currentRes.ok) {
+        throw new Error(
+          `serverless-fn(gcloud): failed to read service '${serviceName}' (${currentRes.status}): ${await currentRes.text()}`,
+        );
+      }
+      const current = (await currentRes.json()) as { template?: Record<string, unknown> };
+      const patchRes = await fetch(`${serviceUrl}?updateMask=template`, {
         method: "PATCH",
         headers: {
           Authorization: `Bearer ${accessToken}`,
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          template: {
-            containers: [
-              {
-                image: imageUri,
-                env: envEntries,
-              },
-            ],
-          },
+          template: redeployedTemplate((current.template ?? {}) as any, imageUri, envForComponent),
         }),
       });
 
@@ -1391,10 +1520,10 @@ component.implement("gcloud", {
       console.error(`Successfully deployed ${imageUri} to ${serviceName}`);
     }
   },
-});
+}, ["infrastructure"] as const);
 
 
-component.implement("cloudflare", {
+component.implement(cloudflareDeclaration, {
   stateSchema: z.object({
     scriptName: z.string(),
     accountId: z.string(),
@@ -1425,13 +1554,9 @@ component.implement("cloudflare", {
   }),
   initialState: { allocations: {} },
 
-  pulumi: async ({
-    $,
-    inputs,
-    state,
-    buildArtifacts,
-    getCredentials,
-  }) => {
+  pulumi: async (ctx) => {
+    const { $, state, buildArtifacts, provider: world } = ctx;
+    const config = ctx.inputs as unknown as z.infer<typeof ConfigSchema>;
     const {
       accountId,
       routing,
@@ -1446,12 +1571,12 @@ component.implement("cloudflare", {
       assetMode,
       assetsConfig,
       secretEnvironmentVariables,
-    } = inputs;
+    } = config;
     const mode: AssetMode = assetMode ?? "script";
     const deploysContentAtRelease = mode !== "script";
     const isWorkerAssets = mode === "worker-assets";
-    const credentials = getCredentials();
-    const secretRefs = (secretEnvironmentVariables ?? []).map((secret) => ({
+    const credentials = world;
+    const secretRefs = (secretEnvironmentVariables ?? []).map((secret: z.infer<typeof SecretEnvVarSchema>) => ({
       name: secret.name,
       secret_name: secret.secretName,
     }));
@@ -1471,7 +1596,7 @@ component.implement("cloudflare", {
     }
 
     const cfOpts: pulumi.CustomResourceOptions = {
-      provider: cloudflareProviderFromCredentials($`cf-provider`, getCredentials),
+      provider: ctx.actor,
     };
 
     const scriptName = $`worker`;
@@ -1512,38 +1637,38 @@ component.implement("cloudflare", {
     }
 
     const bindings: cloudflare.types.input.WorkersScriptBinding[] = [
-      ...environmentVariables.map((env) => ({
+      ...environmentVariables.map((env: z.infer<typeof EnvVarSchema>) => ({
         name: env.name,
         text: env.value,
         type: "plain_text" as const,
       })),
-      ...(cfBindings?.r2 || []).map((binding) => ({
+      ...(cfBindings?.r2 || []).map((binding: z.infer<typeof R2BindingSchema>) => ({
         name: binding.name,
         bucketName: binding.bucketName,
         type: "r2_bucket" as const,
       })),
-      ...(cfBindings?.services || []).map((binding) => ({
+      ...(cfBindings?.services || []).map((binding: z.infer<typeof WorkerServiceBindingSchema>) => ({
         name: binding.name,
         service: binding.service,
         environment: binding.environment,
         type: "service" as const,
       })),
-      ...(cfBindings?.kv || []).map((binding) => ({
+      ...(cfBindings?.kv || []).map((binding: z.infer<typeof KVBindingSchema>) => ({
         name: binding.name,
         namespaceId: binding.namespaceId,
         type: "kv_namespace" as const,
       })),
-      ...(cfBindings?.d1 || []).map((binding) => ({
+      ...(cfBindings?.d1 || []).map((binding: z.infer<typeof D1BindingSchema>) => ({
         name: binding.name,
-        databaseId: binding.databaseId,
+        id: binding.databaseId,
         type: "d1" as const,
       })),
-      ...(cfBindings?.queues || []).map((binding) => ({
+      ...(cfBindings?.queues || []).map((binding: z.infer<typeof QueueBindingSchema>) => ({
         name: binding.name,
         queueName: binding.queueName,
         type: "queue" as const,
       })),
-      ...secretRefs.map((ref) => ({
+      ...secretRefs.map((ref: { name: string; secret_name: string }) => ({
         name: ref.name,
         text: pulumi.secret(requireSecretValue(credentials, ref.name, ref.secret_name)),
         type: SECRET_TEXT_BINDING as "secret_text",
@@ -1568,33 +1693,33 @@ component.implement("cloudflare", {
         : {}),
       ...(secretRefs.length > 0 ? { secret_refs: secretRefs } : {}),
       bindings: [
-        ...environmentVariables.map((env) => ({
+        ...environmentVariables.map((env: z.infer<typeof EnvVarSchema>) => ({
           type: "plain_text",
           name: env.name,
           text: env.value,
         })),
-        ...(cfBindings?.r2 || []).map((binding) => ({
+        ...(cfBindings?.r2 || []).map((binding: z.infer<typeof R2BindingSchema>) => ({
           type: "r2_bucket",
           name: binding.name,
           bucket_name: binding.bucketName,
         })),
-        ...(cfBindings?.services || []).map((binding) => ({
+        ...(cfBindings?.services || []).map((binding: z.infer<typeof WorkerServiceBindingSchema>) => ({
           type: "service",
           name: binding.name,
           service: binding.service,
           ...(binding.environment ? { environment: binding.environment } : {}),
         })),
-        ...(cfBindings?.kv || []).map((binding) => ({
+        ...(cfBindings?.kv || []).map((binding: z.infer<typeof KVBindingSchema>) => ({
           type: "kv_namespace",
           name: binding.name,
           namespace_id: binding.namespaceId,
         })),
-        ...(cfBindings?.d1 || []).map((binding) => ({
+        ...(cfBindings?.d1 || []).map((binding: z.infer<typeof D1BindingSchema>) => ({
           type: "d1",
           name: binding.name,
           id: binding.databaseId,
         })),
-        ...(cfBindings?.queues || []).map((binding) => ({
+        ...(cfBindings?.queues || []).map((binding: z.infer<typeof QueueBindingSchema>) => ({
           type: "queue",
           name: binding.name,
           queue_name: binding.queueName,
@@ -1643,43 +1768,35 @@ component.implement("cloudflare", {
     }, { dependsOn: [worker], ...cfOpts });
 
     let workerUri: pulumi.Output<string>;
-
-    if (routing) {
-      if (routing.type === "route") {
+    if (routing?.type === "route") {
         new cloudflare.WorkersRoute($`route`, {
           zoneId: routing.zoneId,
           pattern: routing.pattern,
           script: scriptName,
         }, { dependsOn: [worker], ...cfOpts });
-
-        workerUri = pulumi.interpolate`https://${routing.pattern.replace(
-          "/*",
-          ""
-        )}`;
-      } else if (routing.type === "customDomain") {
+        workerUri = pulumi.output(`https://${routing.pattern.replace("/*", "")}`);
+    } else if (routing?.type === "customDomain") {
         new cloudflare.WorkersCustomDomain($`domain`, {
-          accountId: accountId,
+          accountId,
           zoneId: routing.zoneId,
           hostname: routing.hostname,
           service: scriptName,
         }, { dependsOn: [worker], ...cfOpts });
-
-        workerUri = pulumi.interpolate`https://${routing.hostname}`;
-      } else {
-        workerUri = pulumi.interpolate`https://${scriptName}.workers.dev`;
-      }
+        workerUri = pulumi.output(`https://${routing.hostname}`);
     } else {
-      workerUri = pulumi.interpolate`https://${scriptName}.workers.dev`;
+      workerUri = pulumi.output(`https://${scriptName}.workers.dev`);
     }
 
     state.workerUri = workerUri;
 
     return {
-      id: worker.id,
-      name: worker.scriptName,
-      uri: workerUri,
-      latestReadyRevision: worker.id,
-      location: "edge",
+      id: pulumi.output(worker.id),
+      name: pulumi.output(worker.scriptName),
+      uri: pulumi.output(workerUri),
+      latestReadyRevision: pulumi.output(worker.id),
+      location: pulumi.output("edge"),
+      backendServiceId: pulumi.output(undefined),
+      negId: pulumi.output(undefined),
     };
   },
 
@@ -1747,7 +1864,7 @@ component.implement("cloudflare", {
     }),
   ]),
 
-  upsertArtifacts: async ({ buildArtifacts, state, getCredentials, deploymentConfigs, releaseIdentities }) => {
+  upsertArtifacts: async ({ buildArtifacts, state, provider, deploymentConfigs, releaseIdentities }) => {
     const componentEntries = Object.entries(buildArtifacts);
     if (componentEntries.length === 0) {
       console.error("No artifacts to deploy");
@@ -1788,14 +1905,15 @@ component.implement("cloudflare", {
     }
 
     const witness = proof ? releaseWitness(localFilePath, artifact.digest, releaseIdentities?.[componentName]) : undefined;
-    const credentials = getCredentials();
-    if (proof && !credentials.CLOUDFLARE_API_TOKEN) throw new Error(`${PROOF_REFUSAL}: protected route authority required`);
-    if (proof) await exactRoute(proof, state.scriptName as string, credentials.CLOUDFLARE_API_TOKEN as string);
+    const credentials = provider;
+    const apiBase = cloudflareApiBase(credentials as Record<string, unknown>);
+    if (proof) await exactRoute(proof, state.scriptName as string, credentials.CLOUDFLARE_API_TOKEN, apiBase);
     const settings = state.scriptSettings as ScriptSettings;
     const args: DeployArgs = {
       accountId: state.accountId as string,
       scriptName: state.scriptName as string,
-      apiToken: credentials.CLOUDFLARE_API_TOKEN as string,
+      apiToken: credentials.CLOUDFLARE_API_TOKEN,
+      apiBase,
       artifactPath: localFilePath,
       witness,
       settings,
@@ -1810,12 +1928,12 @@ component.implement("cloudflare", {
     else await deployScript(args);
 
     if (proof && witness) {
-      await reconcileRoute(proof, args.scriptName, args.apiToken);
+      await reconcileRoute(proof, args.scriptName, args.apiToken, apiBase);
       await observePublicRelease(proof, witness);
     }
 
     console.error(`Successfully deployed worker script: ${args.scriptName} (${mode})`);
   },
-});
+}, ["workers"] as const);
 
 export default component;

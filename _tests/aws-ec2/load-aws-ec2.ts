@@ -1,0 +1,42 @@
+import { mock } from "bun:test";
+import { join } from "node:path";
+
+const taskSpecifier = "@sdlcworks/components/task";
+const taskModule = Bun.resolveSync(taskSpecifier, join(import.meta.dir, "..", "..", ".js"));
+mock.module(taskSpecifier, () => import(taskModule));
+
+function realization(member: string) {
+  return import(join(import.meta.dir, "..", "..", "task-providers", "aws-ec2", member));
+}
+
+export function loadAwsCommon(): Promise<typeof import("../../task-providers/aws-ec2/aws-common")> {
+  return realization("aws-common.ts");
+}
+
+export function loadClient(): Promise<typeof import("../../task-providers/aws-ec2/client")> {
+  return realization("client.ts");
+}
+
+export function loadGuest(): Promise<typeof import("../../task-providers/aws-ec2/guest")> {
+  return realization("guest.ts");
+}
+
+export function loadLifecycle(): Promise<typeof import("../../task-providers/aws-ec2/lifecycle")> {
+  return realization("lifecycle.ts");
+}
+
+export function loadSupervisorLane(): Promise<typeof import("../../task-providers/aws-ec2/supervisor-lane")> {
+  return realization("supervisor-lane.ts");
+}
+
+export function loadLaunch(): Promise<typeof import("../../task-providers/aws-ec2/launch")> {
+  return realization("launch.ts");
+}
+
+export function loadProvision(): Promise<typeof import("../../task-providers/aws-ec2/provision")> {
+  return realization("provision.ts");
+}
+
+export function loadMachineClass(): Promise<typeof import("../../task-providers/aws-ec2/machine-class")> {
+  return realization("machine-class.ts");
+}

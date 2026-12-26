@@ -1,3 +1,5 @@
+import awsDeclaration, { type AwsWorld } from "../providers/aws";
+
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -21,13 +23,17 @@ import {
   DeploymentArtifactType,
   InfraComponent,
   connectionHandler,
-  type CloudCredentialAWS,
 } from "@sdlcworks/components";
 import * as aws from "@pulumi/aws";
 import * as pulumi from "@pulumi/pulumi";
 import { z } from "zod";
 
-import { PublicCI } from "../_internal/interfaces";
+import {
+  MongoCI,
+  MysqlCI,
+  PostgresCI,
+  PublicCI,
+} from "../_internal/interfaces";
 
 const LAMBDA_SERVICE_PRINCIPAL = "lambda.amazonaws.com";
 const BASIC_EXECUTION_POLICY_ARN =
@@ -58,6 +64,11 @@ const PACKAGING_FINGERPRINT_ERROR_MESSAGE =
   "Changing a function packaging mode would replace the Lambda function and churn provision-time identities. Create a new function key and migrate traffic explicitly.";
 const ECR_DIRECT_ERROR =
   "image artifacts must be published through a same-account, same-region ECR-backed artifact registry (`aws-ecr`)";
+const MANAGED_DESCRIPTION = "Managed by sdlc.works aws-lambda component";
+const ALL_PROTOCOLS = "-1";
+const ANY_PORT = 0;
+const IPV4_ANY_CIDR = "0.0.0.0/0";
+const IPV6_ANY_CIDR = "::/0";
 
 const PackagingSchema = z.enum(["image", "zip"]);
 const ArchitectureSchema = z.enum(["x86_64", "arm64"]);
@@ -184,9 +195,7 @@ type FunctionConfig = z.infer<typeof FunctionConfigSchema>;
 type AppComponentConfig = z.infer<typeof AppComponentSchema>;
 type Allocation = z.infer<typeof AllocationSchema>;
 type DeployedArtifact = z.infer<typeof DeployedArtifactSchema>;
-type AwsCredentials = CloudCredentialAWS & {
-  AWS_SESSION_TOKEN?: string;
-};
+type AwsCredentials = AwsWorld;
 
 type EcrImageReference = {
   accountId: string;
@@ -211,6 +220,21 @@ const component = new InfraComponent({
       description: "public Lambda function URL for a mapped app function",
       interface: PublicCI,
     },
+    postgres: {
+      description:
+        "consumer-side: a Lambda function connects to a Postgres database",
+      interface: PostgresCI,
+    },
+    mysql: {
+      description:
+        "consumer-side: a Lambda function connects to a MySQL database",
+      interface: MysqlCI,
+    },
+    mongodb: {
+      description:
+        "consumer-side: a Lambda function connects to a MongoDB database",
+      interface: MongoCI,
+    },
   } as const,
   connectionInterfaces: [PublicCI],
   configSchema: ConfigSchema,
@@ -222,6 +246,7 @@ const component = new InfraComponent({
     functionNames: z.record(z.string(), z.string()),
     functionArns: z.record(z.string(), z.string()),
     functionUrls: z.record(z.string(), z.string()),
+    securityGroupId: z.string().optional(),
   }),
 });
 
@@ -245,6 +270,12 @@ function inlinePolicyDocument(statements: Array<Record<string, any>>): string {
     Version: "2012-10-17",
     Statement: statements,
   });
+}
+
+export function declaresOwnSecurityGroups(
+  vpcConfig: { securityGroupIds?: string[] } | undefined,
+): boolean {
+  return (vpcConfig?.securityGroupIds?.length ?? 0) > 0;
 }
 
 function packagingFingerprint(fn: FunctionConfig): string {
@@ -296,21 +327,6 @@ function clientConfig(creds: AwsCredentials) {
       sessionToken: creds.AWS_SESSION_TOKEN,
     },
   };
-}
-
-function credentialsFrom(getCredentials: () => unknown): AwsCredentials {
-  const creds = getCredentials() as AwsCredentials;
-  if (
-    !creds?.AWS_ACCESS_KEY_ID ||
-    !creds?.AWS_SECRET_ACCESS_KEY ||
-    !creds?.AWS_REGION
-  ) {
-    throw new Error(
-      "aws-lambda: AWS credentials must include AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, and AWS_REGION.",
-    );
-  }
-
-  return creds;
 }
 
 async function resolveAccountId(creds: AwsCredentials): Promise<string> {
@@ -562,7 +578,7 @@ async function waitForLambdaUpdate(
   );
 }
 
-component.implement("aws", {
+component.implement(awsDeclaration, {
   stateSchema: z.object({
     accountId: z.string().optional(),
     region: z.string().optional(),
@@ -588,15 +604,49 @@ component.implement("aws", {
     deployedArtifacts: {},
   },
 
-  pulumi: async ({ $, inputs, state, aws: provider, getCredentials }) => {
+  pulumi: async ({ $, inputs, state, provider: world, actor }) => {
     const config = inputs as Config;
-    const creds = credentialsFrom(getCredentials);
-    const awsOpts: pulumi.CustomResourceOptions = provider
-      ? { provider }
-      : {};
+    const creds = world;
+    const awsOpts: pulumi.CustomResourceOptions = { provider: actor };
 
     const caller = aws.getCallerIdentityOutput({}, awsOpts);
     const region = aws.getRegionOutput({}, awsOpts).name;
+    const managedSecurityGroup =
+      config.vpcConfig && !declaresOwnSecurityGroups(config.vpcConfig)
+        ? new aws.ec2.SecurityGroup(
+            $`sg`,
+            {
+              name: $`sg`,
+              description: MANAGED_DESCRIPTION,
+              vpcId: aws.ec2.getSubnetOutput(
+                { id: config.vpcConfig.subnetIds[0] },
+                awsOpts,
+              ).vpcId,
+              ingress: [],
+              egress: [
+                {
+                  protocol: ALL_PROTOCOLS,
+                  fromPort: ANY_PORT,
+                  toPort: ANY_PORT,
+                  cidrBlocks: [IPV4_ANY_CIDR],
+                  ipv6CidrBlocks: [IPV6_ANY_CIDR],
+                },
+              ],
+              revokeRulesOnDelete: true,
+              tags: {
+                ...config.labels,
+                Name: $`sg`,
+              },
+            },
+            awsOpts,
+        )
+        : undefined;
+    const vpcSecurityGroupIds: pulumi.Input<string>[] | undefined =
+      config.vpcConfig === undefined
+        ? undefined
+        : declaresOwnSecurityGroups(config.vpcConfig)
+          ? config.vpcConfig.securityGroupIds!
+          : [managedSecurityGroup!.id];
     const role =
       config.executionRoleArn === undefined
         ? new aws.iam.Role(
@@ -720,7 +770,7 @@ component.implement("aws", {
           vpcConfig: config.vpcConfig
             ? {
                 subnetIds: config.vpcConfig.subnetIds,
-                securityGroupIds: config.vpcConfig.securityGroupIds ?? [],
+                securityGroupIds: vpcSecurityGroupIds!,
               }
             : undefined,
           handler: fn.packaging === "zip" ? fn.handler : undefined,
@@ -797,6 +847,7 @@ component.implement("aws", {
       functionNames: pulumi.output(functionNames),
       functionArns: pulumi.output(functionArns),
       functionUrls: pulumi.output(functionUrls),
+      securityGroupId: pulumi.output(managedSecurityGroup?.id),
     };
   },
 
@@ -863,14 +914,14 @@ component.implement("aws", {
     }),
   ]),
 
-  upsertArtifacts: async ({ buildArtifacts, state, getCredentials }) => {
+  upsertArtifacts: async ({ buildArtifacts, state, provider }) => {
     const entries = Object.entries(buildArtifacts);
     if (entries.length === 0) {
       console.error("aws-lambda: no artifacts to deploy");
       return;
     }
 
-    const creds = credentialsFrom(getCredentials);
+    const creds = provider;
     const accountId = await resolveAccountId(creds);
     const lambda = new LambdaClient(clientConfig(creds));
     const ecr = new ECRClient(clientConfig(creds));
@@ -951,6 +1002,6 @@ component.implement("aws", {
 
     state.deployedArtifacts = deployedArtifacts;
   },
-});
+}, ["infrastructure"] as const);
 
 export default component;

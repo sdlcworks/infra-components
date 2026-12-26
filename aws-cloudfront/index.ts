@@ -1,3 +1,5 @@
+import awsDeclaration from "../providers/aws";
+
 import { z } from "zod";
 
 import { InfraComponent } from "@sdlcworks/components";
@@ -225,11 +227,9 @@ const component = new InfraComponent({
   }),
 });
 
-component.implement("aws", {
-  pulumi: async ({ $, inputs, aws: provider }) => {
-    const awsOpts: pulumi.CustomResourceOptions = provider
-      ? { provider }
-      : {};
+component.implement(awsDeclaration, {
+  pulumi: async ({ $, inputs, actor }) => {
+    const awsOpts: pulumi.CustomResourceOptions = { provider: actor };
     const config = inputs as Config;
 
     const s3Origins = config.origins.filter((origin) => origin.type === "s3");
@@ -334,7 +334,7 @@ component.implement("aws", {
       hostedZoneId: pulumi.output(CLOUDFRONT_HOSTED_ZONE_ID),
     };
   },
-});
+}, ["infrastructure"] as const);
 
 function buildOrigin(
   origin: Origin,

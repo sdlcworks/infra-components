@@ -1,3 +1,5 @@
+import awsDeclaration from "../providers/aws";
+
 import { z } from "zod";
 
 import { InfraComponent } from "@sdlcworks/components";
@@ -229,7 +231,7 @@ function tags(
   };
 }
 
-component.implement("aws", {
+component.implement(awsDeclaration, {
   stateSchema: z.object({
     cidrBlockFingerprint: z.string().optional(),
     vpcId: z.string().optional(),
@@ -243,7 +245,7 @@ component.implement("aws", {
   }),
   initialState: {},
 
-  pulumi: async ({ $, inputs, state, aws: awsProvider }) => {
+  pulumi: async ({ $, inputs, state, actor }) => {
     const config = inputs as unknown as Config;
     const {
       cidrBlock,
@@ -281,9 +283,7 @@ component.implement("aws", {
     }
 
     const tierCidrs = resolvedTierCidrs(cidrBlock, counts, subnetCidrs);
-    const awsOpts: pulumi.CustomResourceOptions = awsProvider
-      ? { provider: awsProvider }
-      : {};
+    const awsOpts: pulumi.CustomResourceOptions = { provider: actor };
 
     const availableZones = aws.getAvailabilityZonesOutput(
       {
@@ -496,6 +496,6 @@ component.implement("aws", {
 
     return outputs;
   },
-});
+}, ["infrastructure"] as const);
 
 export default component;

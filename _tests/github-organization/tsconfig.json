@@ -1,0 +1,23 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "rootDir": "../..",
+    "allowImportingTsExtensions": true,
+    "baseUrl": "../../.js",
+    "paths": {
+      "@sdlcworks/providers": ["./node_modules/.bun/node_modules/@sdlcworks/providers"],
+      "js-yaml": ["./node_modules/@types/js-yaml"],
+      "*": ["./node_modules/*"]
+    }
+  },
+  "include": [
+    "../../providers/github/index.ts",
+    "../../providers/slack/index.ts",
+    "../../providers/gitlab/index.ts",
+    "../../providers/cloudflare/index.ts",
+    "../../providers/azure/index.ts",
+    "../../organization-integrations/github-organization/index.ts",
+    "./*.test.ts"
+  ]
+}

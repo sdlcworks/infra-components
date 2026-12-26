@@ -1,0 +1,15 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "rootDir": "../..",
+    "allowImportingTsExtensions": true
+  },
+  "include": [
+    "../../providers/discord/index.ts",
+    "../../organization-integrations/discord-guild/index.ts",
+    "./load-discord-guild.ts",
+    "./provider.test.ts",
+    "./integration.test.ts"
+  ]
+}

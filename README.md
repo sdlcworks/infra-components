@@ -1,6 +1,6 @@
-# infra-components
+# default-composition
 
-Centralised, public SDLC infrastructure component definitions. This repository is the default infra source for SDLC projects -- it provides the set of infrastructure components, artifact registries, and URL registers that the SDLC platform provisions and manages.
+Centralised, public SDLC component definitions. This repository is the default component library for SDLC projects -- it provides the components, organization integrations, provider declarations, artifact registries, and URL registers that the SDLC platform provisions and manages.
 
 Users reference this repo as an infra source in their SDLC project configuration. The components here are read-only from the user's perspective; the platform reads, builds, and provisions them.
 
@@ -15,6 +15,7 @@ Users reference this repo as an infra source in their SDLC project configuration
 | `aws-ecs/` | AWS ECS Fargate service fleet with reviewed scaling, discovery, exposure, and deployment posture |
 | `aws-gwlb/` | AWS Gateway Load Balancer with endpoint-service and route-edit management |
 | `aws-lambda/` | AWS Lambda function fleet with deploy-time code updates |
+| `aws-rds/` | AWS RDS Postgres or MySQL instances with closed network admission, storage autoscaling, backups, final snapshots, deletion protection, read replicas, parameter groups and a Secrets Manager copy of the credential |
 | `aws-lb/` | AWS Application / Network Load Balancer with listeners, target groups, and explicit ingress |
 | `aws-s3/` | AWS S3 bucket with permanent non-public posture and infra-addressable identity |
 | `aws-tgw/` | AWS Transit Gateway hub with attachments, route tables, propagation, and return routes |
@@ -28,10 +29,11 @@ Users reference this repo as an infra source in their SDLC project configuration
 | `firewall/` | GCP firewall rules |
 | `http-lb-external/` | GCP external HTTP(S) load balancer |
 | `bucket/` | GCP Cloud Storage / Cloudflare R2 / AWS S3 bucket |
-| `serverless-fn/` | GCP Cloud Run service + Cloudflare Workers |
+| `serverless-fn/` | GCP Cloud Run service (traffic, public access, dedicated identity, Direct VPC egress, Cloud SQL connector, Secret Manager variables, timeout, health check) + Cloudflare Workers |
 | `cloudjob/` | GCP Cloud Run Job |
+| `cloud-sql/` | GCP Cloud SQL Postgres or MySQL with per-instance size, storage, high availability, connector-only, private or allow-listed networking, backups, maintenance, Query Insights, flags, read replicas and deletion protection; each app gets its own database, user and generated password |
 | `cloudflare-d1/` | Cloudflare D1 database |
-| `sandbox-host/` | e2b sandbox serving host: runs released workspace processes inside the developer's sandbox and records their public endpoints |
+| `sandbox-host/` | machine-local serving host: runs released workspace processes on the developer's machine and records their public endpoints |
 
 ### Artifact Registries
 
@@ -41,13 +43,24 @@ Users reference this repo as an infra source in their SDLC project configuration
 | `artifact-registries/gcp-artifact-registry/` | GCP Artifact Registry (Docker, npm) |
 | `artifact-registries/github-releases/` | GitHub Releases |
 | `artifact-registries/azure-devops-npm/` | Azure DevOps npm feed |
-| `artifact-registries/npm-public/` | Public npm registry |
 
 ### URL Registers
 
 | Directory | Description |
 |---|---|
 | `url-registers/cloudflare-dns/` | Cloudflare DNS records + Workers custom domains |
+
+### Organization Integrations
+
+| Directory | Description |
+|---|---|
+| `organization-integrations/github-organization/` | GitHub organization settings and invitation-backed membership allocation |
+
+### Provider Declarations
+
+| Directory | Description |
+|---|---|
+| `providers/github/` | GitHub organization administration through a classic token with `admin:org` scope |
 
 ### Shared
 
@@ -60,7 +73,7 @@ Users reference this repo as an infra source in their SDLC project configuration
 This repo is an SDLC infra component (`infra_code = true` in `sdlc.toml`). The build toolchain:
 
 1. Install JS dependencies: `cd .js && bun install`
-2. Bundle: `sdlc-components-build --bundle` (from the repo root)
+2. Bundle every admitted component-library member: `sdlc-components-build --bundle` (from the repo root)
 
 The `shell.nix` provides `bun`, `nodejs`, and the `sdlc-components-build` binary.
 

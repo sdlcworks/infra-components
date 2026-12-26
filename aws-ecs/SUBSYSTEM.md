@@ -38,7 +38,7 @@ inputs:
       cannot span a boundary the fleet does not own.
   - name: aws-control-authority
     description: >
-      Environment-provided authority to create and govern AWS infrastructure
+      Declared world-relationship authority to create and govern AWS infrastructure
       in the selected account and region, including read authority over
       private image registry content in that account and region.
   - name: placement-context
@@ -76,6 +76,10 @@ inputs:
     description: >
       App-boundary declaration mapping each app onto exactly one existing
       service; injective, reviewed, and consumed by deployment and connection.
+  - name: database-access
+    description: >
+      Optional credentialed connection meaning from a relational or document
+      data store, delivered to the app's configuration at deployment.
 
 outputs:
   - name: workload-target-identity

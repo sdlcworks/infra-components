@@ -10,6 +10,8 @@ import {
   resetCaptured,
 } from "./load-serverless-fn";
 
+const ACTOR = { actor: "cloudflare" };
+
 const ENTRY_SOURCE =
   "import { chunk } from './chunks/a.js'; export default { fetch: () => new Response(chunk) };";
 const CHUNK_SOURCE = "export const chunk = 'ssr';";
@@ -120,7 +122,8 @@ function provisionCtx(
     },
     state: {},
     buildArtifacts,
-    getCredentials: () => credentials,
+    provider: credentials,
+    actor: ACTOR,
   };
 }
 
@@ -192,6 +195,7 @@ describe("cloudflare realization: worker-assets provisioning", () => {
       text: DATABASE_URL,
       type: "secret_text",
     });
+    expect(bindings).toContainEqual({ name: "DB", id: "d1-id", type: "d1" });
     expect(ctx.state.scriptSettings.secret_refs).toEqual([
       { name: "DATABASE_URL", secret_name: "DATABASE_URL" },
     ]);

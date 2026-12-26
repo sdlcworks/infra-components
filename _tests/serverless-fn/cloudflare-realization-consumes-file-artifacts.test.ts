@@ -11,6 +11,8 @@ import {
   resetCaptured,
 } from "./load-serverless-fn";
 
+const ACTOR = { actor: "cloudflare" };
+
 const SCRIPT_CONTENT = "export default { fetch: () => new Response('ok') };";
 
 function writeScriptFile(): string {
@@ -42,7 +44,8 @@ function pulumiCtx(buildArtifacts: Record<string, unknown>): any {
     inputs: cloudflareInputs(),
     state: {},
     buildArtifacts,
-    getCredentials: () => ({ CLOUDFLARE_API_TOKEN: "cf-token" }),
+    provider: { CLOUDFLARE_API_TOKEN: "cf-token" },
+    actor: ACTOR,
   };
 }
 
@@ -116,6 +119,7 @@ describe("cloudflare realization: provisioning", () => {
     const args = captured.workersScripts[0].args;
     expect(args.contentFile).toBeUndefined();
     expect(String(args.content)).toContain("placeholder");
+    expect(captured.workersScripts[0].opts?.provider).toBe(ACTOR);
   });
 
   test("leaves the release-deployed script tuple to release in asset modes", async () => {
