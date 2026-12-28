@@ -87,8 +87,10 @@ test("an upstream whose certificate does not verify is never forwarded", async (
 test("a preview host of an https registration is not found and never dialed", async (t) => {
   const { broker, dials } = await tlsWorld(t);
   broker.placePreview("calm-otter", { private_address: { scheme: "https", host: UPSTREAM, port: PROVIDER_PORT } });
-  const response = await broker.machine("/", { machineName: "3000-calm-otter" });
-  assert.equal(response.status, 404);
+  broker.placeNamed("web", "calm-otter", { private_address: { scheme: "https", host: UPSTREAM, port: PROVIDER_PORT } });
+  for (const machineName of ["3000-calm-otter", "web-calm-otter"]) {
+    assert.equal((await broker.machine("/", { machineName })).status, 404, machineName);
+  }
   assert.equal(dials.length, 0);
 });
 

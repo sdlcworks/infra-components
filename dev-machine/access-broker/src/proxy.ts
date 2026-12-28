@@ -2,7 +2,9 @@ import { request, type IncomingHttpHeaders, type IncomingMessage, type OutgoingH
 import { createConnection, type Socket } from "node:net";
 import { connect, type ConnectionOptions, type TLSSocket } from "node:tls";
 import type { Duplex } from "node:stream";
-import { EDGE_SESSION_COOKIE, UPGRADE_IDLE_TIMEOUT_SECONDS, UPSTREAM_CONNECT_TIMEOUT_MILLISECONDS } from "./constants.ts";
+import {
+  EDGE_SESSION_COOKIE, PREVIEW_APP_HEADER, UPGRADE_IDLE_TIMEOUT_SECONDS, UPSTREAM_CONNECT_TIMEOUT_MILLISECONDS,
+} from "./constants.ts";
 
 const HOP_HEADERS = [
   "connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "proxy-connection",
@@ -17,6 +19,7 @@ export type ForwardedRequest = {
   protocol: "http" | "https";
   isCredential: (value: string) => boolean;
   allowOrigin?: string;
+  previewApp?: string;
 };
 
 function endToEnd(headers: IncomingHttpHeaders): OutgoingHttpHeaders {
@@ -48,7 +51,7 @@ function upstreamHeaders(req: IncomingMessage, forward: ForwardedRequest, target
   delete headers.cookie;
   for (const [name, values] of Object.entries(headers)) {
     if (
-      name === "forwarded" || name.startsWith("x-forwarded-")
+      name === "forwarded" || name === PREVIEW_APP_HEADER || name.startsWith("x-forwarded-")
       || [values].flat().some((value) => typeof value === "string"
         && forward.isCredential(value.trim().replace(/^Bearer\s+/i, "")))
     ) {
@@ -63,6 +66,7 @@ function upstreamHeaders(req: IncomingMessage, forward: ForwardedRequest, target
   if (req.socket.remoteAddress) headers["x-forwarded-for"] = req.socket.remoteAddress;
   headers["x-forwarded-proto"] = forward.protocol;
   headers["x-forwarded-host"] = forward.host;
+  if (forward.previewApp !== undefined) headers[PREVIEW_APP_HEADER] = forward.previewApp;
   return headers;
 }
 

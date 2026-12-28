@@ -7,7 +7,7 @@ import {
   CREDENTIALED_PREFLIGHT_MAX_AGE_SECONDS, ADMISSION_INTENT_PATTERN, ADMISSION_OPERATIONS, BROKER_ADMISSION_PATH, BROKER_ADMIT_PATH,
   BROKER_CALLBACK_PATH, BROKER_HANDOFF_PATH, CONSOLE_ADMISSION_FRAGMENT,
   CONSOLE_PAIRING_RESTART_FRAGMENT, EDGE_PLATFORM_UNAVAILABLE, MAX_ADMISSION_REQUEST_BYTES, OAUTH_STATE_BYTES,
-  RUN_ADDRESS_ABSENT,
+  PREVIEW_DELIVERY_PORT, RUN_ADDRESS_ABSENT,
 } from "./constants.ts";
 import { edgeHostOf, type EdgeHost, type PlatformAddressBook, type RunAddress } from "./addresses.ts";
 import { PlatformUnavailable } from "./oauth.ts";
@@ -240,15 +240,17 @@ export function createPublicServer(
   }
 
   async function deliverPreview(
-    origin: { host: string; protocol: "http" | "https" }, host: Extract<EdgeHost, { family: "preview" }>,
+    origin: { host: string; protocol: "http" | "https" }, host: Extract<EdgeHost, { family: "preview" | "named" }>,
   ): Promise<Decision> {
-    const registered = await addresses.resolve("preview_name", host.previewName);
+    const [registered, port] = host.family === "named"
+      ? [await addresses.resolve("named_preview", host.label), PREVIEW_DELIVERY_PORT]
+      : [await addresses.resolve("preview_name", host.previewName), host.port];
     if (registered === "absent") return ABSENT;
     if (registered === "unavailable") return EDGE_UNAVAILABLE;
-    if (registered.scheme === "https" || host.port === registered.port) return PREVIEW_UNANSWERED;
+    if (registered.scheme === "https" || port === registered.port) return PREVIEW_UNANSWERED;
     return {
-      target: { scheme: registered.scheme, host: registered.host, port: host.port },
-      forward: { host: origin.host, protocol: origin.protocol, isCredential: () => false },
+      target: { scheme: registered.scheme, host: registered.host, port },
+      forward: { host: origin.host, protocol: origin.protocol, isCredential: () => false, previewApp: registered.appName },
       conveyance: PREVIEW_UNANSWERED,
     };
   }
@@ -266,8 +268,7 @@ export function createPublicServer(
 
     const host = edgeHostOf(origin.hostname, config.machineDomain);
     if (!host) return NOT_FOUND;
-    if (host.family === "preview") return deliverPreview(origin, host);
-    if (host.family === "named") return NOT_FOUND;
+    if (host.family !== "door") return deliverPreview(origin, host);
     const label = host.edgeName;
     const registered = await addresses.resolve("edge_name", label);
     if (registered === "absent") return ABSENT;

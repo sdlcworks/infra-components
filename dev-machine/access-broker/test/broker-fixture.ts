@@ -88,6 +88,17 @@ export async function brokerFixture(t: TestContext, overrides: NodeJS.ProcessEnv
     now += ADDRESS_TTL_MS;
   }
 
+  function placeNamed(app: string, name: string, patch: Partial<RunAddressRecord> = {}) {
+    const label = `${app}-${name}`;
+    platform.labels.set(label, { ...run, named_preview: label, app_name: app, preview_name: name, ...patch });
+    now += ADDRESS_TTL_MS;
+  }
+
+  function vacateNamed(app: string, name: string) {
+    platform.labels.delete(`${app}-${name}`);
+    now += ADDRESS_TTL_MS;
+  }
+
   function machine(path: string, options: {
     machineName?: string; cookie?: string; method?: string; headers?: OutgoingHttpHeaders; body?: string;
   } = {}) {
@@ -141,8 +152,8 @@ export async function brokerFixture(t: TestContext, overrides: NodeJS.ProcessEnv
   }
 
   return {
-    oauth, now: () => now, config, platform, addresses, run, adePort, place, vacate, placePreview, vacatePreview, port, machine, apex, begin, callback,
-    handoff, signIn, adeRequests, upgrades, machineSockets, adeConnections: () => adeConnections,
+    oauth, now: () => now, config, platform, addresses, run, adePort, place, vacate, placePreview, vacatePreview,
+    placeNamed, vacateNamed, port, machine, apex, begin, callback, handoff, signIn, adeRequests, upgrades, machineSockets, adeConnections: () => adeConnections,
     advance: (seconds: number) => { now += seconds * 1000; },
   };
 }
