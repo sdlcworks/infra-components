@@ -74,13 +74,17 @@ inputs:
       plus what it is.
   - name: preview-delivery
     description: >
-      Port-addressed preview traffic the edge forwards for this run's
-      preview name, carrying no admission and no session. Flows inward
-      because the person's development servers live here and the
-      platform rules previews public: this node answers it from the
-      addressed development server alone — no such dial reaches the
-      door, its pairing truth or its sessions, and an unanswering port
-      is answered as absence, never as entry.
+      Preview traffic the edge forwards for this run's preview name,
+      addressed by port or by a recorded app name, carrying no
+      admission and no session. Flows inward because the person's
+      development servers live here and the platform rules previews
+      public: this node answers it from the addressed development
+      server alone — a port's ask from the server answering that port,
+      a named ask from the server its own live binding currently
+      names — no such dial reaches the door, its pairing truth or its
+      sessions, and an unanswering port, an unbound name, and a bound
+      name whose server does not answer are each answered as absence,
+      never as entry.
 outputs:
   - name: environment-status-testimony
     boundary: environment/platform-intent-surface
