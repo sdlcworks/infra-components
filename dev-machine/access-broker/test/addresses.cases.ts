@@ -56,13 +56,24 @@ test("a host is the door by its 32-hex name, a preview by port and settled name,
   }
   for (const label of [
     `3000-${ALPHA}`, `3000-${"a".repeat(58)}`, "3000-3001-x", "1023-x", "65536-x", "03000-x",
-    "3000-", "3000--x", "3000-x-", "3000-Calm", "3000", "calm-otter", "x.3000-calm-otter",
+    "3000-", "3000--x", "3000-x-", "3000-Calm", "3000", "x.3000-calm-otter",
     `x.${ALPHA}`, ALPHA.toUpperCase(), ALPHA.slice(1), "alpha",
   ]) {
     assert.equal(at(label), null, label);
   }
   for (const host of ["3000-calm-otter.other.test", `${ALPHA}.other.test`, MACHINE_DOMAIN]) {
     assert.equal(edgeHostOf(host, MACHINE_DOMAIN), null, host);
+  }
+});
+
+test("a dashed label that no port leads is a named preview, whole and unsplit", () => {
+  const at = (label: string) => edgeHostOf(`${label}.${MACHINE_DOMAIN}`, MACHINE_DOMAIN);
+  for (const label of ["web-calm-otter", "calm-otter", "a-b", "v2-3000-x", `${"a".repeat(31)}-${"b".repeat(31)}`]) {
+    assert.deepEqual(at(label), { family: "named", label }, label);
+  }
+  assert.deepEqual(at("3000-calm-otter"), { family: "preview", previewName: "calm-otter", port: 3000 });
+  for (const label of ["web", "80-calm-otter", "03000-x", "99999-x", "3000-3001-x", "-web-x", "web-x-", "web_x-y", `${"a".repeat(32)}-${"b".repeat(31)}`]) {
+    assert.equal(at(label), null, label);
   }
 });
 
@@ -109,6 +120,7 @@ const RECORD: RunAddressRecord = {
   private_address: { host: "10.0.0.5", port: 3773 },
 };
 const PREVIEW: RunAddressRecord = { ...RECORD, preview_name: "calm-otter" };
+const NAMED: RunAddressRecord = { ...PREVIEW, named_preview: "web-calm-otter", app_name: "web" };
 
 test("a cached address expires after ADDRESS_TTL_MS", async (t) => {
   const platform = await platformFixture(t);
@@ -162,6 +174,39 @@ test("answers are kept by the key and name asked, and absence is forgotten as fa
   platform.previews.delete("calm-otter");
   now += ADDRESS_TTL_MS;
   assert.equal(await book.resolve("preview_name", "calm-otter"), "absent");
+});
+
+test("a named ask carries the whole label and accepts only a split that rebuilds it", async (t) => {
+  const platform = await platformFixture(t);
+  const book = new PlatformAddressBook(platform.origin, { current: async () => EDGE_ACCESS_TOKEN }, undefined, () => 0);
+  platform.labels.set("web-calm-otter", NAMED);
+  assert.deepEqual(await book.resolve("named_preview", "web-calm-otter"), {
+    runId: "run-1", organizationId: "org-1", holderPrincipalId: "holder-1", scheme: "http", host: "10.0.0.5", port: 3773, appName: "web",
+  });
+  assert.deepEqual(platform.addressReads.at(-1)!.body, { named_preview: "web-calm-otter" });
+  for (const patch of [
+    { named_preview: undefined }, { named_preview: "api-calm-otter" }, { app_name: undefined }, { app_name: "api" },
+    { preview_name: undefined }, { preview_name: "otter" },
+  ]) {
+    platform.labels.set("web-sly-fox", { ...NAMED, named_preview: "web-sly-fox", preview_name: "sly-fox", ...patch });
+    assert.equal(await book.resolve("named_preview", "web-sly-fox"), "unavailable", JSON.stringify(patch));
+  }
+});
+
+test("named answers are kept by the whole label, and absence heals as fast as presence", async (t) => {
+  const platform = await platformFixture(t);
+  let now = 0;
+  const book = new PlatformAddressBook(platform.origin, { current: async () => EDGE_ACCESS_TOKEN }, undefined, () => now);
+  platform.previews.set("calm-otter", PREVIEW);
+  platform.labels.set("web-calm-otter", NAMED);
+  assert.equal(typeof await book.resolve("named_preview", "web-calm-otter"), "object");
+  assert.equal(await book.resolve("named_preview", "api-calm-otter"), "absent");
+  await book.resolve("preview_name", "calm-otter");
+  await book.resolve("named_preview", "web-calm-otter");
+  assert.equal(platform.addressReads.length, 3);
+  platform.labels.set("api-calm-otter", { ...NAMED, named_preview: "api-calm-otter", app_name: "api" });
+  now = ADDRESS_TTL_MS;
+  assert.equal(typeof await book.resolve("named_preview", "api-calm-otter"), "object");
 });
 
 test("a non-holder navigation is refused", async (t) => {

@@ -13,7 +13,8 @@ export const EDGE_REFRESH_TOKEN = "edge-held-refresh";
 export const EDGE_CLIENT_ID = "sdlc-held-identity";
 
 export type RunAddressRecord = {
-  edge_name: string; preview_name?: string; run_id: string; organization_id: string; holder_principal_id: string;
+  edge_name: string; preview_name?: string; named_preview?: string; app_name?: string;
+  run_id: string; organization_id: string; holder_principal_id: string;
   private_address: { scheme?: string; host: string; port: unknown };
 };
 
@@ -25,6 +26,7 @@ export async function platformFixture(t: TestContext) {
   const presented: Array<string | undefined> = [];
   const addresses = new Map<string, RunAddressRecord>();
   const previews = new Map<string, RunAddressRecord>();
+  const labels = new Map<string, RunAddressRecord>();
   const addressReads: Array<{ authorization: string | undefined; body: unknown }> = [];
   const behavior = {
     principal: PRINCIPAL,
@@ -69,7 +71,7 @@ export async function platformFixture(t: TestContext) {
     } else if (path === "/devenvironment/run-address/read" && req.method === "POST") {
       const body = JSON.parse(await readBody(req));
       addressReads.push({ authorization: req.headers.authorization, body });
-      const asked = [["edge_name", addresses], ["preview_name", previews]] as const;
+      const asked = [["edge_name", addresses], ["preview_name", previews], ["named_preview", labels]] as const;
       const [ask, ...others] = asked.filter(([key]) => key in body);
       const record = ask?.[1].get(body[ask[0]]);
       if (req.headers.authorization !== `Bearer ${behavior.edgeToken}`) {
@@ -77,7 +79,7 @@ export async function platformFixture(t: TestContext) {
       } else if (behavior.addressStatus !== 200) {
         res.writeHead(behavior.addressStatus).end(JSON.stringify({ message: "fault", detail: { kind: "internal", data: null } }));
       } else if (!ask || others.length) {
-        res.writeHead(400).end(JSON.stringify({ message: "malformed", detail: "exactly one of edge_name and preview_name is required" }));
+        res.writeHead(400).end(JSON.stringify({ message: "malformed", detail: "exactly one of edge_name, preview_name and named_preview is required" }));
       } else if (!record) {
         res.writeHead(404).end(JSON.stringify({ message: "absent", detail: { kind: "run-address-absent", data: null } }));
       } else {
@@ -102,7 +104,7 @@ export async function platformFixture(t: TestContext) {
     expires_at: new Date(Date.UTC(2999, 0, 1)).toISOString(), chain_root_id: "chain-1",
   }));
   return {
-    origin, stateDir, credentialFile, requests, forms, presented, addresses, previews, addressReads, behavior,
+    origin, stateDir, credentialFile, requests, forms, presented, addresses, previews, labels, addressReads, behavior,
   };
 }
 
