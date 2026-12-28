@@ -98,7 +98,6 @@ export type EdgeSession = {
   accessToken: string;
   refreshToken: string;
   accessExpiresAt: number;
-  renewable: boolean;
   createdAt: number;
   handoffTicket?: string;
   renewal?: Promise<boolean>;
@@ -127,25 +126,9 @@ export class EdgeSessions {
       accessToken: tokens.accessToken,
       refreshToken: tokens.refreshToken,
       accessExpiresAt: requestedAt + tokens.expiresIn * 1000,
-      renewable: true,
       createdAt: this.now(),
       disconnects: new Set(),
     });
-  }
-
-  admit(machineName: string, principalId: string, expiresAt: number): EdgeSession {
-    return this.store({
-      id: randomToken(EDGE_SESSION_ID_BYTES),
-      machineName, principalId, clientId: "", accessToken: "", refreshToken: "",
-      accessExpiresAt: expiresAt,
-      renewable: false,
-      createdAt: this.now(),
-      disconnects: new Set(),
-    });
-  }
-
-  extend(session: EdgeSession, expiresAt: number): void {
-    if (!session.renewable && expiresAt > session.accessExpiresAt) session.accessExpiresAt = expiresAt;
   }
 
   private store(session: EdgeSession): EdgeSession {
@@ -183,11 +166,6 @@ export class EdgeSessions {
   }
 
   private async renew(session: EdgeSession, now: number): Promise<boolean> {
-    if (!session.renewable) {
-      const valid = this.sessions.has(session.id) && now < session.accessExpiresAt;
-      if (!valid) this.remove(session);
-      return valid;
-    }
     try {
       const tokens = await this.refresh(session.clientId, session.refreshToken);
       if (!this.sessions.has(session.id)) return false;

@@ -5,12 +5,12 @@ import type { BrokerConfig } from "./config.ts";
 import {
   ADE_PAIR_PATH, ADE_SOCKET_PATH, ADE_SOCKET_TICKET_PARAM, ADE_TICKETED_HUB_PREFIXES, ADE_TOKEN_PATH, BEARER_TOKEN_PATTERN,
   CREDENTIALED_PREFLIGHT_MAX_AGE_SECONDS, ADMISSION_INTENT_PATTERN, ADMISSION_OPERATIONS, BROKER_ADMISSION_PATH, BROKER_ADMIT_PATH,
-  BROKER_CALLBACK_PATH, BROKER_HANDOFF_PATH, BROKER_PREVIEW_ADMISSION_PATH, CONSOLE_ADMISSION_FRAGMENT,
-  CONSOLE_PAIRING_RESTART_FRAGMENT, EDGE_NAME_PATTERN, EDGE_PLATFORM_UNAVAILABLE, MAX_ADMISSION_REQUEST_BYTES, OAUTH_STATE_BYTES,
-  PREVIEW_ADMISSION_TTL_SECONDS, RUN_ADDRESS_ABSENT,
+  BROKER_CALLBACK_PATH, BROKER_HANDOFF_PATH, CONSOLE_ADMISSION_FRAGMENT,
+  CONSOLE_PAIRING_RESTART_FRAGMENT, EDGE_PLATFORM_UNAVAILABLE, MAX_ADMISSION_REQUEST_BYTES, OAUTH_STATE_BYTES,
+  RUN_ADDRESS_ABSENT,
 } from "./constants.ts";
-import { edgeNameOfHost, type PlatformAddressBook, type RunAddress } from "./addresses.ts";
-import { GrantEnded, PlatformUnavailable } from "./oauth.ts";
+import { edgeHostOf, type EdgeHost, type PlatformAddressBook, type RunAddress } from "./addresses.ts";
+import { PlatformUnavailable } from "./oauth.ts";
 import { createPkce, randomToken } from "./pkce.ts";
 import { resolvePrincipal } from "./principal.ts";
 import { forwardHttp, forwardUpgrade, type ForwardedRequest, type UpstreamDial, type UpstreamTarget } from "./proxy.ts";
@@ -21,7 +21,7 @@ import {
 
 type Reply = {
   status: number; body?: string; location?: string; cookie?: string; json?: boolean; allowOrigin?: string;
-  allowCredentials?: true; preflight?: { method: string; headers: string };
+  preflight?: { method: string; headers: string };
 };
 type Decision = Reply | { session?: EdgeSession; target: UpstreamTarget; forward: ForwardedRequest; conveyance: Reply };
 
@@ -32,6 +32,7 @@ const UNAVAILABLE: Reply = { status: 503, body: "The platform sign-in service is
 const UNAUTHORIZED: Reply = { status: 401 };
 const ABSENT: Reply = { status: 404, body: RUN_ADDRESS_ABSENT };
 const EDGE_UNAVAILABLE: Reply = { status: 503, body: EDGE_PLATFORM_UNAVAILABLE };
+const PREVIEW_UNANSWERED: Reply = { status: 404, body: "Nothing is being served at this address." };
 
 function holds(address: RunAddress, principalId: string | undefined): boolean {
   return principalId !== undefined && principalId === address.holderPrincipalId;
@@ -49,7 +50,6 @@ function headers(reply: Reply): OutgoingHttpHeaders {
     ...(reply.location ? { location: reply.location } : {}),
     ...(reply.cookie ? { "set-cookie": reply.cookie } : {}),
     ...(reply.allowOrigin ? { "access-control-allow-origin": reply.allowOrigin, vary: "Origin" } : {}),
-    ...(reply.allowCredentials ? { "access-control-allow-credentials": "true" } : {}),
     ...(reply.preflight ? {
       "access-control-allow-methods": reply.preflight.method,
       "access-control-allow-headers": reply.preflight.headers,
@@ -151,24 +151,6 @@ function preflightMethod(req: IncomingMessage, path: string): { method: string; 
   return { method, headers: [...PREFLIGHT_BASE_HEADERS, ...new Set(extra)].join(", ") };
 }
 
-const PREVIEW_HOST_PATTERN = /^([1-9][0-9]{3,4})-([0-9a-f]+)$/;
-
-function previewOf(label: string): { port: number; edgeName: string } | undefined {
-  const match = PREVIEW_HOST_PATTERN.exec(label);
-  if (!match) return;
-  const port = Number(match[1]);
-  if (port < 1024 || port > 65535 || !EDGE_NAME_PATTERN.test(match[2]!)) return;
-  return { port, edgeName: match[2]! };
-}
-
-function hostLabel(hostname: string, machineDomain: string): string | undefined {
-  const edgeName = edgeNameOfHost(hostname, machineDomain);
-  if (edgeName) return edgeName;
-  const suffix = `.${machineDomain}`;
-  const label = hostname.endsWith(suffix) ? hostname.slice(0, -suffix.length) : "";
-  return previewOf(label) ? label : undefined;
-}
-
 export function createPublicServer(
   config: BrokerConfig, addresses: PlatformAddressBook, oauth: PlatformOAuth, now: () => number = Date.now,
   dial: UpstreamDial = connect,
@@ -257,32 +239,18 @@ export function createPublicServer(
     };
   }
 
-  async function admitPreview(
-    req: IncomingMessage, label: string, address: RunAddress, upgrade: boolean,
-  ): Promise<Reply> {
-    const refused = (status: number): Reply => ({ status, allowOrigin: config.consoleOrigin, allowCredentials: true });
-    if (upgrade || singleHeader(req, "origin") !== config.consoleOrigin) return { status: 403 };
-    if (req.method === "OPTIONS") {
-      if (singleHeader(req, "access-control-request-method") !== "POST") return { status: 403 };
-      return { ...refused(204), preflight: { method: "POST", headers: "authorization" } };
-    }
-    if (req.method !== "POST") return refused(405);
-    const token = bearerToken(req);
-    if (!token) return refused(401);
-    let principalId: string;
-    try {
-      ({ principalId } = await resolvePrincipal(config.platformOrigin, token));
-    } catch (error) {
-      return refused(error instanceof GrantEnded ? 401 : 503);
-    }
-    if (!holds(address, principalId)) return refused(403);
-    const expiresAt = now() + PREVIEW_ADMISSION_TTL_SECONDS * 1000;
-    const current = sessions.get(sessionIdFromCookie(req.headers.cookie), label);
-    if (current?.principalId === principalId && await sessions.renewIfDue(current, now())) {
-      sessions.extend(current, expiresAt);
-      return refused(204);
-    }
-    return { ...refused(204), cookie: sessionCookie(sessions.admit(label, principalId, expiresAt).id) };
+  async function deliverPreview(
+    origin: { host: string; protocol: "http" | "https" }, host: Extract<EdgeHost, { family: "preview" }>,
+  ): Promise<Decision> {
+    const registered = await addresses.resolve("preview_name", host.previewName);
+    if (registered === "absent") return ABSENT;
+    if (registered === "unavailable") return EDGE_UNAVAILABLE;
+    if (registered.scheme === "https" || host.port === registered.port) return PREVIEW_UNANSWERED;
+    return {
+      target: { scheme: registered.scheme, host: registered.host, port: host.port },
+      forward: { host: origin.host, protocol: origin.protocol, isCredential: () => false },
+      conveyance: PREVIEW_UNANSWERED,
+    };
   }
 
   async function decide(req: IncomingMessage, upgrade = false): Promise<Decision> {
@@ -296,25 +264,20 @@ export function createPublicServer(
       return NOT_FOUND;
     }
 
-    const label = hostLabel(origin.hostname, config.machineDomain);
-    if (!label) return NOT_FOUND;
-    const preview = previewOf(label);
-    const edgeName = preview ? preview.edgeName : label;
-    const resolved = await addresses.resolve("edge_name", edgeName);
-    if (resolved === "absent") return ABSENT;
-    if (resolved === "unavailable") {
+    const host = edgeHostOf(origin.hostname, config.machineDomain);
+    if (!host) return NOT_FOUND;
+    if (host.family === "preview") return deliverPreview(origin, host);
+    const label = host.edgeName;
+    const registered = await addresses.resolve("edge_name", label);
+    if (registered === "absent") return ABSENT;
+    if (registered === "unavailable") {
       return { ...EDGE_UNAVAILABLE, allowOrigin: upgrade ? undefined : config.consoleOrigin };
     }
-    const registered = resolved;
-    if (preview && registered.scheme === "https") return NOT_FOUND;
 
-    if (preview && destination.path === BROKER_PREVIEW_ADMISSION_PATH) {
-      return admitPreview(req, label, registered, upgrade);
-    }
-    if (!preview && destination.path === BROKER_ADMIT_PATH) {
+    if (destination.path === BROKER_ADMIT_PATH) {
       return !upgrade && req.method === "GET" ? admit(req, label, registered, destination.query) : NOT_FOUND;
     }
-    if (!preview && destination.path === BROKER_ADMISSION_PATH) {
+    if (destination.path === BROKER_ADMISSION_PATH) {
       return !upgrade && req.method === "POST" && !destination.query.size ? confirmAdmission(req, label) : NOT_FOUND;
     }
 
@@ -325,12 +288,12 @@ export function createPublicServer(
       return session && handoff ? redirect(handoff.returnPath, sessionCookie(session.id)) : EXPIRED;
     }
 
-    const preflight = !preview && !upgrade && req.method === "OPTIONS" ? preflightMethod(req, destination.path) : undefined;
+    const preflight = !upgrade && req.method === "OPTIONS" ? preflightMethod(req, destination.path) : undefined;
     if (preflight) {
       if (singleHeader(req, "origin") !== config.consoleOrigin) return { status: 403 };
       return { status: 204, allowOrigin: config.consoleOrigin, preflight };
     }
-    if (!preview && credentialed(req, destination.path, destination.query, upgrade)) {
+    if (credentialed(req, destination.path, destination.query, upgrade)) {
       const unavailable: Reply = { status: 503, allowOrigin: upgrade ? undefined : config.consoleOrigin };
       const edge = sessions.get(sessionIdFromCookie(req.headers.cookie), label);
       const edgeCredentials = edge ? [edge.id, edge.handoffTicket, edge.accessToken, edge.refreshToken] : [];
@@ -349,7 +312,7 @@ export function createPublicServer(
     const admitted = session && await sessions.renewIfDue(session, now());
     if (!admitted) {
       if (upgrade || (req.method !== "GET" && req.method !== "HEAD")) return UNAUTHORIZED;
-      if (!preview && destination.path === ADE_PAIR_PATH) {
+      if (destination.path === ADE_PAIR_PATH) {
         const params = new URLSearchParams({ [CONSOLE_PAIRING_RESTART_FRAGMENT]: "restart", machine: label });
         return redirect(`${consoleReturn}#${params}`);
       }
@@ -357,11 +320,10 @@ export function createPublicServer(
     }
     if (!holds(registered, session.principalId)) return WRONG_MEMBER;
 
-    const conveyance = redirect(config.consoleMachineUrl.replaceAll("{machineName}", edgeName));
-    if (preview && preview.port === registered.port) return NOT_FOUND;
+    const conveyance = redirect(config.consoleMachineUrl.replaceAll("{machineName}", label));
     return {
       session,
-      target: { scheme: registered.scheme, host: registered.host, port: preview ? preview.port : registered.port },
+      target: { scheme: registered.scheme, host: registered.host, port: registered.port },
       forward: {
         host: origin.host, protocol: origin.protocol,
         isCredential: (value) => value === session.id || value === session.handoffTicket

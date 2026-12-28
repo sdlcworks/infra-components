@@ -1,127 +1,171 @@
 import assert from "node:assert/strict";
-import { createServer, type Server } from "node:http";
-import { once } from "node:events";
+import { createServer, type IncomingHttpHeaders } from "node:http";
 import test, { type TestContext } from "node:test";
-import { brokerFixture } from "./broker-fixture.ts";
+import { ALPHA, brokerFixture, openUpgrade, PAIRING } from "./broker-fixture.ts";
+import { listen } from "./fixtures.ts";
 
-async function devServer(t: TestContext): Promise<number> {
-  const server: Server = createServer((req, res) => {
-    res.end(`devserver:${req.url}`);
+const NAME = "calm-otter";
+const CONSOLE = "https://console.example.test";
+
+async function devServer(t: TestContext) {
+  const requests: Array<{ method: string; path: string; headers: IncomingHttpHeaders; body: Buffer }> = [];
+  const upgrades: Array<{ path: string; headers: IncomingHttpHeaders }> = [];
+  const server = createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk: Buffer) => chunks.push(chunk));
+    req.on("end", () => {
+      requests.push({ method: req.method!, path: req.url!, headers: req.headers, body: Buffer.concat(chunks) });
+      res.setHeader("set-cookie", "theme=dark");
+      res.end(`devserver:${req.url}`);
+    });
   });
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  t.after(() => new Promise((resolve) => server.close(resolve)));
-  const address = server.address();
-  assert.ok(address && typeof address === "object");
-  return address.port;
+  server.on("upgrade", (req, socket) => {
+    upgrades.push({ path: req.url!, headers: req.headers });
+    socket.write("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n");
+    socket.pipe(socket);
+  });
+  return { port: await listen(t, server), requests, upgrades };
 }
 
-test("a port-prefixed host proxies the named port after its own sign-in", async (t) => {
+async function silentPort(t: TestContext): Promise<number> {
+  const server = createServer();
+  const port = await listen(t, server);
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+  return port;
+}
+
+test("anyone holding a preview address is served, with no sign-in and no session", async (t) => {
   const broker = await brokerFixture(t);
-  const port = await devServer(t);
-  const label = `${port}-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`;
-  const session = await broker.signIn(label);
-  const response = await broker.machine("/assets/app.js", { machineName: label, cookie: session.paired });
+  const dev = await devServer(t);
+  broker.placePreview(NAME);
+  const response = await broker.machine("/assets/app.js?v=1", { machineName: `${dev.port}-${NAME}` });
   assert.equal(response.status, 200);
-  assert.equal(response.body, "devserver:/assets/app.js");
+  assert.equal(response.body, "devserver:/assets/app.js?v=1");
+  assert.deepEqual(response.headers["set-cookie"], ["theme=dark"]);
+  assert.deepEqual(broker.platform.addressReads.at(-1)!.body, { preview_name: NAME });
+  assert.equal(broker.platform.forms.length, 0);
+  assert.equal(broker.platform.presented.length, 0);
+  assert.equal(broker.adeConnections(), 0);
 });
 
-test("a preview host never reaches the machine's own serving port", async (t) => {
+test("the dev server answers every method, path and preflight itself", async (t) => {
   const broker = await brokerFixture(t);
-  for (const port of [broker.adePort]) {
-    const label = `${port}-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`;
-    const session = await broker.signIn(label);
-    const response = await broker.machine("/", { machineName: label, cookie: session.paired });
-    assert.equal(response.status, 404);
+  const dev = await devServer(t);
+  const body = "name=\u00e9\u0000\r\n&x=1";
+  for (const [method, path] of [
+    ["POST", "/_broker/preview"], ["GET", "/_broker/session?ticket=x"], ["GET", "/_broker/admit"], ["GET", "/pair"],
+    ["POST", "/oauth/token"], ["OPTIONS", "/api"],
+  ] as const) {
+    broker.placePreview(NAME);
+    const response = await broker.machine(path, {
+      machineName: `${dev.port}-${NAME}`, method, cookie: "__Host-machine-edge=stale; app=1",
+      ...(method === "POST" ? { body } : {}),
+      headers: {
+        authorization: "Bearer app-token",
+        ...(method === "OPTIONS" ? {
+          origin: CONSOLE, "access-control-request-method": "POST", "access-control-request-headers": "authorization",
+        } : {}),
+      },
+    });
+    const seen = dev.requests.at(-1)!;
+    assert.equal(response.status, 200, path);
+    assert.equal(response.body, `devserver:${path}`);
+    assert.equal(response.headers["access-control-allow-origin"], undefined);
+    assert.equal(seen.method, method);
+    assert.equal(seen.path, path);
+    assert.equal(seen.headers.authorization, "Bearer app-token");
+    assert.equal(seen.headers.cookie, "app=1");
+    if (method === "POST") assert.deepEqual(seen.body, Buffer.from(body));
+    if (method === "OPTIONS") {
+      assert.equal(seen.headers.origin, CONSOLE);
+      assert.equal(seen.headers["access-control-request-method"], "POST");
+      assert.equal(seen.headers["access-control-request-headers"], "authorization");
+    }
   }
 });
 
-test("a preview of an unregistered machine does not exist", async (t) => {
+test("a stranger's socket reaches the dev server", { timeout: 5000 }, async (t) => {
   const broker = await brokerFixture(t);
-  const response = await broker.machine("/", { machineName: "3000-cccccccccccccccccccccccccccccccc" });
+  const dev = await devServer(t);
+  broker.placePreview(NAME);
+  const client = await openUpgrade(t, broker.port, { machineName: `${dev.port}-${NAME}`, path: "/hmr" });
+  assert.match(await client.readUntil("\r\n\r\n"), /^HTTP\/1\.1 101 Switching Protocols\r\n/);
+  assert.equal(dev.upgrades[0].path, "/hmr");
+});
+
+test("a preview host never reaches the machine's own door", { timeout: 5000 }, async (t) => {
+  const broker = await brokerFixture(t);
+  const machineName = `${broker.adePort}-${NAME}`;
+  broker.placePreview(NAME);
+  assert.equal((await broker.machine("/", { machineName, cookie: `pairing=${PAIRING}` })).status, 404);
+  assert.equal((await broker.machine("/oauth/token", { machineName, method: "POST" })).status, 404);
+  const client = await openUpgrade(t, broker.port, { machineName, path: "/ws?wsTicket=a" });
+  assert.match(await client.readUntil("\r\n\r\n"), /^HTTP\/1\.1 404 Not Found\r\n/);
+  assert.equal(broker.adeConnections(), 0);
+});
+
+test("a port with nothing listening is a plain absence that names nothing", { timeout: 5000 }, async (t) => {
+  const broker = await brokerFixture(t);
+  const machineName = `${await silentPort(t)}-${NAME}`;
+  broker.placePreview(NAME);
+  const response = await broker.machine("/", { machineName });
   assert.equal(response.status, 404);
+  assert.equal(response.body, "Nothing is being served at this address.");
+  assert.equal(response.headers.location, undefined);
+  assert.ok(!JSON.stringify(response).includes(ALPHA));
+  const client = await openUpgrade(t, broker.port, { machineName });
+  assert.match(await client.readUntil("\r\n\r\n"), /^HTTP\/1\.1 404 Not Found\r\n/);
 });
 
-test("a machine session does not admit the preview host", async (t) => {
+test("a released name stops serving within one address lifetime", async (t) => {
   const broker = await brokerFixture(t);
-  const port = await devServer(t);
+  const dev = await devServer(t);
+  const machineName = `${dev.port}-${NAME}`;
+  broker.placePreview(NAME);
+  assert.equal((await broker.machine("/", { machineName })).status, 200);
+  broker.vacatePreview(NAME);
+  const after = await broker.machine("/", { machineName });
+  assert.equal(after.status, 404);
+  assert.equal(after.body, "run-address-absent");
+});
+
+test("the hash-named preview is gone and the platform is never asked about it", async (t) => {
+  const broker = await brokerFixture(t);
+  const dev = await devServer(t);
+  const reads = broker.platform.addressReads.length;
+  const response = await broker.machine("/", { machineName: `${dev.port}-${ALPHA}` });
+  assert.equal(response.status, 404);
+  assert.equal(broker.platform.addressReads.length, reads);
+  assert.equal(dev.requests.length, 0);
+});
+
+test("an answer for another name, or no answer, is a named 503 without console access", async (t) => {
+  const broker = await brokerFixture(t);
+  const dev = await devServer(t);
+  const refused = async () => {
+    const response = await broker.machine("/", { machineName: `${dev.port}-${NAME}` });
+    assert.equal(response.status, 503);
+    assert.equal(response.body, "edge-platform-unavailable");
+    assert.equal(response.headers["access-control-allow-origin"], undefined);
+  };
+  broker.placePreview(NAME, { preview_name: "calm-badger" });
+  await refused();
+  broker.placePreview(NAME);
+  broker.platform.behavior.addressStatus = 502;
+  await refused();
+  assert.equal(dev.requests.length, 0);
+});
+
+test("opening a preview changes nothing at the door", async (t) => {
+  const broker = await brokerFixture(t);
+  const dev = await devServer(t);
+  broker.placePreview(NAME);
+  assert.equal((await broker.machine("/", { machineName: `${dev.port}-${NAME}` })).status, 200);
+  const anonymous = await broker.machine("/");
+  assert.equal(anonymous.status, 302);
+  assert.equal(new URL(anonymous.headers.location!).pathname, "/oauth/authorize");
   const session = await broker.signIn();
-  const response = await broker.machine("/", { machineName: `${port}-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`, cookie: session.paired });
-  assert.equal(response.status, 302);
-});
-
-const CONSOLE = "https://console.example.test";
-
-function admitPreview(
-  broker: Awaited<ReturnType<typeof brokerFixture>>, label: string,
-  { token = "platform-fake-access", cookie, origin = CONSOLE }: { token?: string; cookie?: string; origin?: string } = {},
-) {
-  return broker.machine("/_broker/preview", {
-    machineName: label, method: "POST", cookie,
-    headers: { origin, ...(token ? { authorization: `Bearer ${token}` } : {}) },
-  });
-}
-
-function cookieOf(response: { headers: Record<string, unknown> }): string {
-  const value = (response.headers["set-cookie"] as string[] | undefined)?.[0];
-  assert.match(value ?? "", /^__Host-machine-edge=[A-Za-z0-9_-]{43}; Path=\/; Secure; HttpOnly; SameSite=Lax$/);
-  return value!.split(";")[0]!;
-}
-
-test("the console admits its member to a preview host with the member's platform credential", async (t) => {
-  const broker = await brokerFixture(t);
-  const port = await devServer(t);
-  const label = `${port}-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`;
-  const preflight = await broker.machine("/_broker/preview", {
-    machineName: label, method: "OPTIONS",
-    headers: { origin: CONSOLE, "access-control-request-method": "POST", "access-control-request-headers": "authorization" },
-  });
-  assert.equal(preflight.status, 204);
-  assert.equal(preflight.headers["access-control-allow-origin"], CONSOLE);
-  assert.equal(preflight.headers["access-control-allow-credentials"], "true");
-  assert.equal(preflight.headers["access-control-allow-headers"], "authorization");
-  const admitted = await admitPreview(broker, label);
-  assert.equal(admitted.status, 204);
-  assert.equal(admitted.headers["access-control-allow-credentials"], "true");
-  const cookie = cookieOf(admitted);
-  const response = await broker.machine("/index.html", { machineName: label, cookie });
-  assert.equal(response.status, 200);
-  assert.equal(response.body, "devserver:/index.html");
-});
-
-test("a preview admission lasts its window and is extended by the console while open", async (t) => {
-  const broker = await brokerFixture(t);
-  const port = await devServer(t);
-  const label = `${port}-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`;
-  const cookie = cookieOf(await admitPreview(broker, label));
-  broker.advance(600);
-  const extended = await admitPreview(broker, label, { cookie });
-  assert.equal(extended.status, 204);
-  assert.equal(extended.headers["set-cookie"], undefined);
-  broker.advance(600);
-  assert.equal((await broker.machine("/", { machineName: label, cookie })).status, 200);
-  broker.advance(901);
-  assert.equal((await broker.machine("/", { machineName: label, cookie })).status, 302);
-});
-
-test("a preview admission is refused without the console, a credential, or the member", async (t) => {
-  const broker = await brokerFixture(t);
-  const port = await devServer(t);
-  const label = `${port}-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`;
-  assert.equal((await admitPreview(broker, label, { origin: "https://elsewhere.example.test" })).status, 403);
-  assert.equal((await admitPreview(broker, label, { token: "" })).status, 401);
-  broker.platform.behavior.identityStatus = 401;
-  assert.equal((await admitPreview(broker, label)).status, 401);
-  broker.platform.behavior.identityStatus = 200;
-  broker.platform.behavior.principal = "member-beta";
-  assert.equal((await admitPreview(broker, label)).status, 403);
-});
-
-test("a preview admission never opens the machine's own address", async (t) => {
-  const broker = await brokerFixture(t);
-  const port = await devServer(t);
-  const cookie = cookieOf(await admitPreview(broker, `${port}-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`));
-  assert.equal((await broker.machine("/", { cookie })).status, 302);
+  assert.equal((await broker.machine("/", { cookie: session.paired })).status, 200);
   assert.notEqual((await broker.machine("/_broker/preview", {
     method: "POST", headers: { origin: CONSOLE, authorization: "Bearer platform-fake-access" },
   })).status, 204);
