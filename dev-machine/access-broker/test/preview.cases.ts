@@ -1,13 +1,17 @@
 import assert from "node:assert/strict";
 import { createServer, type IncomingHttpHeaders } from "node:http";
+import type { AddressInfo } from "node:net";
 import test, { type TestContext } from "node:test";
-import { ALPHA, brokerFixture, openUpgrade, PAIRING } from "./broker-fixture.ts";
+import type { Duplex } from "node:stream";
+import { ADDRESS_TTL_MS, PREVIEW_DELIVERY_PORT } from "../src/constants.ts";
+import { ALPHA, brokerFixture, MACHINE_DOMAIN, openUpgrade, PAIRING } from "./broker-fixture.ts";
 import { listen } from "./fixtures.ts";
 
 const NAME = "calm-otter";
 const CONSOLE = "https://console.example.test";
 
-async function devServer(t: TestContext) {
+async function devServer(t: TestContext, port = 0) {
+  const joined: Duplex[] = [];
   const requests: Array<{ method: string; path: string; headers: IncomingHttpHeaders; body: Buffer }> = [];
   const upgrades: Array<{ path: string; headers: IncomingHttpHeaders }> = [];
   const server = createServer((req, res) => {
@@ -21,10 +25,21 @@ async function devServer(t: TestContext) {
   });
   server.on("upgrade", (req, socket) => {
     upgrades.push({ path: req.url!, headers: req.headers });
+    joined.push(socket);
     socket.write("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n");
     socket.pipe(socket);
   });
-  return { port: await listen(t, server), requests, upgrades };
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, "127.0.0.1", resolve);
+  });
+  t.after(async () => {
+    for (const socket of joined) socket.destroy();
+    const closed = new Promise<void>((resolve) => server.close(() => resolve()));
+    server.closeAllConnections();
+    await closed;
+  });
+  return { port: (server.address() as AddressInfo).port, requests, upgrades };
 }
 
 async function silentPort(t: TestContext): Promise<number> {
@@ -169,4 +184,91 @@ test("opening a preview changes nothing at the door", async (t) => {
   assert.notEqual((await broker.machine("/_broker/preview", {
     method: "POST", headers: { origin: CONSOLE, authorization: "Bearer platform-fake-access" },
   })).status, 204);
+});
+
+test("a named address is delivered to the environment by name, never by port", async (t) => {
+  const broker = await brokerFixture(t);
+  const environment = await devServer(t, PREVIEW_DELIVERY_PORT);
+  broker.placeNamed("web", NAME);
+  const response = await broker.machine("/a?b=1", { machineName: `web-${NAME}` });
+  assert.equal(response.status, 200);
+  assert.equal(response.body, "devserver:/a?b=1");
+  assert.equal(environment.requests[0].headers["x-sdlc-preview-app"], "web");
+  assert.equal(environment.requests[0].headers.host, `web-${NAME}.${MACHINE_DOMAIN}`);
+  assert.deepEqual(broker.platform.addressReads.at(-1)!.body, { named_preview: `web-${NAME}` });
+  assert.equal(broker.platform.forms.length, 0);
+  assert.equal(broker.platform.presented.length, 0);
+  assert.equal(broker.adeConnections(), 0);
+});
+
+test("a named socket carries the name too", { timeout: 5000 }, async (t) => {
+  const broker = await brokerFixture(t);
+  const environment = await devServer(t, PREVIEW_DELIVERY_PORT);
+  broker.placeNamed("web", NAME);
+  const client = await openUpgrade(t, broker.port, { machineName: `web-${NAME}`, path: "/hmr" });
+  assert.match(await client.readUntil("\r\n\r\n"), /^HTTP\/1\.1 101 Switching Protocols\r\n/);
+  assert.equal(environment.upgrades[0].path, "/hmr");
+  assert.equal(environment.upgrades[0].headers["x-sdlc-preview-app"], "web");
+});
+
+test("a visitor cannot name an app in a header", { timeout: 5000 }, async (t) => {
+  const broker = await brokerFixture(t);
+  const environment = await devServer(t, PREVIEW_DELIVERY_PORT);
+  const dev = await devServer(t);
+  const headers = { "x-sdlc-preview-app": "admin" };
+  const extra = ["X-SDLC-Preview-App: admin"];
+  broker.placeNamed("web", NAME);
+  broker.placePreview(NAME);
+  assert.equal((await broker.machine("/", { machineName: `web-${NAME}`, headers })).status, 200);
+  assert.equal(environment.requests[0].headers["x-sdlc-preview-app"], "web");
+  assert.equal((await broker.machine("/", { machineName: `${dev.port}-${NAME}`, headers })).status, 200);
+  assert.equal(dev.requests[0].headers["x-sdlc-preview-app"], undefined);
+  await (await openUpgrade(t, broker.port, { machineName: `web-${NAME}`, extra })).readUntil("101 Switching Protocols");
+  assert.equal(environment.upgrades[0].headers["x-sdlc-preview-app"], "web");
+  await (await openUpgrade(t, broker.port, { machineName: `${dev.port}-${NAME}`, extra })).readUntil("101 Switching Protocols");
+  assert.equal(dev.upgrades[0].headers["x-sdlc-preview-app"], undefined);
+});
+
+test("a machine that does not answer names is a plain absence, never its door", { timeout: 5000 }, async (t) => {
+  const broker = await brokerFixture(t);
+  const machineName = `web-${NAME}`;
+  broker.placeNamed("web", NAME);
+  const response = await broker.machine("/", { machineName, cookie: `pairing=${PAIRING}` });
+  assert.equal(response.status, 404);
+  assert.equal(response.body, "Nothing is being served at this address.");
+  assert.equal(response.headers.location, undefined);
+  assert.ok(!JSON.stringify(response).includes(ALPHA));
+  const client = await openUpgrade(t, broker.port, { machineName });
+  assert.match(await client.readUntil("\r\n\r\n"), /^HTTP\/1\.1 404 Not Found\r\n/);
+  assert.equal(broker.adeConnections(), 0);
+});
+
+test("a machine whose door is the delivery port has no named previews", async (t) => {
+  const broker = await brokerFixture(t);
+  const environment = await devServer(t, PREVIEW_DELIVERY_PORT);
+  broker.placeNamed("web", NAME, { private_address: { host: "127.0.0.1", port: PREVIEW_DELIVERY_PORT } });
+  const response = await broker.machine("/", { machineName: `web-${NAME}` });
+  assert.equal(response.status, 404);
+  assert.equal(environment.requests.length, 0);
+});
+
+test("an unrecorded or released name is absent, and a platform fault is a named 503", async (t) => {
+  const broker = await brokerFixture(t);
+  await devServer(t, PREVIEW_DELIVERY_PORT);
+  const absent = async (machineName: string) => {
+    const response = await broker.machine("/", { machineName });
+    assert.equal(response.status, 404);
+    assert.equal(response.body, "run-address-absent");
+  };
+  await absent(`nope-${NAME}`);
+  broker.placeNamed("web", NAME);
+  assert.equal((await broker.machine("/", { machineName: `web-${NAME}` })).status, 200);
+  broker.vacateNamed("web", NAME);
+  await absent(`web-${NAME}`);
+  broker.advance(ADDRESS_TTL_MS / 1000);
+  broker.platform.behavior.addressStatus = 502;
+  const fault = await broker.machine("/", { machineName: `web-${NAME}` });
+  assert.equal(fault.status, 503);
+  assert.equal(fault.body, "edge-platform-unavailable");
+  assert.equal(fault.headers["access-control-allow-origin"], undefined);
 });
