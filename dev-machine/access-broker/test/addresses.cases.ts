@@ -10,6 +10,7 @@ import { ALPHA, brokerFixture, GHOST, MACHINE_DOMAIN } from "./broker-fixture.ts
 import { brokerEnv } from "./fixtures.ts";
 import {
   EDGE_ACCESS_TOKEN, EDGE_CLIENT_ID, EDGE_REFRESH_TOKEN, platformEnv, platformFixture, REFRESH_TOKEN,
+  type RunAddressRecord,
 } from "./platform-fixture.ts";
 
 const CONSOLE = "https://console.example.test";
@@ -110,26 +111,64 @@ test("platform unavailability is a named 503 and nothing is forwarded", async (t
   assert.equal(broker.adeConnections(), 0);
 });
 
+const RECORD: RunAddressRecord = {
+  edge_name: ALPHA, run_id: "run-1", organization_id: "org-1", holder_principal_id: "holder-1",
+  private_address: { host: "10.0.0.5", port: 3773 },
+};
+const PREVIEW: RunAddressRecord = { ...RECORD, preview_name: "calm-otter" };
+
 test("a cached address expires after ADDRESS_TTL_MS", async (t) => {
   const platform = await platformFixture(t);
   let now = 0;
   const book = new PlatformAddressBook(platform.origin, { current: async () => EDGE_ACCESS_TOKEN }, undefined, () => now);
-  platform.addresses.set(ALPHA, {
-    edge_name: ALPHA, run_id: "run-1", organization_id: "org-1", holder_principal_id: "holder-1",
-    private_address: { host: "10.0.0.5", port: 3773 },
-  });
-  assert.deepEqual(await book.resolve(ALPHA), {
-    edgeName: ALPHA, runId: "run-1", organizationId: "org-1", holderPrincipalId: "holder-1", scheme: "http", host: "10.0.0.5", port: 3773,
+  platform.addresses.set(ALPHA, RECORD);
+  assert.deepEqual(await book.resolve("edge_name", ALPHA), {
+    runId: "run-1", organizationId: "org-1", holderPrincipalId: "holder-1", scheme: "http", host: "10.0.0.5", port: 3773,
   });
   platform.addresses.delete(ALPHA);
   now = ADDRESS_TTL_MS - 1;
-  assert.equal(typeof await book.resolve(ALPHA), "object");
+  assert.equal(typeof await book.resolve("edge_name", ALPHA), "object");
   now = ADDRESS_TTL_MS;
-  assert.equal(await book.resolve(ALPHA), "absent");
+  assert.equal(await book.resolve("edge_name", ALPHA), "absent");
   platform.behavior.addressStatus = 500;
   now += ADDRESS_TTL_MS;
-  assert.equal(await book.resolve(ALPHA), "unavailable");
+  assert.equal(await book.resolve("edge_name", ALPHA), "unavailable");
   assert.equal(platform.addressReads.length, 3);
+});
+
+test("a preview ask carries only the preview name and is checked only against it", async (t) => {
+  const platform = await platformFixture(t);
+  const book = new PlatformAddressBook(platform.origin, { current: async () => EDGE_ACCESS_TOKEN }, undefined, () => 0);
+  platform.previews.set("calm-otter", PREVIEW);
+  const resolved = await book.resolve("preview_name", "calm-otter");
+  assert.deepEqual(resolved, {
+    runId: "run-1", organizationId: "org-1", holderPrincipalId: "holder-1", scheme: "http", host: "10.0.0.5", port: 3773,
+  });
+  assert.deepEqual(platform.addressReads.at(-1)!.body, { preview_name: "calm-otter" });
+  for (const preview_name of [undefined, "calm-badger", ALPHA]) {
+    platform.previews.set("sly-fox", { ...PREVIEW, preview_name });
+    assert.equal(await book.resolve("preview_name", "sly-fox"), "unavailable", String(preview_name));
+  }
+  platform.previews.set("sly-fox", { ...PREVIEW, edge_name: "sly-fox", preview_name: undefined });
+  assert.equal(await book.resolve("preview_name", "sly-fox"), "unavailable");
+});
+
+test("answers are kept by the key and name asked, and absence is forgotten as fast as presence", async (t) => {
+  const platform = await platformFixture(t);
+  let now = 0;
+  const book = new PlatformAddressBook(platform.origin, { current: async () => EDGE_ACCESS_TOKEN }, undefined, () => now);
+  platform.addresses.set(ALPHA, PREVIEW);
+  assert.equal(await book.resolve("preview_name", "calm-otter"), "absent");
+  assert.equal(typeof await book.resolve("edge_name", ALPHA), "object");
+  platform.previews.set("calm-otter", PREVIEW);
+  now = ADDRESS_TTL_MS - 1;
+  assert.equal(await book.resolve("preview_name", "calm-otter"), "absent");
+  assert.equal(platform.addressReads.length, 2);
+  now = ADDRESS_TTL_MS;
+  assert.equal(typeof await book.resolve("preview_name", "calm-otter"), "object");
+  platform.previews.delete("calm-otter");
+  now += ADDRESS_TTL_MS;
+  assert.equal(await book.resolve("preview_name", "calm-otter"), "absent");
 });
 
 test("a non-holder navigation is refused", async (t) => {
@@ -203,7 +242,7 @@ test("a lapsed edge credential makes routing a named 503, never a cached forward
     edge_name: ALPHA, run_id: "run-1", organization_id: "org-1", holder_principal_id: "holder-1",
     private_address: { host: "10.0.0.5", port: 3773 },
   });
-  assert.equal(await book.resolve(ALPHA), "unavailable");
+  assert.equal(await book.resolve("edge_name", ALPHA), "unavailable");
   assert.equal(platform.addressReads.length, 0);
 });
 
@@ -226,8 +265,8 @@ test("an https run address is admitted only inside a recognized provision domain
     platform.origin, { current: async () => EDGE_ACCESS_TOKEN }, undefined, () => now, ["provision.example.test"],
   );
   platform.addresses.set(ALPHA, at({ scheme: "https", host: "6768-sbx.provision.example.test", port: 443 }));
-  assert.deepEqual(await book.resolve(ALPHA), {
-    edgeName: ALPHA, runId: "run-1", organizationId: "org-1", holderPrincipalId: "holder-1",
+  assert.deepEqual(await book.resolve("edge_name", ALPHA), {
+    runId: "run-1", organizationId: "org-1", holderPrincipalId: "holder-1",
     scheme: "https", host: "6768-sbx.provision.example.test", port: 443,
   });
   for (const address of [
@@ -244,16 +283,16 @@ test("an https run address is admitted only inside a recognized provision domain
   ]) {
     platform.addresses.set(ALPHA, at(address));
     now += ADDRESS_TTL_MS;
-    assert.equal(await book.resolve(ALPHA), "unavailable", JSON.stringify(address));
+    assert.equal(await book.resolve("edge_name", ALPHA), "unavailable", JSON.stringify(address));
   }
   platform.addresses.set(ALPHA, at({ scheme: "http", host: "10.0.0.5", port: 3773 }));
   now += ADDRESS_TTL_MS;
-  assert.equal((await book.resolve(ALPHA) as { scheme: string }).scheme, "http");
+  assert.equal((await book.resolve("edge_name", ALPHA) as { scheme: string }).scheme, "http");
 });
 
 test("without provision domains every https run address is refused", async (t) => {
   const platform = await platformFixture(t);
   const book = new PlatformAddressBook(platform.origin, { current: async () => EDGE_ACCESS_TOKEN }, undefined, () => 0);
   platform.addresses.set(ALPHA, at({ scheme: "https", host: "6768-sbx.provision.example.test", port: 443 }));
-  assert.equal(await book.resolve(ALPHA), "unavailable");
+  assert.equal(await book.resolve("edge_name", ALPHA), "unavailable");
 });

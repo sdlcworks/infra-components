@@ -13,7 +13,7 @@ export const EDGE_REFRESH_TOKEN = "edge-held-refresh";
 export const EDGE_CLIENT_ID = "sdlc-held-identity";
 
 export type RunAddressRecord = {
-  edge_name: string; run_id: string; organization_id: string; holder_principal_id: string;
+  edge_name: string; preview_name?: string; run_id: string; organization_id: string; holder_principal_id: string;
   private_address: { scheme?: string; host: string; port: unknown };
 };
 
@@ -24,6 +24,7 @@ export async function platformFixture(t: TestContext) {
   const forms: URLSearchParams[] = [];
   const presented: Array<string | undefined> = [];
   const addresses = new Map<string, RunAddressRecord>();
+  const previews = new Map<string, RunAddressRecord>();
   const addressReads: Array<{ authorization: string | undefined; body: unknown }> = [];
   const behavior = {
     principal: PRINCIPAL,
@@ -68,11 +69,15 @@ export async function platformFixture(t: TestContext) {
     } else if (path === "/devenvironment/run-address/read" && req.method === "POST") {
       const body = JSON.parse(await readBody(req));
       addressReads.push({ authorization: req.headers.authorization, body });
-      const record = addresses.get(body?.edge_name);
+      const asked = [["edge_name", addresses], ["preview_name", previews]] as const;
+      const [ask, ...others] = asked.filter(([key]) => key in body);
+      const record = ask?.[1].get(body[ask[0]]);
       if (req.headers.authorization !== `Bearer ${behavior.edgeToken}`) {
         res.writeHead(401).end(JSON.stringify({ message: "not the edge", detail: { kind: "run-address-not-edge", data: null } }));
       } else if (behavior.addressStatus !== 200) {
         res.writeHead(behavior.addressStatus).end(JSON.stringify({ message: "fault", detail: { kind: "internal", data: null } }));
+      } else if (!ask || others.length) {
+        res.writeHead(400).end(JSON.stringify({ message: "malformed", detail: "exactly one of edge_name and preview_name is required" }));
       } else if (!record) {
         res.writeHead(404).end(JSON.stringify({ message: "absent", detail: { kind: "run-address-absent", data: null } }));
       } else {
@@ -97,7 +102,7 @@ export async function platformFixture(t: TestContext) {
     expires_at: new Date(Date.UTC(2999, 0, 1)).toISOString(), chain_root_id: "chain-1",
   }));
   return {
-    origin, stateDir, credentialFile, requests, forms, presented, addresses, addressReads, behavior,
+    origin, stateDir, credentialFile, requests, forms, presented, addresses, previews, addressReads, behavior,
   };
 }
 

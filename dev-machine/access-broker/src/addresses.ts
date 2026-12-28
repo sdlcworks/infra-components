@@ -20,7 +20,7 @@ LOOPBACK_NETWORK.addSubnet("127.0.0.0", 8);
 const MAX_HOSTNAME_LENGTH = 253;
 
 export type RunAddress = {
-  edgeName: string; runId: string; organizationId: string; holderPrincipalId: string;
+  runId: string; organizationId: string; holderPrincipalId: string;
   scheme: UpstreamScheme; host: string; port: number;
 };
 export type UpstreamScheme = typeof UPSTREAM_SCHEMES[number];
@@ -33,6 +33,7 @@ export function edgeNameOfHost(host: string, machineDomain: string): string | nu
   return EDGE_NAME_PATTERN.test(label) ? label : null;
 }
 
+export type AddressKey = "edge_name" | "preview_name";
 export type EdgeHost = { family: "door"; edgeName: string } | { family: "preview"; previewName: string; port: number };
 
 export function edgeHostOf(host: string, machineDomain: string): EdgeHost | null {
@@ -166,17 +167,17 @@ function upstreamScheme(value: unknown): UpstreamScheme | undefined {
 }
 
 function parseRunAddress(
-  edgeName: string, value: unknown, allowLoopback: boolean, provisionDomains: readonly string[],
+  key: AddressKey, name: string, value: unknown, allowLoopback: boolean, provisionDomains: readonly string[],
 ): RunAddress | undefined {
   const root = value && typeof value === "object" && "data" in value && value.data && typeof value.data === "object"
     ? value.data as Record<string, unknown> : value as Record<string, unknown> | null;
   if (!root || typeof root !== "object") return;
-  const { edge_name, run_id, organization_id, holder_principal_id, private_address } = root;
+  const { run_id, organization_id, holder_principal_id, private_address } = root;
   const address = private_address as Record<string, unknown> | null | undefined;
   const host = address?.host;
   const port = address?.port;
   const scheme = upstreamScheme(address?.scheme ?? DEFAULT_UPSTREAM_SCHEME);
-  if (edge_name !== edgeName || !text(run_id) || !text(organization_id) || !text(holder_principal_id)) return;
+  if (root[key] !== name || !text(run_id) || !text(organization_id) || !text(holder_principal_id)) return;
   if (scheme === undefined || typeof host !== "string" || typeof port !== "number") return;
   if (scheme === "https") {
     if (port !== PROVIDER_SERVING_PORT || !provisionHost(host, provisionDomains)) return;
@@ -185,7 +186,7 @@ function parseRunAddress(
     if (!PRIVATE_NETWORKS.check(host) && !(allowLoopback && LOOPBACK_NETWORK.check(host))) return;
     if (!Number.isInteger(port) || port < 1 || port > 65535) return;
   }
-  return { edgeName, runId: run_id, organizationId: organization_id, holderPrincipalId: holder_principal_id, scheme, host, port };
+  return { runId: run_id, organizationId: organization_id, holderPrincipalId: holder_principal_id, scheme, host, port };
 }
 
 function refusalKind(value: unknown): unknown {
@@ -218,16 +219,17 @@ export class PlatformAddressBook {
     this.now = now;
   }
 
-  async resolve(edgeName: string): Promise<Resolution> {
-    const cached = this.answers.get(edgeName);
+  async resolve(key: AddressKey, name: string): Promise<Resolution> {
+    const asked = `${key}:${name}`;
+    const cached = this.answers.get(asked);
     if (cached && this.now() < cached.until) return cached.resolution;
-    this.answers.delete(edgeName);
-    const resolution = await this.read(edgeName);
-    if (resolution !== "unavailable") this.answers.set(edgeName, { resolution, until: this.now() + ADDRESS_TTL_MS });
+    this.answers.delete(asked);
+    const resolution = await this.read(key, name);
+    if (resolution !== "unavailable") this.answers.set(asked, { resolution, until: this.now() + ADDRESS_TTL_MS });
     return resolution;
   }
 
-  private async read(edgeName: string): Promise<Resolution> {
+  private async read(key: AddressKey, name: string): Promise<Resolution> {
     let payload: unknown;
     let response: Response;
     try {
@@ -235,13 +237,13 @@ export class PlatformAddressBook {
       response = await platformRequest(this.fetch, this.platformOrigin + RUN_ADDRESS_READ_PATH, {
         method: "POST",
         headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-        body: JSON.stringify({ edge_name: edgeName }),
+        body: JSON.stringify({ [key]: name }),
       });
       payload = await response.json().catch(() => undefined);
     } catch {
       return "unavailable";
     }
     if (!response.ok) return refusalKind(payload) === RUN_ADDRESS_ABSENT ? "absent" : "unavailable";
-    return parseRunAddress(edgeName, payload, this.allowLoopback, this.provisionDomains) ?? "unavailable";
+    return parseRunAddress(key, name, payload, this.allowLoopback, this.provisionDomains) ?? "unavailable";
   }
 }
