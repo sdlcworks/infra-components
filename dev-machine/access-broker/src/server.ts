@@ -267,6 +267,7 @@ export function createPublicServer(
     const host = edgeHostOf(origin.hostname, config.machineDomain);
     if (!host) return NOT_FOUND;
     if (host.family === "preview") return deliverPreview(origin, host);
+    if (host.family === "named") return NOT_FOUND;
     const label = host.edgeName;
     const registered = await addresses.resolve("edge_name", label);
     if (registered === "absent") return ABSENT;

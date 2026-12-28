@@ -21,19 +21,23 @@ const MAX_HOSTNAME_LENGTH = 253;
 
 export type RunAddress = {
   runId: string; organizationId: string; holderPrincipalId: string;
-  scheme: UpstreamScheme; host: string; port: number;
+  scheme: UpstreamScheme; host: string; port: number; appName?: string;
 };
 export type UpstreamScheme = typeof UPSTREAM_SCHEMES[number];
 export type Resolution = RunAddress | "absent" | "unavailable";
 
-export type AddressKey = "edge_name" | "preview_name";
-export type EdgeHost = { family: "door"; edgeName: string } | { family: "preview"; previewName: string; port: number };
+export type AddressKey = "edge_name" | "preview_name" | "named_preview";
+export type EdgeHost = { family: "door"; edgeName: string } | { family: "preview"; previewName: string; port: number }
+  | { family: "named"; label: string };
 
 export function edgeHostOf(host: string, machineDomain: string): EdgeHost | null {
   const suffix = `.${machineDomain}`;
   if (!host.endsWith(suffix)) return null;
   const label = host.slice(0, -suffix.length);
   if (EDGE_NAME_PATTERN.test(label)) return { family: "door", edgeName: label };
+  if (!PORT_LED_NAME_PATTERN.test(label)) {
+    return MACHINE_NAME_PATTERN.test(label) && label.includes("-") ? { family: "named", label } : null;
+  }
   const match = PREVIEW_HOST_PATTERN.exec(label);
   if (!match) return null;
   const port = Number(match[1]);
@@ -165,12 +169,14 @@ function parseRunAddress(
   const root = value && typeof value === "object" && "data" in value && value.data && typeof value.data === "object"
     ? value.data as Record<string, unknown> : value as Record<string, unknown> | null;
   if (!root || typeof root !== "object") return;
-  const { run_id, organization_id, holder_principal_id, private_address } = root;
+  const { run_id, organization_id, holder_principal_id, private_address, app_name, preview_name } = root;
   const address = private_address as Record<string, unknown> | null | undefined;
   const host = address?.host;
   const port = address?.port;
   const scheme = upstreamScheme(address?.scheme ?? DEFAULT_UPSTREAM_SCHEME);
   if (root[key] !== name || !text(run_id) || !text(organization_id) || !text(holder_principal_id)) return;
+  const named = key === "named_preview";
+  if (named && (!text(app_name) || !text(preview_name) || `${app_name}-${preview_name}` !== name)) return;
   if (scheme === undefined || typeof host !== "string" || typeof port !== "number") return;
   if (scheme === "https") {
     if (port !== PROVIDER_SERVING_PORT || !provisionHost(host, provisionDomains)) return;
@@ -179,7 +185,10 @@ function parseRunAddress(
     if (!PRIVATE_NETWORKS.check(host) && !(allowLoopback && LOOPBACK_NETWORK.check(host))) return;
     if (!Number.isInteger(port) || port < 1 || port > 65535) return;
   }
-  return { runId: run_id, organizationId: organization_id, holderPrincipalId: holder_principal_id, scheme, host, port };
+  return {
+    runId: run_id, organizationId: organization_id, holderPrincipalId: holder_principal_id, scheme, host, port,
+    ...(named ? { appName: app_name as string } : {}),
+  };
 }
 
 function refusalKind(value: unknown): unknown {
