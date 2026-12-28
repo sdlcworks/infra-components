@@ -95,6 +95,19 @@ inputs:
       addressed development server alone — no such dial reaches the
       door, its pairing truth or its sessions, and an unanswering port
       is answered as absence, never as entry.
+  - name: resident-preview-address
+    boundary: environment/platform-intent-surface
+    description: >
+      The environment's own settled public preview ground — the preview
+      name under which the world currently reaches this environment's
+      development servers, or its absence — read on demand under the
+      run's machine session through the platform's one door whenever a
+      seat must hand the working person a preview address. Flows inward
+      because the preview name is platform truth with one owner: this
+      node mints and registers only its run-named coordinates, custodies
+      no preview name at rest and relays none, and each answer is the
+      recorded claim at the instant of asking, so a rename is never
+      stale here.
 outputs:
   - name: seat-orientation
     boundary: environment/seated-agent

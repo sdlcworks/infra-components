@@ -87,8 +87,7 @@ To take a request back: `sdlc change-request withdraw`, with the same input as a
 
 ## Show a running server
 
-The person cannot open `localhost` on this machine. Follow "Showing a running server" in your machine instructions. If
-that section is missing, previews are not available here; say so.
+The person cannot open `localhost` on this machine. Follow "Showing a running server" in your machine instructions.
 
 ## Everything else the platform can do
 

@@ -61,10 +61,7 @@ validates the staged file before it is placed.
 T3 and the shells it starts carry, after the holder's `~/.local/bin` and the
 host's own directories, the directories of the pinned `sdlc` CLI and of `git` on
 `PATH`. `SDLC_CONFIG_CREDENTIAL_STORE` is `file`, so `sdlc` runs there under the
-machine session. `SDLC_PREVIEW_URL_TEMPLATE` is the public address of a server on
-this machine with a literal `{port}`, derived from the run's identity and the
-edge's origin; it is absent on a machine registered over `https`, because the
-edge serves no previews for it.
+machine session.
 
 ## Guide
 
@@ -75,7 +72,7 @@ home:
   sending work upstream, checking a request, and finding everything else. It is
   restored to the shipped text whenever it differs.
 - A marked note in `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md` gives the
-  boundaries, points to the skill file and, where the machine has one, gives its
+  boundaries, points to the skill file and says how to ask the platform for the
   preview address. It is placed in OpenCode's own global `AGENTS.md` only where
   one exists, since OpenCode otherwise reads Claude's. It is replaced in place
   when its text changes; text outside its markers is never touched.

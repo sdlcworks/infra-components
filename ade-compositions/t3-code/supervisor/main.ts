@@ -14,7 +14,7 @@ import { sealPairing } from "./pairing/seal.ts";
 import { coordinate, PlatformLane, PlatformRefused, type PendingDemand } from "./platform/cli.ts";
 import { hasErrno, x25519Spki } from "./protocol.ts";
 import { deployPolicy, policyServed, recordPolicyServed } from "./t3/policy.ts";
-import { previewEnvironment, previewNote, previewUrlTemplate } from "./t3/preview.ts";
+import { previewNote } from "./t3/preview.ts";
 import { addProject, workspaceCheckouts } from "./t3/projects.ts";
 import {
   ensureInstalled, healthy, prepareBrowserHost, runExecutable, seatToolPaths, servingAddress, t3Environment, t3Executable, t3Home, T3Server,
@@ -342,10 +342,9 @@ async function main(): Promise<void> {
   const bootId = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
   const report = (reason: string): void => { process.stderr.write("ade-supervisor " + reason + "\n"); };
   const server = new T3Server(t3Executable(composition, home));
-  const previewTemplate = previewUrlTemplate(grounding);
   const toolPaths = await seatToolPaths(grounding.cliPath, process.env.PATH);
   const serveEnvironment = (provider: Record<string, string>) =>
-    t3Environment(home, grounding.adePort, { ...provider, ...previewEnvironment(previewTemplate) }, toolPaths);
+    t3Environment(home, grounding.adePort, provider, toolPaths);
   const seeder = new ProviderEnvironmentSeeder(t3Home(home));
   const runT3 = (args: string[], timeout: number) =>
     runExecutable(t3Executable(composition, home), args, serveEnvironment(seeder.environment()), timeout);
@@ -354,7 +353,7 @@ async function main(): Promise<void> {
   const resident = new Resident({
     grounding, bootId, lane: new PlatformLane(grounding), seeder,
     async prepare() {
-      await seedGuide(home, previewTemplate === null ? null : previewNote(previewTemplate, grounding.adePort))
+      await seedGuide(home, previewNote(grounding.edgeOrigin, grounding.adePort))
         .catch(() => report("guide-unseeded"));
       await ensureInstalled(composition, home, runExecutable);
       await prepareBrowserHost(composition, home, runExecutable).catch(() => report("browser-host-unprepared"));

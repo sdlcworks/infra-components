@@ -9,10 +9,9 @@ import {
   CLAUDE_INSTRUCTIONS, CODEX_INSTRUCTIONS, GUIDE_SKILL, machineNote, OPENCODE_INSTRUCTIONS, seedGuide,
 } from "./guide.ts";
 
-const TEMPLATE = "https://{port}-b51446d84a88427844e4d568a9f1b7c6.edge.dev0.sdlc.works";
 const START = "<!-- sdlc:preview-address -->";
 const END = "<!-- /sdlc:preview-address -->";
-const preview = previewNote(TEMPLATE, 6768);
+const preview = previewNote("https://edge.dev0.sdlc.works", 6768);
 const note = machineNote(preview);
 const shipped = await readFile(new URL("./SKILL.md", import.meta.url), "utf8");
 
@@ -27,17 +26,17 @@ async function place(path: string, text: string): Promise<void> {
   await writeFile(path, text);
 }
 
-test("the note gives the boundaries and the skill file, then the preview address where there is one", () => {
+test("the note gives the boundaries and the skill file, then how to show a running server", () => {
   assert.ok(note.startsWith("## Working on the SDLC platform\n"));
   assert.ok(note.includes(`\`~/${GUIDE_SKILL}\``));
   assert.ok(note.endsWith(`asks you to.\n\n${preview}`));
-  assert.ok(!machineNote(null).includes("Showing a running server"));
 });
 
 test("the shipped skill is one Claude discovers and never sends an agent to a provider", () => {
   assert.ok(shipped.startsWith("---\nname: sdlc\n"));
   assert.ok(!shipped.includes("gh pr"));
   assert.ok(!shipped.includes("api.github.com"));
+  assert.ok(!shipped.replace(/\s+/g, " ").includes("If that section is missing"));
 });
 
 test("a fresh home gains the skill and both notes, once, and leaves OpenCode reading Claude's file", async t => {
@@ -54,15 +53,6 @@ test("a fresh home gains the skill and both notes, once, and leaves OpenCode rea
   assert.deepEqual(await inodes(), before);
   assert.deepEqual((await readdir(join(home, ".claude"))).sort(), ["CLAUDE.md", "skills"]);
   assert.deepEqual(await readdir(join(home, ".claude/skills/sdlc")), ["SKILL.md"]);
-});
-
-test("a machine without a preview address still gets the guide, and loses an earlier address", async t => {
-  const home = await holderHome(t);
-  await seedGuide(home, preview);
-  await seedGuide(home, null);
-  const text = await readFile(join(home, CLAUDE_INSTRUCTIONS), "utf8");
-  assert.equal(text, `${START}\n${machineNote(null)}${END}\n`);
-  assert.equal(await readFile(join(home, GUIDE_SKILL), "utf8"), shipped);
 });
 
 test("an earlier preview-only note becomes the one guide note, with the person's text around it intact", async t => {
@@ -86,23 +76,22 @@ test("a changed skill file is restored and the person's other skills are untouch
   assert.equal(await readFile(beside, "utf8"), "Beside.\n");
 });
 
-test("the person's own instructions survive, and a later run's address replaces the earlier one in place", async t => {
+test("the person's own instructions survive, and the note replaces an address an earlier run wrote", async t => {
   const home = await holderHome(t);
   const claude = join(home, CLAUDE_INSTRUCTIONS);
   const opencode = join(home, OPENCODE_INSTRUCTIONS);
-  await place(claude, "Mine above.");
+  const earlier = "A server is reached at `https://{port}-b51446d84a88427844e4d568a9f1b7c6.edge.dev0.sdlc.works`,\n"
+    + "which opens only for this machine's owner, signed in.\n";
+  await place(claude, `Mine above.\n\n${START}\n${earlier}${END}\nMine below.\n`);
   await place(opencode, "OpenCode mine.\n");
   await chmod(claude, 0o600);
   await seedGuide(home, preview);
-  await writeFile(claude, await readFile(claude, "utf8") + "Mine below.\n");
-  const later = previewNote(TEMPLATE.replace("b51446", "c62557"), 6768);
-  await seedGuide(home, later);
   const text = await readFile(claude, "utf8");
-  assert.ok(text.startsWith("Mine above.\n\n") && text.endsWith("Mine below.\n"));
-  assert.ok(text.includes(machineNote(later)) && !text.includes("b51446"));
+  assert.equal(text, `Mine above.\n\n${START}\n${note}${END}\nMine below.\n`);
+  assert.ok(!text.includes("b51446") && !text.includes("signed in"));
   assert.equal((await stat(claude)).mode & 0o777, 0o600);
   assert.ok((await readFile(opencode, "utf8")).startsWith("OpenCode mine.\n\n"));
-  assert.ok((await readFile(opencode, "utf8")).includes(machineNote(later)));
+  assert.ok((await readFile(opencode, "utf8")).includes(note));
 });
 
 test("a note whose end was deleted never swallows what the person wrote after it", async t => {

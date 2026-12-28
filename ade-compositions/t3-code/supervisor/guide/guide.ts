@@ -22,8 +22,8 @@ change request or use any platform capability, read \`~/.claude/skills/sdlc/SKIL
 - Approve or apply a change request only when the person asks you to.
 `;
 
-export function machineNote(preview: string | null): string {
-  return preview === null ? PLATFORM_NOTE : `${PLATFORM_NOTE}\n${preview}`;
+export function machineNote(preview: string): string {
+  return `${PLATFORM_NOTE}\n${preview}`;
 }
 
 async function readOptional(path: string): Promise<string | null> {
@@ -48,14 +48,13 @@ async function replaceFile(path: string, held: boolean, text: string): Promise<v
   }
 }
 
-async function placeNote(path: string, note: string | null, create: boolean): Promise<void> {
+async function placeNote(path: string, note: string, create: boolean): Promise<void> {
   const held = await readOptional(path);
   if (held === null && !create) return;
   const text = held ?? "";
-  const block = note === null ? "" : `${NOTE_START}\n${note}${NOTE_END}\n`;
+  const block = `${NOTE_START}\n${note}${NOTE_END}\n`;
   const separator = text === "" ? "" : text.endsWith("\n") ? "\n" : "\n\n";
-  const appended = block === "" ? text : text + separator + block;
-  const next = NOTE_PATTERN.test(text) ? text.replace(NOTE_PATTERN, () => block) : appended;
+  const next = NOTE_PATTERN.test(text) ? text.replace(NOTE_PATTERN, () => block) : text + separator + block;
   if (next !== text) await replaceFile(path, held !== null, next);
 }
 
@@ -65,7 +64,7 @@ async function placeSkill(path: string): Promise<void> {
   if (held !== shipped) await replaceFile(path, held !== null, shipped);
 }
 
-export async function seedGuide(home: string, preview: string | null): Promise<void> {
+export async function seedGuide(home: string, preview: string): Promise<void> {
   const note = machineNote(preview);
   await placeSkill(join(home, GUIDE_SKILL));
   await placeNote(join(home, CLAUDE_INSTRUCTIONS), note, true);

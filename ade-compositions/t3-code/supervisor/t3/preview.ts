@@ -1,33 +1,22 @@
-import type { LaunchGrounding } from "../config.ts";
-import { coordinate } from "../platform/cli.ts";
-
-export const PREVIEW_URL_TEMPLATE_ENV = "SDLC_PREVIEW_URL_TEMPLATE";
-export const PREVIEW_PORT_PLACEHOLDER = "{port}";
+export const PREVIEW_ADDRESS_COMMAND = "sdlc devenvironment resident-preview-address-read --in '{}'";
 export const PREVIEW_MIN_PORT = 1024;
 export const PREVIEW_MAX_PORT = 65535;
 
-export function previewUrlTemplate(grounding: Pick<LaunchGrounding, "runId" | "edgeOrigin" | "serving">): string | null {
-  if (grounding.serving?.scheme === "https") return null;
-  const { protocol, host } = new URL(coordinate(grounding.edgeOrigin, grounding.runId));
-  return `${protocol}//${PREVIEW_PORT_PLACEHOLDER}-${host}`;
-}
-
-export function previewEnvironment(template: string | null): Record<string, string> {
-  return template === null ? {} : { [PREVIEW_URL_TEMPLATE_ENV]: template };
-}
-
-export function previewNote(template: string, servingPort: number): string {
-  const example = template.replace(PREVIEW_PORT_PLACEHOLDER, "3000");
-  const hostSuffix = new URL(example).host.replace(/^[^.]+/, "");
+export function previewNote(edgeOrigin: string, servingPort: number): string {
   return `## Showing a running server
 
-This machine is remote: the person cannot open its \`localhost\`. A server listening on port P here is reached at
-\`${template.replace(PREVIEW_PORT_PLACEHOLDER, "P")}\` (port 3000: ${example}), which opens only for this machine's owner, signed in.
-\`$${PREVIEW_URL_TEMPLATE_ENV}\` holds the same address with \`${PREVIEW_PORT_PLACEHOLDER}\` in place of P.
+This machine is remote: the person cannot open its \`localhost\`. When you need to give an address, ask the platform for it:
 
-- When you report a running server, give that URL, never a \`localhost\` one.
+    ${PREVIEW_ADDRESS_COMMAND}
+
+The answer's \`preview\` holds a \`name\` and an \`edge_domain\`. A server listening on port P here is at \`https://P-NAME.EDGE_DOMAIN/\`.
+If the answer is \`{}\`, this environment has no preview address now; say so and give none.
+
+- Ask every time. The address changes when the person renames the environment, so never reuse, save or guess one.
+- Anyone who has the address can open it, without signing in. Tell the person that when you give it.
+- When you report a running server, give that address, never a \`localhost\` one.
 - Bind the server to \`0.0.0.0\`, on a port from ${PREVIEW_MIN_PORT} to ${PREVIEW_MAX_PORT} other than ${servingPort}.
-- If the server checks the request's host, allow \`${hostSuffix}\`.
-- Never try to open a browser on this machine; the person opens the URL in their own.
+- If the server checks the request's host, allow \`.${new URL(edgeOrigin).hostname}\`.
+- Never try to open a browser on this machine; the person opens the address in their own.
 `;
 }
