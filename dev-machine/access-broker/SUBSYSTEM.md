@@ -9,13 +9,20 @@ definition: >
   pairing admission, while credentialed acts — each presenting a
   credential the machine issued only downstream of that same conjunction
   and verifies itself — ride their own credential alone. At a preview
-  host — a port joined with the environment's platform-settled preview
-  name — it serves the environment's development servers to the public:
+  host — the environment's platform-settled preview name joined with a
+  port, or with one of the environment's recorded app names, naming the
+  served thing itself — it serves the environment's development servers
+  to the public:
   any possessor of the coordinate is answered, under no authentication,
   no admission and no session, because previews are by declared rule
   public and the memorable name is deliberately no protection; this
-  edge's judgment at a preview host is resolution of the registered name
-  to the live run's coordinate, never admission. Both families it
+  edge's judgment at a preview host is resolution against the platform's
+  recorded claims — the host read as a port joined with a recorded
+  environment name where its leftmost dash-terminated segment is all
+  digits, else as a recorded app name joined with a recorded environment
+  name, never by a grammar of this edge's own — to the live run's
+  coordinate, never admission; a host no recorded claim matches is
+  answered as absence. Both families it
   forwards as bytes to the environment's registered serving coordinate,
   approached exactly as registered; preview delivery addresses only the
   environment's preview serving and is never a route to the
@@ -70,14 +77,16 @@ inputs:
       the platform, dialled verbatim, not this edge's memory or
       inference.
       The read also answers, per environment with a live registration,
-      the platform-settled preview name resolved to that run's
-      coordinate — the one ground from which preview hosts are answered,
-      so a claim, a rename's move and a release each reach this edge at
-      the next read.
+      the platform-settled preview name and the app names recorded
+      under it, resolved to that run's coordinate — the one ground
+      against which preview hosts are resolved, so a claim, a rename's
+      move and a release, of the environment's name or of an app's,
+      each reach this edge at the next read.
   - name: preview-navigation
     boundary: environment/preview-audience
     description: >
-      Any party's navigation to a port-addressed preview host — the
+      Any party's navigation to a preview host — port-addressed, or
+      addressed by a recorded app name of the environment — the
       person, their collaborator, or a stranger who formed or obtained
       the memorable coordinate. Flows inward unauthenticated because the
       platform rules previews public: possession of the coordinate is
@@ -95,8 +104,10 @@ outputs:
   - name: preview-delivery
     description: >
       Preview-addressed traffic forwarded as bytes to the registered
-      serving coordinate of the preview name's live run, marked with the
-      asked port, admitted by nothing but possession of the coordinate.
+      serving coordinate of the preview name's live run, marked with
+      the asked port, or with the asked recorded app name whose
+      resolution to a serving port is the environment's own, admitted
+      by nothing but possession of the coordinate.
       Flows outward because development servers answer where the
       environment lives; it addresses only the environment's preview
       serving, never the environment's own door, so a public dial can
