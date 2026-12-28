@@ -3,6 +3,7 @@ import {
   taskProviderRefusal,
   type JSONValue,
   type ProviderTestimony,
+  type TaskAllocationRetirementHandler,
   type TaskEnactmentAccount,
 } from "@sdlcworks/components/task";
 import { classifyE2bFailure, type E2bPort, type E2bSandboxFacts } from "./client";
@@ -18,7 +19,7 @@ import {
   type E2bContext,
 } from "./delivery";
 import { machineClassSize } from "./machine-class";
-import type { E2bAllocationState, E2bRunState } from "./schemas";
+import type { E2bAllocationState, E2bConfiguration, E2bCredentials, E2bRunState } from "./schemas";
 
 export type E2bDependencies = {
   port: E2bPort;
@@ -32,6 +33,9 @@ type Witnessed = Exclude<ProviderTestimony, { kind: "silent" }>["standing"];
 
 export const RUN_METADATA = "sdlc-run-digest";
 export const CONFIGURATION_METADATA = "sdlc-configuration-digest";
+
+export const retireAllocations: TaskAllocationRetirementHandler<E2bConfiguration, E2bCredentials, E2bAllocationState> = async ({ actIdentity, allocationState }) =>
+  ({ version: 1, actIdentity, allocationState, retired: [], remaining: [], outcome: { kind: "witnessed" } });
 
 const isOutcome = (error: unknown): error is Account["outcome"] =>
   typeof error === "object" && error !== null && "kind" in error && ((error as any).kind === "refusal" || (error as any).kind === "lost-answer");

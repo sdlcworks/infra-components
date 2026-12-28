@@ -40,3 +40,19 @@ export function loadProvision(): Promise<typeof import("../../task-providers/aws
 export function loadMachineClass(): Promise<typeof import("../../task-providers/aws-ec2/machine-class")> {
   return realization("machine-class.ts");
 }
+
+export function loadKeyedVolumes(): Promise<typeof import("../../task-providers/aws-ec2/keyed-volumes")> {
+  return realization("keyed-volumes.ts");
+}
+
+export function loadSchemas(): Promise<typeof import("../../task-providers/aws-ec2/schemas")> {
+  return realization("schemas.ts");
+}
+
+export function loadIndex(): Promise<typeof import("../../task-providers/aws-ec2/index")> {
+  return realization("index.ts");
+}
+
+export function loadRetireAllocations(): Promise<typeof import("../../task-providers/aws-ec2/retire-allocations")> {
+  return realization("retire-allocations.ts");
+}

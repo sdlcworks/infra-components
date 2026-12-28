@@ -1,11 +1,8 @@
 import {
   AttachVolumeCommand,
-  CreateVolumeCommand,
   DescribeInstancesCommand,
-  DescribeVolumesCommand,
   RunInstancesCommand,
   type RunInstancesCommandInput,
-  type Volume,
 } from "@aws-sdk/client-ec2";
 import {
   taskProviderLostAnswer,
@@ -28,13 +25,14 @@ import { ordinaryEc2Input, packageEc2Program, putWorkingMaterials } from "./deli
 import { machineClassConfiguration } from "./machine-class";
 import { awsCloudInitProgram, awsGuestCarriageProgram } from "./guest";
 import type { AwsEc2Dependencies } from "./index";
+import { advanceKeyedVolume } from "./keyed-volumes";
 import { TRANSITION_WAIT_MILLISECONDS } from "./lifecycle";
 import type { AwsEc2AllocationState, AwsEc2Configuration, AwsEc2Credentials, AwsEc2RunState } from "./schemas";
 
 type Context = TaskRealizationContext<AwsEc2Configuration, AwsEc2Credentials, AwsEc2AllocationState, AwsEc2RunState>;
 const protectedTagKeys = ["sdlc:run-digest", "sdlc:configuration-digest", "sdlc:archive-sha256", "sdlc:tree-sha256", "sdlc:client-token"];
 
-function ebsShape(volume: AwsEc2Configuration["rootVolume"] | Extract<AwsEc2Configuration["attachedVolume"], { mode: "create-per-run" | "persistent-keyed" }>) {
+export function ebsShape(volume: AwsEc2Configuration["rootVolume"] | Extract<AwsEc2Configuration["attachedVolume"], { mode: "create-per-run" | "persistent-keyed" }>) {
   return {
     VolumeType: volume.volumeType,
     VolumeSize: volume.sizeGiB,
@@ -103,71 +101,6 @@ function exactInstance(instance: any, input: RunInstancesCommandInput, allocatio
   return instance && instance.ImageId === input.ImageId && instance.InstanceType === input.InstanceType && instance.SubnetId === allocation.network.subnetId && instance.IamInstanceProfile?.Arn === allocation.instanceProfileArn && instance.HibernationOptions?.Configured === true && protectedTagKeys.every((key) => tags[key] === expectedTags[key]);
 }
 
-async function availableVolumeId(
-  dependencies: AwsEc2Dependencies,
-  context: Context,
-  volumeId: string,
-  initialState: Volume["State"],
-): Promise<string> {
-  const deadline = dependencies.now().getTime() + TRANSITION_WAIT_MILLISECONDS;
-  let state = initialState;
-  while (state === "creating") {
-    const remaining = deadline - dependencies.now().getTime();
-    if (remaining <= 0) break;
-    await dependencies.sleep(Math.min(remaining, context.configuration.lifecycle.providerPollMilliseconds));
-    const result = await dependencies.ec2.send(new DescribeVolumesCommand({ VolumeIds: [volumeId] }));
-    state = result.Volumes?.[0]?.State;
-  }
-  if (state !== "available") throw taskProviderLostAnswer("CreateVolume", { volumeId });
-  return volumeId;
-}
-
-async function persistentVolumeId(
-  dependencies: AwsEc2Dependencies,
-  context: Context,
-  volume: Extract<AwsEc2Configuration["attachedVolume"], { mode: "persistent-keyed" }>,
-): Promise<string> {
-  const keyName = volume.keyInputPointer.slice(1);
-  const document = context.inputDocument;
-  const key = typeof document === "object" && document !== null && Object.hasOwn(document, keyName)
-    ? (document as Record<string, unknown>)[keyName]
-    : null;
-  if (typeof key !== "string" || key.length === 0)
-    throw taskProviderRefusal("ec2-persistent-key-missing", null);
-
-  const keyDigest = sha256(`sdlc-persistent-volume-v1\0${key}`);
-  const allocation = context.allocationState!;
-  const zone = allocation.network.availabilityZone;
-  const tags = [
-    { Key: "sdlc:persistent-key", Value: keyDigest },
-    { Key: "sdlc:relationship-digest", Value: allocation.configurationDigest },
-  ];
-  const described = await dependencies.ec2.send(new DescribeVolumesCommand({
-    Filters: tags.map(({ Key, Value }) => ({ Name: `tag:${Key}`, Values: [Value] })),
-  }));
-  const volumes: Volume[] = described.Volumes ?? [];
-  if (volumes.length > 1 || described.NextToken)
-    throw taskProviderRefusal("ec2-persistent-volume-ambiguous", awsNativeJSON(described));
-  const existing = volumes[0];
-  if (existing) {
-    if (existing.State !== "available" && existing.State !== "creating")
-      throw taskProviderRefusal("ec2-persistent-volume-in-use", awsNativeJSON(described));
-    if (existing.AvailabilityZone !== zone)
-      throw taskProviderRefusal("ec2-persistent-volume-zone-mismatch", awsNativeJSON(described));
-    if (!existing.VolumeId) throw taskProviderLostAnswer("DescribeVolumes", null);
-    return availableVolumeId(dependencies, context, existing.VolumeId, existing.State);
-  }
-
-  const { VolumeSize, ...shape } = ebsShape(volume);
-  const created: Volume = await dependencies.ec2.send(new CreateVolumeCommand({
-    ...shape, Size: VolumeSize, AvailabilityZone: zone,
-    ClientToken: sha256(`create\0${keyDigest}`),
-    TagSpecifications: [{ ResourceType: "volume", Tags: tags }],
-  }));
-  if (!created.VolumeId) throw taskProviderLostAnswer("CreateVolume", null);
-  return availableVolumeId(dependencies, context, created.VolumeId, created.State);
-}
-
 export function createLaunch(dependencies: AwsEc2Dependencies) {
   return async (context: Context): Promise<TaskEnactmentAccount<AwsEc2AllocationState, AwsEc2RunState>> => {
     const base = { version: 1 as const, actIdentity: context.actIdentity, runId: context.runId, allocationState: context.allocationState, runState: context.runState, providerTestimony: { kind: "silent" as const }, environmentStatus: context.environmentStatus, retention: null };
@@ -178,9 +111,16 @@ export function createLaunch(dependencies: AwsEc2Dependencies) {
       if (classed.kind === "refusal")
         return { ...base, outcome: classed.refusal };
       const volume = context.configuration.attachedVolume;
-      const keyedVolume = volume.mode === "persistent-keyed"
-        ? context.runState?.attachedVolumeId ?? await persistentVolumeId(dependencies, context, volume)
-        : null;
+      let keyedVolume: string | null = null;
+      if (volume.mode === "persistent-keyed") {
+        keyedVolume = context.runState?.attachedVolumeId ?? null;
+        if (keyedVolume === null) {
+          const advanced = await advanceKeyedVolume(dependencies, context, volume);
+          if (advanced.kind === "recorded")
+            return { ...base, allocationState: advanced.allocationState, outcome: { kind: "witnessed" } };
+          keyedVolume = advanced.volumeId;
+        }
+      }
       const runner = selectRunner(context.configuration.machine.architecture, context.runners);
       let carriage = context.runState?.carriage;
       if (!carriage) {

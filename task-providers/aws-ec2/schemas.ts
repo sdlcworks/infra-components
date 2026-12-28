@@ -210,6 +210,12 @@ export const AwsEc2ComputeConstraintsSchema = z.strictObject({
 });
 export type AwsEc2ComputeConstraints = z.infer<typeof AwsEc2ComputeConstraintsSchema>;
 
+export const AwsEc2KeyedVolumeSchema = z.discriminatedUnion("provenance", [
+  z.strictObject({ provenance: z.literal("reserved"), reservation: digest, volumeId: nonempty.nullable() }),
+  z.strictObject({ provenance: z.literal("surveyed"), volumeId: nonempty }),
+]);
+export type KeyedVolume = z.infer<typeof AwsEc2KeyedVolumeSchema>;
+
 export const AwsEc2AllocationStateSchema = z.strictObject({
   version: z.literal(1),
   configurationDigest: digest,
@@ -235,7 +241,10 @@ export const AwsEc2AllocationStateSchema = z.strictObject({
   }),
   instanceProfileArn: nonempty,
   existingVolume: z
-    .strictObject({ volumeId: nonempty, availabilityZone: nonempty, state: z.literal("available") })
+    .union([
+      z.strictObject({ volumeId: nonempty, availabilityZone: nonempty, state: z.literal("available") }),
+      z.strictObject({ mode: z.literal("keyed"), volumes: z.record(digest, AwsEc2KeyedVolumeSchema) }),
+    ])
     .nullable(),
   qualifiedConstraints: z.strictObject({
     os: z.literal("linux"),

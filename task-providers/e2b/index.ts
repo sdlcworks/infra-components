@@ -14,6 +14,7 @@ import {
   createProvisionAllocations,
   createResume,
   createRetire,
+  retireAllocations,
   type E2bDependencies,
 } from "./lifecycle";
 import {
@@ -32,14 +33,14 @@ type Handler = TaskProviderLifecycleHandler<E2bConfiguration, E2bCredentials, E2
 type Factory = (dependencies: E2bDependencies) => Handler;
 const acts = { provisionAllocations: createProvisionAllocations, launch: createLaunch, observe: createObserve, pause: createPause, resume: createResume, cancel: createCancel, retire: createRetire } satisfies Record<string, Factory>;
 
-export function createE2bProvider(handlers: Record<keyof typeof acts, Handler>) {
+export function createE2bProvider(handlers: Record<keyof typeof acts, Handler> & { retireAllocations: typeof retireAllocations }) {
   return new TaskProvider<E2bConfiguration, E2bCredentials, E2bAllocationState, E2bRunState>({
     configurationSchema: E2bConfigurationSchema,
     credentialSchema: E2bCredentialsSchema,
     allocationStateSchema: E2bAllocationStateSchema,
     runStateSchema: E2bRunStateSchema,
     computeConstraintsSchema: E2bComputeConstraintsSchema,
-    capabilities: { "provision-allocations": true, launch: true, observe: true, pause: true, resume: true, cancel: true, retire: true },
+    capabilities: { "provision-allocations": true, launch: true, observe: true, pause: true, resume: true, cancel: true, retire: true, "retire-allocations": true },
     runtimeEnvelope: { maximumRuntimeSeconds: null, admitsTimeoutAbsent: true },
     admitTask: ({ computeDemand, relationshipConfig, allocationState }) => {
       const demand = E2bComputeConstraintsSchema.parse(computeDemand);
@@ -72,9 +73,12 @@ const fetchContent = async (uri: string) =>
       ? new Uint8Array(await readFile(uri))
       : new Uint8Array(await (await fetch(uri)).arrayBuffer());
 
-export default createE2bProvider(e2bHandlers((configuration, credentials) => ({
-  port: createE2bPort(configuration, credentials),
-  now: () => new Date(),
-  sleep: (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)),
-  fetchContent,
-})));
+export default createE2bProvider({
+  ...e2bHandlers((configuration, credentials) => ({
+    port: createE2bPort(configuration, credentials),
+    now: () => new Date(),
+    sleep: (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)),
+    fetchContent,
+  })),
+  retireAllocations,
+});

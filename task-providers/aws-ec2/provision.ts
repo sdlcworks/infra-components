@@ -14,6 +14,7 @@ import {
 } from "@sdlcworks/components/task";
 import { awsConfigurationDigest, awsNativeJSON, classifyAwsError } from "./aws-common";
 import type { AwsEc2Dependencies } from "./index";
+import { recordedKeyedVolumes } from "./keyed-volumes";
 import { machineClassConfiguration } from "./machine-class";
 import type {
   AwsEc2AllocationState,
@@ -84,7 +85,9 @@ export function createProvisionAllocations(dependencies: AwsEc2Dependencies) {
       const workspaceGiB = configuration.rootVolume.sizeGiB - Math.ceil(memoryMiB / 1024);
       if (workspaceGiB < 0)
         return { ...base, outcome: taskProviderRefusal("ec2-hibernation-root-volume-too-small", null) };
-      let existingVolume: AwsEc2AllocationState["existingVolume"] = null;
+      let existingVolume: AwsEc2AllocationState["existingVolume"] = context.allocationState !== null
+        ? context.allocationState.existingVolume
+        : configuration.attachedVolume.mode === "persistent-keyed" ? { mode: "keyed", volumes: {} } : null;
       let volumeNative: any = null;
       if (configuration.attachedVolume.mode === "existing") {
         volumeNative = await dependencies.ec2.send(new DescribeVolumesCommand({ VolumeIds: [configuration.attachedVolume.volumeId] }));
@@ -93,7 +96,8 @@ export function createProvisionAllocations(dependencies: AwsEc2Dependencies) {
           return { ...base, outcome: taskProviderRefusal("ec2-existing-volume-availability-zone-mismatch", awsNativeJSON(volumeNative)) };
         if (volume.State !== "available" || (volume.Attachments?.length ?? 0) !== 0)
           return { ...base, outcome: taskProviderRefusal("ec2-existing-volume-not-exclusive", awsNativeJSON(volumeNative)) };
-        existingVolume = { volumeId: volume.VolumeId!, availabilityZone: volume.AvailabilityZone!, state: "available" };
+        if (recordedKeyedVolumes(existingVolume) === null)
+          existingVolume = { volumeId: volume.VolumeId!, availabilityZone: volume.AvailabilityZone!, state: "available" };
       }
       const allocationState: AwsEc2AllocationState = {
         version: 1,

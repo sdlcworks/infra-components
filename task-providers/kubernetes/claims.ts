@@ -584,5 +584,14 @@ export function registerKubernetesClaims(api: KubernetesClaimApi): void {
     const retired = await createRetire(claimDependencies())({ ...context, runState: cancelled.runState, environmentStatus: cancelled.environmentStatus });
     expect(retired.runState === null && fixture.store.size === 0, `residue:${Array.from(fixture.store.keys()).join(",")}`);
   }));
+  api.test("allocation retirement has nothing to retire", "allocation-retirement", async () => {
+    const { configuration } = validKubernetesRelationship();
+    const provider = createKubernetesProvider({ ...claimDependencies(), createClient: () => { throw new Error("connected"); } });
+    const recorded = { version: 1 as const, configurationDigest: digest(configuration), serverVersion: "v1.0.0", namespace: { name: "tasks", uid: "uid", resourceVersion: "1" }, podTemplateDigest: digest(configuration.podTemplate) };
+    for (const allocationState of [recorded, null]) {
+      const account = await provider.retireAllocations({ actIdentity: "act-retire", configuration, credentials: null, allocationState });
+      expect(canonicalize(account) === canonicalize({ version: 1, actIdentity: "act-retire", allocationState, retired: [], remaining: [], outcome: { kind: "witnessed" } }), `account:${JSON.stringify(account)}`);
+    }
+  });
   registerCarriageClaims(api);
 }
