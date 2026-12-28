@@ -12,6 +12,8 @@ import { seedGuide } from "./guide/guide.ts";
 import { mintPairing } from "./pairing/mint.ts";
 import { sealPairing } from "./pairing/seal.ts";
 import { coordinate, PlatformLane, PlatformRefused, type PendingDemand } from "./platform/cli.ts";
+import { PreviewBindings, readBindings } from "./preview/bindings.ts";
+import { createPreviewServer, PREVIEW_DELIVERY_PORT, servePreviews } from "./preview/delivery.ts";
 import { hasErrno, x25519Spki } from "./protocol.ts";
 import { deployPolicy, policyServed, recordPolicyServed } from "./t3/policy.ts";
 import { previewNote } from "./t3/preview.ts";
@@ -350,6 +352,10 @@ async function main(): Promise<void> {
     runExecutable(t3Executable(composition, home), args, serveEnvironment(seeder.environment()), timeout);
   const termination = new AbortController();
   process.once("SIGTERM", () => termination.abort());
+  if (grounding.serving?.scheme !== "https") {
+    const bindings = new PreviewBindings(() => readBindings([grounding.adePort, PREVIEW_DELIVERY_PORT]), Date.now);
+    servePreviews(createPreviewServer(app => bindings.targetOf(app)), PREVIEW_DELIVERY_PORT, termination.signal, report);
+  }
   const resident = new Resident({
     grounding, bootId, lane: new PlatformLane(grounding), seeder,
     async prepare() {
@@ -376,9 +382,13 @@ async function main(): Promise<void> {
     now: Date.now,
     report,
   });
-  await resident.run(termination.signal, async (milliseconds, signal) => {
-    await delay(milliseconds, undefined, { signal }).catch(() => {});
-  });
+  try {
+    await resident.run(termination.signal, async (milliseconds, signal) => {
+      await delay(milliseconds, undefined, { signal }).catch(() => {});
+    });
+  } finally {
+    termination.abort();
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

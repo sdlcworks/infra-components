@@ -18,6 +18,12 @@ definition: >
   rule public, so their traffic carries no admission and is answered
   without one, while the door, the workbench and every session remain
   behind the exchange.
+  The live binding from each recorded app name to the development
+  server currently realizing it is this environment's own: declared and
+  moved by its seats as seat-interior conversation, living and dying
+  with the servers, held nowhere but here and registered nowhere — the
+  platform records names, never ports, and this node resolves names to
+  ports, never minting a name.
   It mints the run's one attach coordinate — the edge's public origin
   joined with its run's name — and registers, at every boot and resume,
   the serving coordinate at which it currently answers the
@@ -88,13 +94,17 @@ inputs:
       plus what it is.
   - name: preview-delivery
     description: >
-      Port-addressed preview traffic the edge forwards for this run's
-      preview name, carrying no admission and no session. Flows inward
-      because the person's development servers live here and the
-      platform rules previews public: this node answers it from the
-      addressed development server alone — no such dial reaches the
-      door, its pairing truth or its sessions, and an unanswering port
-      is answered as absence, never as entry.
+      Preview traffic the edge forwards for this run's preview name,
+      addressed by port or by a recorded app name, carrying no
+      admission and no session. Flows inward because the person's
+      development servers live here and the platform rules previews
+      public: this node answers it from the addressed development
+      server alone — a port's ask from the server answering that port,
+      a named ask from the server its own live binding currently
+      names — no such dial reaches the door, its pairing truth or its
+      sessions, and an unanswering port, an unbound name, and a bound
+      name whose server does not answer are each answered as absence,
+      never as entry.
   - name: resident-preview-address
     boundary: environment/platform-intent-surface
     description: >
