@@ -7,3 +7,4 @@ actors:
   - platform-intent-surface
   - cognition-world
   - operator              # the human principal acting through the platform's interactive surfaces (terminal and console), including that medium's own testimony (interactivity, geometry)
+  - preview-audience      # any public party holding a preview coordinate: the audience a development preview is served to, unauthenticated, by possession of the memorable URL alone
