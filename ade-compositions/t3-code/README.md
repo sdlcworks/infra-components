@@ -19,7 +19,7 @@ The task program sets these variables before it starts `ade-supervisor`:
 | `ADE_CLI_LOCK` | the lock file the machine's own CLI calls take with `flock`; a seat's calls do not, so a long-running command never holds up pairing |
 | `ADE_TESTIMONY_FILE` | where the supervisor writes its engine standing and attach coordinate |
 | `ADE_FACET_FILE` | the staged provided-cognition carriage (absent or empty when none) |
-| `ADE_PORT` | T3's private port, default `6768` |
+| `ADE_PORT` | T3's private port, default `6768`; it must not be `6770`, the named-preview port |
 | `ADE_WORKSPACE_ROOT` | the directory whose git checkouts are registered as T3 projects (none registered when absent) |
 | `SDLC_MACHINE_SERVING_SCHEME` | `http` or `https`, set together with HOST and PORT where the provision's surroundings cannot disclose the serving coordinate |
 | `SDLC_MACHINE_SERVING_HOST` | the hostname or IP at which the platform edge reaches the resident |
@@ -76,6 +76,24 @@ home:
   preview address. It is placed in OpenCode's own global `AGENTS.md` only where
   one exists, since OpenCode otherwise reads Claude's. It is replaced in place
   when its text changes; text outside its markers is never touched.
+
+## Named previews
+
+A development server started with `SDLC_PREVIEW_APP=<app name>` in its
+environment answers that app's public address, on whatever port it listens:
+
+```sh
+SDLC_PREVIEW_APP=web npm run dev
+```
+
+The platform edge delivers a named address to the supervisor on port `6770` and
+names the app in the `x-sdlc-preview-app` header. The supervisor finds the
+process that carries the name in `/proc`, removes the header and passes the
+request on. The server must listen on all interfaces. Give a name to one server
+only: a name found on two ports answers 404, as does a name no server carries.
+Nothing about a name's server is recorded, so a restarted server is found on its
+new port and a stopped one is gone. The supervisor does not open port `6770`
+when its serving scheme is `https`.
 
 ## Provided cognition and its account
 

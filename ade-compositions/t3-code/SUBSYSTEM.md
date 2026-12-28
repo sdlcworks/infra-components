@@ -110,7 +110,9 @@ inputs:
     description: >
       The environment's own settled public preview ground — the preview
       name under which the world currently reaches this environment's
-      development servers, or its absence — read on demand under the
+      development servers, with the app names recorded under it, each
+      stated with the declared component name it derives from, or its
+      absence — read on demand under the
       run's machine session through the platform's one door whenever a
       seat must hand the working person a preview address. Flows inward
       because the preview name is platform truth with one owner: this

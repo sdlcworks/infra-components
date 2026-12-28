@@ -19,3 +19,10 @@ test("the note says a preview is public, and gives the ports and the host to all
   assert.ok(note.includes("from 1024 to 65535 other than 6768"));
   assert.ok(note.includes("allow `.edge.dev0.sdlc.works`"));
 });
+
+test("the note says how to give a server its app's address, and when to use the port", () => {
+  assert.ok(note.includes("`SDLC_PREVIEW_APP=APP`"));
+  assert.ok(note.includes("`https://APP-NAME.EDGE_DOMAIN/`"));
+  assert.ok(note.includes("`https://P-NAME.EDGE_DOMAIN/`"));
+  assert.ok(note.includes("other than 6768 and 6770"));
+});
