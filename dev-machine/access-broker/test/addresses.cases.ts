@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
-import { EdgeCredential, edgeNameOfHost, PlatformAddressBook } from "../src/addresses.ts";
+import { EdgeCredential, edgeHostOf, edgeNameOfHost, PlatformAddressBook } from "../src/addresses.ts";
 import { ConfigError, loadConfig } from "../src/config.ts";
 import { ADDRESS_TTL_MS, EDGE_CREDENTIAL_STATE_FILE } from "../src/constants.ts";
 import { discover } from "../src/discovery.ts";
@@ -52,6 +52,24 @@ test("an edge name is exactly one 32-hex label under the machine domain", () => 
   ]) {
     assert.equal(edgeNameOfHost(host, MACHINE_DOMAIN), null, host);
   }
+});
+
+test("a host is the door by its 32-hex name, a preview by port and settled name, or nothing", () => {
+  const at = (label: string) => edgeHostOf(`${label}.${MACHINE_DOMAIN}`, MACHINE_DOMAIN);
+  assert.deepEqual(at(ALPHA), { family: "door", edgeName: ALPHA });
+  for (const [label, port, previewName] of [
+    ["3000-calm-otter", 3000, "calm-otter"], ["1024-x", 1024, "x"], ["5173-123", 5173, "123"],
+    [`65535-${"a".repeat(57)}`, 65535, "a".repeat(57)], [`3000-${"a".repeat(33)}`, 3000, "a".repeat(33)],
+  ] as const) {
+    assert.deepEqual(at(label), { family: "preview", previewName, port }, label);
+  }
+  for (const label of [
+    `3000-${ALPHA}`, `3000-${"a".repeat(58)}`, "3000-3001-x", "1023-x", "65536-x", "03000-x",
+    "3000-", "3000--x", "3000-x-", "3000-Calm", "3000", "calm-otter", "x.3000-calm-otter",
+  ]) {
+    assert.equal(at(label), null, label);
+  }
+  assert.equal(edgeHostOf("3000-calm-otter.other.test", MACHINE_DOMAIN), null);
 });
 
 test("routes an edge name to the platform-registered private address", async (t) => {

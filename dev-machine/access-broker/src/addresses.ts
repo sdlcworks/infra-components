@@ -3,6 +3,7 @@ import { BlockList, isIP } from "node:net";
 import { join } from "node:path";
 import {
   ADDRESS_TTL_MS, DEFAULT_UPSTREAM_SCHEME, EDGE_CREDENTIAL_STATE_FILE, EDGE_NAME_PATTERN, MACHINE_NAME_PATTERN,
+  PORT_LED_NAME_PATTERN, PREVIEW_HOST_PATTERN, PREVIEW_MAX_PORT, PREVIEW_MIN_PORT, PREVIEW_NAME_PATTERN,
   PROVIDER_SERVING_PORT, RENEWAL_SKEW_SECONDS, RUN_ADDRESS_ABSENT, RUN_ADDRESS_READ_PATH, UPSTREAM_SCHEMES,
 } from "./constants.ts";
 import { isLoopback } from "./config.ts";
@@ -30,6 +31,22 @@ export function edgeNameOfHost(host: string, machineDomain: string): string | nu
   if (!host.endsWith(suffix)) return null;
   const label = host.slice(0, -suffix.length);
   return EDGE_NAME_PATTERN.test(label) ? label : null;
+}
+
+export type EdgeHost = { family: "door"; edgeName: string } | { family: "preview"; previewName: string; port: number };
+
+export function edgeHostOf(host: string, machineDomain: string): EdgeHost | null {
+  const suffix = `.${machineDomain}`;
+  if (!host.endsWith(suffix)) return null;
+  const label = host.slice(0, -suffix.length);
+  if (EDGE_NAME_PATTERN.test(label)) return { family: "door", edgeName: label };
+  const match = PREVIEW_HOST_PATTERN.exec(label);
+  if (!match) return null;
+  const port = Number(match[1]);
+  const previewName = match[2]!;
+  if (port < PREVIEW_MIN_PORT || port > PREVIEW_MAX_PORT) return null;
+  if (!PREVIEW_NAME_PATTERN.test(previewName) || EDGE_NAME_PATTERN.test(previewName) || PORT_LED_NAME_PATTERN.test(previewName)) return null;
+  return { family: "preview", previewName, port };
 }
 
 type HeldCredential = {
