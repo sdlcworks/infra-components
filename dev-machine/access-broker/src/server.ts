@@ -245,7 +245,7 @@ export function createPublicServer(
     if (!code || !intent) return refused;
     const admission = admissions.consume(code, label, now());
     if (!admission || !sameText(admission.intentDigest, intentDigest(intent))) return refused;
-    const address = await addresses.resolve(label);
+    const address = await addresses.resolve("edge_name", label);
     const session = sessions.get(admission.sessionId, label);
     if (typeof address === "string" || !session
       || session.principalId !== admission.principalId || !holds(address, admission.principalId)) {
@@ -300,7 +300,7 @@ export function createPublicServer(
     if (!label) return NOT_FOUND;
     const preview = previewOf(label);
     const edgeName = preview ? preview.edgeName : label;
-    const resolved = await addresses.resolve(edgeName);
+    const resolved = await addresses.resolve("edge_name", edgeName);
     if (resolved === "absent") return ABSENT;
     if (resolved === "unavailable") {
       return { ...EDGE_UNAVAILABLE, allowOrigin: upgrade ? undefined : config.consoleOrigin };
