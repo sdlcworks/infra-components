@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
-import { EdgeCredential, edgeHostOf, edgeNameOfHost, PlatformAddressBook } from "../src/addresses.ts";
+import { EdgeCredential, edgeHostOf, PlatformAddressBook } from "../src/addresses.ts";
 import { ConfigError, loadConfig } from "../src/config.ts";
 import { ADDRESS_TTL_MS, EDGE_CREDENTIAL_STATE_FILE } from "../src/constants.ts";
 import { discover } from "../src/discovery.ts";
@@ -45,16 +45,6 @@ test("the broker recognizes configured IPv4 and IPv6 front addresses", () => {
   assert.equal(config.isTrustedFront("2001:db9::123"), false);
 });
 
-test("an edge name is exactly one 32-hex label under the machine domain", () => {
-  assert.equal(edgeNameOfHost(`${ALPHA}.${MACHINE_DOMAIN}`, MACHINE_DOMAIN), ALPHA);
-  for (const host of [
-    `${ALPHA}.other.test`, `x.${ALPHA}.${MACHINE_DOMAIN}`, `${ALPHA.toUpperCase()}.${MACHINE_DOMAIN}`,
-    `${ALPHA.slice(1)}.${MACHINE_DOMAIN}`, `alpha.${MACHINE_DOMAIN}`, MACHINE_DOMAIN,
-  ]) {
-    assert.equal(edgeNameOfHost(host, MACHINE_DOMAIN), null, host);
-  }
-});
-
 test("a host is the door by its 32-hex name, a preview by port and settled name, or nothing", () => {
   const at = (label: string) => edgeHostOf(`${label}.${MACHINE_DOMAIN}`, MACHINE_DOMAIN);
   assert.deepEqual(at(ALPHA), { family: "door", edgeName: ALPHA });
@@ -67,10 +57,13 @@ test("a host is the door by its 32-hex name, a preview by port and settled name,
   for (const label of [
     `3000-${ALPHA}`, `3000-${"a".repeat(58)}`, "3000-3001-x", "1023-x", "65536-x", "03000-x",
     "3000-", "3000--x", "3000-x-", "3000-Calm", "3000", "calm-otter", "x.3000-calm-otter",
+    `x.${ALPHA}`, ALPHA.toUpperCase(), ALPHA.slice(1), "alpha",
   ]) {
     assert.equal(at(label), null, label);
   }
-  assert.equal(edgeHostOf("3000-calm-otter.other.test", MACHINE_DOMAIN), null);
+  for (const host of ["3000-calm-otter.other.test", `${ALPHA}.other.test`, MACHINE_DOMAIN]) {
+    assert.equal(edgeHostOf(host, MACHINE_DOMAIN), null, host);
+  }
 });
 
 test("routes an edge name to the platform-registered private address", async (t) => {

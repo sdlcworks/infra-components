@@ -78,6 +78,16 @@ export async function brokerFixture(t: TestContext, overrides: NodeJS.ProcessEnv
     now += ADDRESS_TTL_MS;
   }
 
+  function placePreview(name: string, patch: Partial<RunAddressRecord> = {}) {
+    platform.previews.set(name, { ...run, preview_name: name, ...patch });
+    now += ADDRESS_TTL_MS;
+  }
+
+  function vacatePreview(name: string) {
+    platform.previews.delete(name);
+    now += ADDRESS_TTL_MS;
+  }
+
   function machine(path: string, options: {
     machineName?: string; cookie?: string; method?: string; headers?: OutgoingHttpHeaders; body?: string;
   } = {}) {
@@ -131,7 +141,7 @@ export async function brokerFixture(t: TestContext, overrides: NodeJS.ProcessEnv
   }
 
   return {
-    oauth, now: () => now, config, platform, addresses, run, adePort, place, vacate, port, machine, apex, begin, callback,
+    oauth, now: () => now, config, platform, addresses, run, adePort, place, vacate, placePreview, vacatePreview, port, machine, apex, begin, callback,
     handoff, signIn, adeRequests, upgrades, machineSockets, adeConnections: () => adeConnections,
     advance: (seconds: number) => { now += seconds * 1000; },
   };
@@ -139,7 +149,9 @@ export async function brokerFixture(t: TestContext, overrides: NodeJS.ProcessEnv
 
 export async function openUpgrade(
   t: TestContext, port: number,
-  { cookie, extra = [], head = "", path = "/events" }: { cookie?: string; extra?: string[]; head?: string; path?: string } = {},
+  { machineName = ALPHA, cookie, extra = [], head = "", path = "/events" }: {
+    machineName?: string; cookie?: string; extra?: string[]; head?: string; path?: string;
+  } = {},
 ) {
   const socket = createConnection(port, "127.0.0.1");
   t.after(() => { socket.destroy(); });
@@ -149,7 +161,7 @@ export async function openUpgrade(
   socket.on("data", (data: string) => { buffer += data; });
   socket.write([
     `GET ${path} HTTP/1.1`,
-    `Host: ${ALPHA}.${MACHINE_DOMAIN}`,
+    `Host: ${machineName}.${MACHINE_DOMAIN}`,
     "Connection: Upgrade, x-hop-request",
     "Upgrade: websocket",
     "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",

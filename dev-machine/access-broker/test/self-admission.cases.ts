@@ -38,7 +38,7 @@ test("any bearer-carrying request rides its own credential to the machine with t
   assert.equal(garbage.body, "ade-pairing-required");
 });
 
-test("credential-less, malformed-credential and preview requests keep the edge session law", async (t) => {
+test("credential-less and malformed-credential requests keep the edge session law", async (t) => {
   const broker = await brokerFixture(t);
   for (const [path, method] of [
     ["/oauth/token", "GET"], ["/oauth/token?grant=x", "POST"], ["/oauth/token/", "POST"],
@@ -51,8 +51,6 @@ test("credential-less, malformed-credential and preview requests keep the edge s
     const reply = await broker.machine("/api/projects", { ...APPLICATION, method: "POST", headers: { authorization } });
     assert.equal(reply.status, 401, String(authorization));
   }
-  const preview = await broker.machine("/", { machineName: "3000-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", headers: { authorization: "Bearer ade-access" } });
-  assert.equal(preview.status, 302);
   assert.equal(broker.adeRequests.length, 0);
 });
 

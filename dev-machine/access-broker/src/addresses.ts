@@ -26,13 +26,6 @@ export type RunAddress = {
 export type UpstreamScheme = typeof UPSTREAM_SCHEMES[number];
 export type Resolution = RunAddress | "absent" | "unavailable";
 
-export function edgeNameOfHost(host: string, machineDomain: string): string | null {
-  const suffix = `.${machineDomain}`;
-  if (!host.endsWith(suffix)) return null;
-  const label = host.slice(0, -suffix.length);
-  return EDGE_NAME_PATTERN.test(label) ? label : null;
-}
-
 export type AddressKey = "edge_name" | "preview_name";
 export type EdgeHost = { family: "door"; edgeName: string } | { family: "preview"; previewName: string; port: number };
 
