@@ -1,6 +1,7 @@
 import {
   TaskProvider,
   taskProviderRefusal,
+  type TaskAllocationRetirementHandler,
   type TaskProviderLifecycleHandler,
 } from "@sdlcworks/components/task";
 import type { AwsCommonDependencies } from "./aws-common";
@@ -16,6 +17,7 @@ import {
   createRetire,
 } from "./lifecycle";
 import { createProvisionAllocations } from "./provision";
+import { createRetireAllocations } from "./retire-allocations";
 import {
   AwsEc2AllocationStateSchema,
   AwsEc2ComputeConstraintsSchema,
@@ -40,9 +42,13 @@ type Handler = TaskProviderLifecycleHandler<
   AwsEc2RunState
 >;
 
+type Handlers = Partial<Record<"provisionAllocations" | "launch" | "observe" | "pause" | "resume" | "cancel" | "retire", Handler>> & {
+  retireAllocations?: TaskAllocationRetirementHandler<AwsEc2Configuration, AwsEc2Credentials, AwsEc2AllocationState>;
+};
+
 export function createAwsEc2Provider(
   dependencies: AwsEc2Dependencies,
-  handlers: Partial<Record<"provisionAllocations" | "launch" | "observe" | "pause" | "resume" | "cancel" | "retire", Handler>> = {},
+  handlers: Handlers = {},
 ) {
   const provisionAllocations = handlers.provisionAllocations ?? createProvisionAllocations(dependencies);
   const launch = handlers.launch ?? createLaunch(dependencies);
@@ -65,6 +71,7 @@ export function createAwsEc2Provider(
       resume: true,
       cancel: true,
       retire: true,
+      "retire-allocations": true,
     },
     runtimeEnvelope: { maximumRuntimeSeconds: null, admitsTimeoutAbsent: true },
     admitTask: ({ computeDemand, relationshipConfig, allocationState }) => {
@@ -91,6 +98,7 @@ export function createAwsEc2Provider(
       resume: handlers.resume ?? createResume(dependencies),
       cancel: handlers.cancel ?? createCancel(dependencies),
       retire: handlers.retire ?? createRetire(dependencies),
+      retireAllocations: handlers.retireAllocations ?? createRetireAllocations(() => dependencies),
     },
   });
 }
@@ -127,6 +135,7 @@ const provider = createAwsEc2Provider({} as AwsEc2Dependencies, {
   resume: invocationHandler(createResume),
   cancel: invocationHandler(createCancel),
   retire: invocationHandler(createRetire),
+  retireAllocations: createRetireAllocations(invocationDependencies),
 });
 
 export default provider;

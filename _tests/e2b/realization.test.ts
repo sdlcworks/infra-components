@@ -10,8 +10,8 @@ import type { E2bConfiguration } from "../../task-providers/e2b/schemas";
 import * as sdk from "e2b";
 import { loadClient, loadLifecycle, loadProvider, loadSchemas } from "./load-e2b";
 
-const { createCancel, createLaunch, createObserve, createPause, createProvisionAllocations, createResume, createRetire, RUN_METADATA } = await loadLifecycle();
-const { createE2bProvider } = await loadProvider();
+const { createCancel, createLaunch, createObserve, createPause, createProvisionAllocations, createResume, createRetire, retireAllocations, RUN_METADATA } = await loadLifecycle();
+const { createE2bProvider, e2bHandlers } = await loadProvider();
 const { classifyE2bFailure, createE2bPort } = await loadClient();
 const { E2bConfigurationSchema } = await loadSchemas();
 
@@ -249,7 +249,7 @@ test("a sandbox carrying another run's identity is a conflict, never adopted", a
 
 test("the realization admits the development machine's compute demand only within the qualified template", () => {
   const unused = async () => { throw new Error("unused"); };
-  const provider = createE2bProvider({ provisionAllocations: unused, launch: unused, observe: unused, pause: unused, resume: unused, cancel: unused, retire: unused });
+  const provider = createE2bProvider({ provisionAllocations: unused, launch: unused, observe: unused, pause: unused, resume: unused, cancel: unused, retire: unused, retireAllocations });
   const { configuration, context } = world();
   const allocationState = context("act").allocationState;
   const demand = { os: "linux", arch: "x86-64", cpu_cores: 2, memory_mib: 8192, disk_gib: 40, egress: "open", ingress: "none", confidential_inputs: false, recovery: "resumable", kind: null };
@@ -258,6 +258,15 @@ test("the realization admits the development machine's compute demand only withi
   assert.deepEqual(admit({ ...demand, kind: "large" }), { kind: "admitted", nativeRuntimeCeiling: { mode: "unbounded" } });
   for (const refused of [{ cpu_cores: 4 }, { memory_mib: 16_384 }, { disk_gib: 64 }, { arch: "aarch64" }, { ingress: "public-endpoint" }])
     assert.equal((admit({ ...demand, ...refused }) as any).name, "e2b-compute-demand-not-admitted");
+});
+
+test("allocation retirement has nothing to retire", async () => {
+  const provider = createE2bProvider({ ...e2bHandlers(() => { throw new Error("connected"); }), retireAllocations });
+  const { configuration, context } = world();
+  for (const allocationState of [context("act").allocationState, null])
+    assert.deepEqual(await provider.retireAllocations({ actIdentity: "act-retire", configuration, credentials: null, allocationState }), {
+      version: 1, actIdentity: "act-retire", allocationState, retired: [], remaining: [], outcome: { kind: "witnessed" },
+    });
 });
 
 function standIn() {

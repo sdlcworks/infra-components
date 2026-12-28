@@ -1,0 +1,254 @@
+import { createHash } from "node:crypto";
+import { loadLaunch } from "./load-aws-ec2";
+
+export const sha256 = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
+export const digest = "a".repeat(64);
+export const runId = "run-1";
+export const runPrefix = `task-runs/relationships/${digest}/runs/${sha256(runId)}`;
+export const carriage = {
+  version: 1, bucket: "carriage.test.invalid", runPrefix, archiveSha256: digest, treeSha256: digest, runnerSha256: digest, deliverySha256: digest,
+  lastEnvironmentSequence: 0, lastCommandSequence: 0,
+};
+
+export function bucket() {
+  const objects = new Map<string, { body: Uint8Array; metadata: Record<string, string> }>();
+  const calls: string[] = [];
+  const s3 = {
+    async send(command: any) {
+      const name = command.constructor.name;
+      const input = command.input;
+      calls.push(`${name}:${input.Key ?? input.Prefix ?? ""}`);
+      if (name === "ListObjectsV2Command") {
+        const keys = [...objects.keys()].filter((key) => key.startsWith(input.Prefix) && (!input.StartAfter || key > input.StartAfter)).sort();
+        return { Contents: keys.map((Key) => ({ Key })), IsTruncated: false };
+      }
+      if (name === "GetObjectCommand") {
+        const object = objects.get(input.Key);
+        if (!object) throw Object.assign(new Error("missing"), { name: "NoSuchKey" });
+        return { Body: object.body, Metadata: object.metadata };
+      }
+      if (name === "PutObjectCommand") {
+        if (input.IfNoneMatch === "*" && objects.has(input.Key)) throw Object.assign(new Error("exists"), { name: "PreconditionFailed" });
+        objects.set(input.Key, { body: input.Body, metadata: input.Metadata });
+        return {};
+      }
+      if (name === "DeleteObjectCommand") {
+        objects.delete(input.Key);
+        return {};
+      }
+      throw new Error("unexpected s3 " + name);
+    },
+  };
+  return { objects, calls, s3 };
+}
+
+export const launchConfiguration = () => ({
+  region: "test-region-1",
+  client: { endpoint: { mode: "aws-standard" }, s3AddressingStyle: "virtual" },
+  statusCarriage: { bucket: "carriage.test.invalid", prefix: "task-runs", maximumObjectBytes: 1_000_000 },
+  machine: {
+    imageId: "ami-test-invalid", imageOwnerId: "owner-test-invalid", architecture: "x86_64", instanceType: "base.type",
+    subnetId: "subnet-test-invalid", securityGroupIds: ["sg-test-invalid"], instanceProfileArn: "arn:test:invalid:instance-profile/machine",
+    keyName: null, purchaseModel: "on-demand", tenancy: "default", capacityReservationPreference: "none",
+    cpuCredits: { mode: "not-applicable" }, ebsOptimized: true, associatePublicIpv4Address: false,
+    networkPosture: { mode: "unrestricted" }, metadata: { httpEndpoint: "enabled", httpTokens: "required", httpPutResponseHopLimit: 2 },
+  },
+  rootVolume: { volumeType: "gp3", sizeGiB: 64, iops: null, throughputMiBps: null, encrypted: true, kmsKeyId: null, deleteOnTermination: true },
+  attachedVolume: { mode: "none" },
+  lifecycle: {
+    pauseMode: "hibernate", pausedRetentionSeconds: 3600, cancelGraceMilliseconds: 1000, providerPollMilliseconds: 100,
+    supervisorLane: { mode: "none" },
+  },
+  guest: {
+    shellPath: "/bin/bash", nodePath: "/usr/bin/node", awsCliPath: "/usr/bin/aws", tarPath: "/usr/bin/tar",
+    workspaceRoot: "/var/lib/sdlc-task", dataMountPath: "/var/lib/sdlc-data", pathDirectories: ["/usr/bin"],
+  },
+  machineClasses: {
+    standard: { instanceType: "m6i.large", ebsOptimized: null, cpuCredits: null, tenancy: null, capacityReservationPreference: null, rootVolume: null },
+  },
+  defaultMachineClass: "standard",
+});
+
+export const launchContext = (materials: { cognitionFacet: unknown; machineSession: unknown }) => ({
+  actIdentity: "launch-act",
+  runId,
+  definition: {
+    name: "dev-machine",
+    entry: { flakeSelector: "run" },
+    schemas: { input: {}, output: {} },
+    meta: {
+      timeout: { mode: "absent" },
+      computeConstraints: { os: "linux", arch: "x86-64", cpu_cores: 2, memory_mib: 4096, disk_gib: 20, egress: "open", ingress: "none", confidential_inputs: false, recovery: "resumable", kind: null },
+      confidentialInputPaths: [],
+    },
+    program: { flakeNix: "", flakeLock: "", entryFiles: [] },
+  },
+  inputDocument: {},
+  configuration: launchConfiguration(),
+  credentials: { kind: "static", accessKeyId: "AKIDTESTINVALID", secretAccessKey: "secret-test-invalid", sessionToken: null },
+  ...materials,
+  allocationState: {
+    version: 1, configurationDigest: digest,
+    image: { id: "ami-test-invalid", ownerId: "owner-test-invalid", rootDeviceName: "/dev/xvda", architecture: "x86_64" },
+    instanceType: { name: "base.type", vcpus: 2, memoryMiB: 8192, hibernationSupported: true, burstCreditsSupported: false },
+    network: { subnetId: "subnet-test-invalid", vpcId: "vpc-test-invalid", availabilityZone: "test-region-1a", securityGroupIds: ["sg-test-invalid"], securityGroupVpcId: "vpc-test-invalid" },
+    instanceProfileArn: "arn:test:invalid:instance-profile/machine",
+    existingVolume: null,
+    qualifiedConstraints: { os: "linux", architecture: "x86_64", vcpus: 2, memoryMiB: 8192, workspaceGiB: 56, attachedVolume: false, gpu: false },
+  },
+  runState: {
+    version: 1, configurationDigest: digest, clientToken: digest, instanceId: "", rootVolumeId: "", attachedVolumeId: null,
+    attachedVolumeOwnership: "none", carriage, launchAssociationDigest: digest, lastProviderState: "pending",
+    pauseWitnessedAt: null, commandSequence: 0, supervisorCommandSequence: 0,
+  },
+  environmentStatus: { deliveryClaimed: null, entryStarted: null, entryExited: null, commandAcknowledgements: [] },
+  runners: { linuxAmd64: { path: "/runners/amd64", sha256: digest }, linuxArm64: { path: "/runners/arm64", sha256: digest }, maximumOutputBytes: 65536 },
+}) as any;
+
+export const keyedVolume = {
+  mode: "persistent-keyed", deviceName: "/dev/sdf", keyInputPointer: "/machine", deleteOnRetire: false,
+  volumeType: "gp3", sizeGiB: 64, iops: null, throughputMiBps: null, encrypted: true, kmsKeyId: null,
+};
+
+type Tag = { Key: string; Value: string };
+export type WorldVolume = {
+  VolumeId: string;
+  State: string;
+  AvailabilityZone: string;
+  Tags: Tag[];
+  Attachments: Array<{ InstanceId: string }>;
+};
+
+export const keyDigestOf = (key: string) => sha256(`sdlc-persistent-volume-v1\0${key}`);
+export const legacyTags = (key: string, configurationDigest = digest): Tag[] => [
+  { Key: "sdlc:persistent-key", Value: keyDigestOf(key) },
+  { Key: "sdlc:relationship-digest", Value: configurationDigest },
+];
+export const reservedTags = (key: string, reservation: string): Tag[] => [
+  { Key: "sdlc:persistent-key", Value: keyDigestOf(key) },
+  { Key: "sdlc:persistent-reservation", Value: reservation },
+];
+
+const providerError = (name: string) => Object.assign(new Error(name), { name, $metadata: { httpStatusCode: 400 } });
+
+export function keyedWorld(options: { pageSize?: number; fault?: (command: string, input: any) => string | null } = {}) {
+  const volumes = new Map<string, WorldVolume>();
+  const tokens = new Map<string, string>();
+  const instances = new Map<string, any>();
+  const store = bucket();
+  const runner = new TextEncoder().encode("runner");
+  let clock = Date.parse("2026-12-20T00:00:00Z");
+  let created = 0;
+
+  const addVolume = (volume: Partial<WorldVolume> & { Tags: Tag[] }): WorldVolume => {
+    const VolumeId = volume.VolumeId ?? `vol-${++created}`;
+    const added = { State: "available", AvailabilityZone: "test-region-1a", Attachments: [], ...volume, VolumeId };
+    volumes.set(VolumeId, added);
+    return added;
+  };
+  const described = (input: any) => {
+    if (input.VolumeIds)
+      return { Volumes: input.VolumeIds.map((id: string) => {
+        const volume = volumes.get(id);
+        if (!volume) throw providerError("InvalidVolume.NotFound");
+        return { ...volume };
+      }) };
+    const matching = [...volumes.values()].filter((volume) => (input.Filters ?? []).every((filter: any) =>
+      volume.Tags.some((tag) => `tag:${tag.Key}` === filter.Name && filter.Values.includes(tag.Value))));
+    const start = Number(input.NextToken ?? 0);
+    const end = start + (options.pageSize ?? 1000);
+    return { Volumes: matching.slice(start, end).map((volume) => ({ ...volume })), ...(end < matching.length ? { NextToken: String(end) } : {}) };
+  };
+  const answer = (name: string, input: any): any => {
+    if (name === "DescribeVolumesCommand") return described(input);
+    if (name === "CreateVolumeCommand") {
+      const known = tokens.get(input.ClientToken);
+      if (known) return { ...(volumes.get(known) ?? { VolumeId: known, State: "creating" }) };
+      const volume = addVolume({ AvailabilityZone: input.AvailabilityZone, Tags: input.TagSpecifications[0].Tags });
+      tokens.set(input.ClientToken, volume.VolumeId);
+      return { ...volume, State: "creating" };
+    }
+    if (name === "DeleteVolumeCommand") {
+      const volume = volumes.get(input.VolumeId);
+      if (!volume) throw providerError("InvalidVolume.NotFound");
+      if (volume.Attachments.length > 0) throw providerError("VolumeInUse");
+      volumes.delete(input.VolumeId);
+      return {};
+    }
+    if (name === "AttachVolumeCommand") {
+      const volume = volumes.get(input.VolumeId)!;
+      if (volume.State !== "available") throw providerError("IncorrectState");
+      volume.State = "in-use";
+      volume.Attachments.push({ InstanceId: input.InstanceId });
+      instances.get(input.InstanceId).BlockDeviceMappings.push({ DeviceName: input.Device, Ebs: { VolumeId: input.VolumeId } });
+      return {};
+    }
+    if (name === "RunInstancesCommand") {
+      const InstanceId = `i-${input.ClientToken}`;
+      if (!instances.has(InstanceId))
+        instances.set(InstanceId, {
+          InstanceId, ImageId: input.ImageId, InstanceType: input.InstanceType, SubnetId: input.NetworkInterfaces[0].SubnetId,
+          IamInstanceProfile: input.IamInstanceProfile, HibernationOptions: { Configured: true }, State: { Name: "running" },
+          Tags: input.TagSpecifications[0].Tags,
+          BlockDeviceMappings: [{ DeviceName: input.BlockDeviceMappings[0].DeviceName, Ebs: { VolumeId: `root-${InstanceId}` } }],
+        });
+      return { Instances: [instances.get(InstanceId)] };
+    }
+    if (name === "DescribeInstancesCommand")
+      return { Reservations: [{ Instances: input.InstanceIds.map((id: string) => instances.get(id)) }] };
+    throw new Error("unexpected ec2 " + name);
+  };
+  const dependencies = {
+    ec2: { send: async (command: any) => {
+      const fault = options.fault?.(command.constructor.name, command.input);
+      if (fault) throw providerError(fault);
+      return structuredClone(answer(command.constructor.name, command.input));
+    } },
+    iam: { send: async () => { throw new Error("unexpected iam"); } },
+    s3: store.s3,
+    now: () => new Date(clock),
+    sleep: async (milliseconds: number) => { clock += milliseconds; },
+    fetchContent: async () => runner,
+  } as any;
+  const context = (allocationState: any, actIdentity: string, launchingRun = "run-1", key = "machine-1") => {
+    const base = launchContext({ cognitionFacet: null, machineSession: null });
+    return {
+      ...base,
+      actIdentity,
+      runId: launchingRun,
+      inputDocument: { machine: key },
+      definition: { ...base.definition, program: { flakeNix: "flake", flakeLock: "lock", entryFiles: [] } },
+      configuration: {
+        ...base.configuration,
+        client: { endpoint: { mode: "aws-standard" }, s3AddressingStyle: "virtual-hosted", connectionTimeoutMilliseconds: 1000, requestTimeoutMilliseconds: 1000, maximumAttempts: 1 },
+        statusCarriage: { ...base.configuration.statusCarriage, retention: "retain" },
+        attachedVolume: keyedVolume,
+      },
+      allocationState,
+      runState: null,
+      runners: { ...base.runners, linuxAmd64: { path: "/runners/amd64", sha256: sha256(Buffer.from(runner)) } },
+    } as any;
+  };
+  const launchOnce = async (allocationState: any, actIdentity: string, launchingRun?: string, key?: string) => {
+    const { createLaunch } = await loadLaunch();
+    return createLaunch(dependencies)(context(allocationState, actIdentity, launchingRun, key));
+  };
+  const conduct = async (allocationState: any, launchingRun = "run-1", key = "machine-1") => {
+    const recorded: any[] = [];
+    let state = allocationState;
+    const maximumActs = 8;
+    for (let act = 1; act <= maximumActs; act += 1) {
+      const account = await launchOnce(state, `${launchingRun}-act-${act}`, launchingRun, key);
+      state = account.allocationState;
+      recorded.push(structuredClone(state!.existingVolume));
+      if (account.runState !== null || account.outcome.kind !== "witnessed") return { account, recorded, state };
+    }
+    throw new Error("launch never settled");
+  };
+  return { volumes, dependencies, addVolume, context, launchOnce, conduct };
+}
+
+export const allocationWith = (existingVolume: unknown, attachedVolume = true) => {
+  const { allocationState } = launchContext({ cognitionFacet: null, machineSession: null });
+  return { ...allocationState, existingVolume, qualifiedConstraints: { ...allocationState.qualifiedConstraints, attachedVolume } };
+};
