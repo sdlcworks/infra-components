@@ -12,7 +12,12 @@ definition: >
   the environment is granted only by exchanging such an admission at this
   node's own door for a session credential this node issues and verifies
   itself; no platform credential is verified or accepted here, and no
-  dial that has not completed that exchange reaches more than the door.
+  dial that has not completed that exchange reaches more than the door,
+  save preview delivery, which reaches exactly the addressed development
+  server and nothing of the environment's own — previews are by declared
+  rule public, so their traffic carries no admission and is answered
+  without one, while the door, the workbench and every session remain
+  behind the exchange.
   It mints the run's one attach coordinate — the edge's public origin
   joined with its run's name — and registers, at every boot and resume,
   the serving coordinate at which it currently answers the
@@ -81,6 +86,15 @@ inputs:
       as the machine only by what the machine's own establishment gave
       it, and mints the attach coordinate only from what it is handed
       plus what it is.
+  - name: preview-delivery
+    description: >
+      Port-addressed preview traffic the edge forwards for this run's
+      preview name, carrying no admission and no session. Flows inward
+      because the person's development servers live here and the
+      platform rules previews public: this node answers it from the
+      addressed development server alone — no such dial reaches the
+      door, its pairing truth or its sessions, and an unanswering port
+      is answered as absence, never as entry.
 outputs:
   - name: seat-orientation
     boundary: environment/seated-agent
