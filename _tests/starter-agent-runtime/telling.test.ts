@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { resolveCapacity } from "../../organization-integrations/starter-agent-runtime/catalogue";
-import { addressedAbove, composeTurn } from "../../organization-integrations/starter-agent-runtime/conductor/context";
+import { addressedAbove, answeredFrontier, composeTurn, replyMessageId } from "../../organization-integrations/starter-agent-runtime/conductor/context";
 import { judgeEvent, judgeParticipation, typeKey } from "../../organization-integrations/starter-agent-runtime/conductor/telling";
 import { EventRecord, MessageView, ThreadProjection } from "../../organization-integrations/starter-agent-runtime/conductor/wire";
 import { AGENT_ID, agentEvent, appendMessage, consoleMessage, HELD_IDENTITY_ID, envelopeFor, messageEvent, newWorld, PROJECT_ID, startFakePlatform } from "./fake-platform";
@@ -98,9 +98,21 @@ describe("telling judgment and context", () => {
     expect(addressedAbove(asked, HELD_IDENTITY_ID, 4)).toBe(true);
     expect(composeTurn("charter", asked, HELD_IDENTITY_ID, capacity, 4)!.messages).toEqual([
       { role: "user", text: "ping" },
-      { role: "assistant", text: "pong" },
+      { role: "assistant", text: "pong\n\necho" },
       { role: "user", text: "again" },
     ]);
+  });
+
+  test("any agent's reply answers what it read, and names how far it read", () => {
+    const naming = (position: number, frontier: number) => {
+      const reply = consoleMessage("t1", position, "old-agent", "answer", "assistant");
+      return { ...reply, content: { ...(reply.content as object), local_message_id: replyMessageId("a0", "t1", frontier) } };
+    };
+    const asked = [consoleMessage("t1", 1, "person-1", "first"), consoleMessage("t1", 2, "person-1", "second")];
+    expect(answeredFrontier(views(asked))).toBe(0);
+    expect(answeredFrontier(views([...asked, naming(3, 1)]))).toBe(1);
+    expect(answeredFrontier(views([...asked, naming(3, 2)]))).toBe(2);
+    expect(answeredFrontier(views([...asked, consoleMessage("t1", 3, "old-agent", "unnamed", "assistant")]))).toBe(3);
   });
 
   test("a message that arrived while answering is the turn's last word", () => {

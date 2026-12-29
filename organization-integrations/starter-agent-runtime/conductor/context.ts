@@ -4,10 +4,12 @@ import type { MessageView } from "./wire.ts";
 
 export const CONSOLE_MESSAGE_STRUCTURE = "application/vnd.sdlc.console.conversation-message+json";
 const TURN_SEPARATOR = "\n\n";
+const REPLY_ID_PREFIX = "starter";
 
 const ConsoleContent = z.object({
   role: z.enum(["operator", "assistant"]),
   text: z.string(),
+  local_message_id: z.string().optional(),
 }).passthrough();
 
 type TurnMessage = { role: "user" | "assistant"; text: string };
@@ -24,11 +26,24 @@ function turnMessage(message: MessageView, heldIdentityId: string): TurnMessage 
   if (message.content_structure !== CONSOLE_MESSAGE_STRUCTURE) return null;
   const content = ConsoleContent.safeParse(message.content);
   if (!content.success) return null;
-  const own = message.author_agent_id === heldIdentityId;
-  if (own && content.data.role === "assistant") return { role: "assistant", text: content.data.text };
-  if (!own && content.data.role === "operator") return { role: "user", text: content.data.text };
-  return null;
+  if (content.data.role === "assistant") return { role: "assistant", text: content.data.text };
+  return message.author_agent_id === heldIdentityId ? null : { role: "user", text: content.data.text };
 }
+
+export const replyMessageId = (agentId: string, threadId: string, includedFrontier: number) =>
+  `${REPLY_ID_PREFIX}-${agentId}-${threadId}-${includedFrontier}`;
+
+function answeredBy(message: MessageView): number {
+  if (message.content_structure !== CONSOLE_MESSAGE_STRUCTURE) return 0;
+  const content = ConsoleContent.safeParse(message.content);
+  if (!content.success || content.data.role !== "assistant") return 0;
+  const id = content.data.local_message_id ?? "";
+  const named = id.startsWith(`${REPLY_ID_PREFIX}-`) ? id.split(`-${message.thread_id}-`)[1] : undefined;
+  return named !== undefined && /^\d+$/.test(named) ? Math.min(Number(named), message.position) : message.position;
+}
+
+export const answeredFrontier = (messages: MessageView[]): number =>
+  messages.reduce((answered, message) => Math.max(answered, answeredBy(message)), 0);
 
 export function addressedAbove(messages: MessageView[], heldIdentityId: string, frontier: number): boolean {
   return messages.some((message) =>

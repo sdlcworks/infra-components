@@ -80,6 +80,25 @@ describe("at-claim participation sweep", () => {
     expect(attests(fake.requests, "faulted").length).toBe(0);
   });
 
+  test("a newly bound agent leaves its predecessor's answered question alone, and answers the next one with it in view", async () => {
+    const world = sweepingWorld();
+    seedPreAdmission(world, "t1", "what can you do?");
+    world.threads.get("t1")!.messages.push(consoleMessage("t1", 2, "old-agent", "I read and change things.", "assistant"));
+    const fake = startFakePlatform(world);
+    cleanups.push(fake.stop);
+    const running = await runConductor(fake.address, world, await interiorFile());
+    cleanups.push(running.stop);
+    await until(() => running.store.read().agents[AGENT_ID]?.cursor === world.ledger.at(-1)!.cursor);
+    expect(of(fake.requests, "conversation.read").length).toBe(1);
+    expect(running.harness.tellings).toEqual([]);
+    expect(of(fake.requests, "conversation.append")).toEqual([]);
+
+    appendMessage(world, "t1", consoleMessage("t1", 0, "person-1", "then do it"));
+    await until(() => running.store.read().agents[AGENT_ID]?.cursor === world.ledger.at(-1)!.cursor);
+    expect(of(fake.requests, "conversation.append").map(appendKey)).toEqual(["starter-agent-runtime:a1:t1:3"]);
+    expect(running.harness.tellings[0]!.telling.text).toContain("I read and change things.");
+  });
+
   test("threads where the agent is not a participant are not answered", async () => {
     const world = sweepingWorld();
     addThread(world, "t2", ["person-1"]);

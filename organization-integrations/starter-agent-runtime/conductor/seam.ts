@@ -14,6 +14,7 @@ import {
 } from "./wire.ts";
 
 export { IDENTITY_EXPIRED };
+export const INVALID_GRANT = "invalid_grant";
 export const ACT_NOT_GRANTED = "act-not-granted";
 export const ACT_SURFACE_LACKS_ATTENTION = "act-surface-lacks-attention";
 export const EMBODIMENT_CREDENTIAL_ABSENT = "embodiment-credential-absent";

@@ -69,7 +69,7 @@ describe("reply and directives", () => {
     expect(of(fake.requests, "conversation.append").length).toBe(0);
   });
 
-  test("replayed telling re-appends idempotently", async () => {
+  test("a replayed telling finds its reply in the thread and is not told again", async () => {
     const world = newWorld();
     const fake = startFakePlatform(world);
     cleanups.push(fake.stop);
@@ -91,10 +91,9 @@ describe("reply and directives", () => {
     await first.stop();
     const second = await runConductor(fake.address, world, file);
     cleanups.push(second.stop);
-    await until(() => of(fake.requests, "conversation.append").length === 2);
-    const [original, replay] = of(fake.requests, "conversation.append").map(appendBody);
-    expect(replay!.append_key).toBe(original!.append_key);
-    expect(replay!.append_meaning_identity).toBe(original!.append_meaning_identity);
+    await until(() => second.store.read().agents[AGENT_ID]?.cursor === world.ledger.at(-1)!.cursor);
+    expect(second.harness.tellings).toEqual([]);
+    expect(of(fake.requests, "conversation.append").length).toBe(1);
     expect(world.threads.get("t1")!.messages.filter((message) => message.author_agent_id === HELD_IDENTITY_ID).length).toBe(1);
   });
 
@@ -134,6 +133,34 @@ describe("reply and directives", () => {
     const count = fake.requests.length;
     await Bun.sleep(1500);
     expect(fake.requests.slice(count).filter((request) => request.intent !== "agent.conduction.pending")).toEqual([]);
+  });
+
+  test("authority that dies under a live delivery ends the agent by name, and nothing more is done for it", async () => {
+    const { world, fake, running } = await started((world) => {
+      world.envelopes.set(AGENT_ID, envelopeFor(world.embodimentRefresh, { attest_bound_seconds: 3 }));
+    }, { pacing: { deliveryBackoffInitialMs: 20 } });
+    world.refusals["notification.deliver"] = [{ status: 401, kind: "identity_grant_ended" }];
+    world.streamError = { kind: "transport-fault", message: "severed" };
+    await until(() => running.store.read().agents[AGENT_ID] === undefined);
+    const line = (text: string) => running.logs.filter((entry) => entry.endsWith(`agent ${AGENT_ID} ${text}`)).length;
+    expect(line("delivery refused: transport-fault")).toBe(1);
+    expect(line("ended: identity_grant_ended")).toBe(1);
+    expect(running.harness.retired).toEqual([AGENT_ID]);
+    const count = fake.requests.length;
+    await Bun.sleep(1500);
+    expect(fake.requests.slice(count).filter((request) => request.intent !== "agent.conduction.pending")).toEqual([]);
+  });
+
+  test("a renewal the platform refuses as dead ends the agent by name", async () => {
+    const { world, fake, running } = await started((world) => {
+      world.tokenTtlSeconds = 61;
+    }, { pacing: { deliveryBackoffInitialMs: 1_200 } });
+    for (const [token, entry] of world.tokens) if (entry.chain === "embodiment") world.tokens.delete(token);
+    world.streamError = { kind: "transport-fault", message: "severed" };
+    await until(() => running.store.read().agents[AGENT_ID] === undefined);
+    expect(running.logs.filter((entry) => entry.endsWith(`agent ${AGENT_ID} ended: embodiment-refused:invalid_grant`)).length).toBe(1);
+    expect((attests(fake.requests, "faulted")[0]!.body as Record<string, unknown>).fact).toBe("embodiment-refused:invalid_grant");
+    expect(running.harness.retired).toEqual([AGENT_ID]);
   });
 
   test("custody-withdrawn is passed and the next telling is spoken under a fresh disclosure", async () => {

@@ -4,7 +4,15 @@ import { resolveCapacity, type StarterCapacity } from "../catalogue.ts";
 import type { EmbodimentHarness, Material, ThreadCharge } from "../harness/face.ts";
 import { ALLOCATED, allocationAttestation, clampCapacity, judgeAllocation, type AllocationVerdict } from "./allocation.ts";
 import type { Charge } from "./charge.ts";
-import { addressedAbove, composeTurn, CONSOLE_MESSAGE_STRUCTURE, occasionAbove, type ReasoningTurn } from "./context.ts";
+import {
+  addressedAbove,
+  answeredFrontier,
+  composeTurn,
+  CONSOLE_MESSAGE_STRUCTURE,
+  occasionAbove,
+  replyMessageId,
+  type ReasoningTurn,
+} from "./context.ts";
 import type { AgentInterior, InteriorStore } from "./interior.ts";
 import { PACING, type Pacing } from "./pacing.ts";
 import { actHeadline, Presence } from "./presence.ts";
@@ -16,6 +24,7 @@ import {
   EmbodimentRefused,
   heartbeatSeconds,
   IDENTITY_EXPIRED,
+  INVALID_GRANT,
   performAttentionDuty,
   Standing,
   StandingRefused,
@@ -53,8 +62,8 @@ const LEASE_WITHDRAWN = "agent_lease_withdrawn";
 const CURSOR_INVALID = "notification_cursor_invalid";
 const NOTICE_MODEL = "notice";
 const APPEND_KEY_PREFIX = "starter-agent-runtime";
-const LOCAL_MESSAGE_PREFIX = "starter";
 const CONCLUSION_DEMANDED = "conclusion-demanded";
+const REVOKED = "revoked";
 const HISTORY_PAGE_LIMIT = 200;
 const THREAD_LIST_PAGE_SIZE = 100;
 const MS_PER_SECOND = 1000;
@@ -84,7 +93,7 @@ export function replyContent(
 ): ThreadMessageContent {
   return {
     schema: CONSOLE_MESSAGE_STRUCTURE,
-    local_message_id: `${LOCAL_MESSAGE_PREFIX}-${agentId}-${threadId}-${includedFrontier}`,
+    local_message_id: replyMessageId(agentId, threadId, includedFrontier),
     role: "assistant",
     text,
     model,
@@ -145,6 +154,7 @@ class AgentRun {
   private heartbeat: ReturnType<typeof setInterval> | undefined;
   private stopped = false;
   private retired = false;
+  private ended = false;
   private passedCursor: string | undefined;
   private cursorPersistedAt = 0;
   private readonly elsewhere = new Map<string, number>();
@@ -176,12 +186,20 @@ class AgentRun {
       await this.embody();
       while (!this.stop.signal.aborted && !this.stopped) await this.deliverOnce();
     } catch (error) {
-      if (!(error instanceof AgentStopped)) this.deps.log(`agent ${this.agentId} halted: ${String(error)}`);
+      if (error instanceof EmbodimentRefused && error.kind === INVALID_GRANT) {
+        await this.fault(`embodiment-refused:${error.kind}`).catch((failure) => this.halted(failure));
+      } else {
+        this.halted(error);
+      }
     } finally {
       this.stopped = true;
       if (this.heartbeat !== undefined) clearInterval(this.heartbeat);
       this.presence?.close();
     }
+  }
+
+  private halted(error: unknown): void {
+    if (!(error instanceof AgentStopped)) this.deps.log(`agent ${this.agentId} halted: ${String(error)}`);
   }
 
   private async embody(): Promise<void> {
@@ -191,7 +209,7 @@ class AgentRun {
       if (!isStopKind(redeemed.refusal.kind)) {
         await this.standing.attest(this.agentId, "faulted", { fact: `embodiment-refused:${redeemed.refusal.kind}` });
       }
-      return this.finish();
+      return this.finish(redeemed.refusal.kind);
     }
     this.embodiment = redeemed.value;
     this.presence = this.carriedPresence();
@@ -306,14 +324,15 @@ class AgentRun {
     const answer = await this.standing.attest(this.agentId, "heartbeat", Object.keys(extra).length > 0 ? extra : undefined);
     if (!answer.ok) {
       if (allocation !== undefined && this.allocationPending === undefined) this.allocationPending = allocation;
-      if (isStopKind(answer.refusal.kind)) await this.finish().catch(() => undefined);
+      if (isStopKind(answer.refusal.kind)) await this.finish(answer.refusal.kind).catch(() => undefined);
+      else this.deps.log(`agent ${this.agentId} heartbeat refused: ${answer.refusal.kind}`);
     }
   }
 
   private async allocate(): Promise<AllocationVerdict | undefined> {
     const read = await this.standing.scopeProvisions();
     if (!read.ok) {
-      if (isStopKind(read.refusal.kind)) return this.finish();
+      if (isStopKind(read.refusal.kind)) return this.finish(read.refusal.kind);
       this.deps.log(`agent ${this.agentId} scope provision read refused: ${read.refusal.kind}`);
       return this.allocation;
     }
@@ -331,7 +350,9 @@ class AgentRun {
     return verdict;
   }
 
-  private async finish(): Promise<never> {
+  private async finish(reason: string): Promise<never> {
+    if (!this.ended) this.deps.log(`agent ${this.agentId} ended: ${reason}`);
+    this.ended = true;
     this.stopped = true;
     if (this.heartbeat !== undefined) clearInterval(this.heartbeat);
     this.stop.abort();
@@ -348,11 +369,11 @@ class AgentRun {
     if (this.heartbeat !== undefined) clearInterval(this.heartbeat);
     await this.retire();
     await this.standing.attest(this.agentId, "faulted", { fact });
-    return this.finish();
+    return this.finish(fact);
   }
 
   private async refused(refusal: Refusal): Promise<never> {
-    if (isStopKind(refusal.kind)) return this.finish();
+    if (isStopKind(refusal.kind)) return this.finish(refusal.kind);
     throw new Error(`refused:${refusal.kind}:${refusal.message}`);
   }
 
@@ -362,10 +383,10 @@ class AgentRun {
     try {
       answer = await this.embodiment.act<T>(intent, input, schema);
     } catch (error) {
-      if (error instanceof EmbodimentRefused && isStopKind(error.kind)) return this.finish();
+      if (error instanceof EmbodimentRefused && isStopKind(error.kind)) return this.finish(error.kind);
       throw error;
     }
-    if (!answer.ok && isStopKind(answer.refusal.kind)) return this.finish();
+    if (!answer.ok && isStopKind(answer.refusal.kind)) return this.finish(answer.refusal.kind);
     return answer;
   }
 
@@ -390,11 +411,11 @@ class AgentRun {
     try {
       answer = await this.embodiment.perform(act, input);
     } catch (error) {
-      if (error instanceof EmbodimentRefused && isStopKind(error.kind)) return this.finish();
+      if (error instanceof EmbodimentRefused && isStopKind(error.kind)) return this.finish(error.kind);
       throw error;
     }
     if (answer.ok) return answer.value;
-    if (isStopKind(answer.refusal.kind)) return this.finish();
+    if (isStopKind(answer.refusal.kind)) return this.finish(answer.refusal.kind);
     if (answer.refusal.kind !== ACT_NOT_GRANTED) this.deps.log(`agent ${this.agentId} act ${act} refused: ${answer.refusal.kind}`);
     return refusedAct(answer.refusal.kind, answer.refusal.message);
   }
@@ -409,7 +430,7 @@ class AgentRun {
       try {
         bearer = await this.embodiment.bearer();
       } catch (error) {
-        if (error instanceof EmbodimentRefused && isStopKind(error.kind)) return this.finish();
+        if (error instanceof EmbodimentRefused && isStopKind(error.kind)) return this.finish(error.kind);
         throw error;
       }
       const input = { ...(cursor !== undefined ? { cursor } : {}), within: { seconds: DELIVERY_WINDOW_SECONDS } };
@@ -423,7 +444,7 @@ class AgentRun {
           if (this.stopped || this.stop.signal.aborted) return;
         } else if (frame.type === "refused") {
           const { kind } = frame.refusal;
-          if (isStopKind(kind)) return this.finish();
+          if (isStopKind(kind)) return this.finish(kind);
           if (kind === CURSOR_INVALID) {
             this.passedCursor = undefined;
             await this.deps.store.update((draft) => {
@@ -484,9 +505,9 @@ class AgentRun {
         if (this.heartbeat !== undefined) clearInterval(this.heartbeat);
         await this.retire();
         await this.standing.attest(this.agentId, "concluded", { outcome: { reason: CONCLUSION_DEMANDED } });
-        return this.finish();
+        return this.finish(CONCLUSION_DEMANDED);
       }
-      if (judgment.directive === "revoked") return this.finish();
+      if (judgment.directive === REVOKED) return this.finish(REVOKED);
       return this.persistCursor(delivered.cursor);
     }
     if (judgment.kind === "ignore") return this.persistCursor(delivered.cursor);
@@ -562,7 +583,7 @@ class AgentRun {
     this.elsewhere.delete(threadId);
     const read = truth.messages.reduce((max, message) => Math.max(max, message.position), 0);
     if (read > 0) this.presence?.acknowledge(threadId, read);
-    const answered = this.agent.frontier[threadId] ?? 0;
+    const answered = answeredFrontier(truth.messages);
     if (!addressedAbove(truth.messages, heldIdentityId, answered)) return null;
     const resolved = resolveCapacity(this.envelope.configuration);
     if (!resolved.ok) return this.fault(resolved.fact);
@@ -585,7 +606,7 @@ class AgentRun {
   private async disclose(): Promise<Material | { refusal: Refusal }> {
     const disclosed = await this.standing.disclose(this.agentId);
     if (!disclosed.ok) {
-      if (isStopKind(disclosed.refusal.kind)) return this.finish();
+      if (isStopKind(disclosed.refusal.kind)) return this.finish(disclosed.refusal.kind);
       return { refusal: disclosed.refusal };
     }
     const { disclosure } = disclosed.value;
