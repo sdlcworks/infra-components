@@ -21,6 +21,7 @@ import {
   StandingRefused,
 } from "./seam.ts";
 import { judgeEvent, judgeParticipation } from "./telling.ts";
+import { tellingText } from "./telling-text.ts";
 import {
   AppendAnswer,
   HistoryAnswer,
@@ -604,7 +605,7 @@ class AgentRun {
     const unavailable = { text: COGNITION_UNAVAILABLE_NOTICE, model: NOTICE_MODEL };
     const telling = {
       key: replyIdentity(this.agentId, threadId, frontier).append_key,
-      text: turn.messages.map(({ role, text }) => JSON.stringify({ from: role === "user" ? "member" : "you", text })).join("\n"),
+      ...tellingText(turn),
     };
     let retold = false;
     while (true) {
