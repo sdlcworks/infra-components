@@ -48,7 +48,14 @@ definition: >
   standing. At claim it redeems the embodiment credential and, under
   that credential and never automatically, declares and attaches the
   agent's attention: accepted conversation messages at the agent's
-  scope grain and the agent's own lifecycle occurrences; and it charges
+  scope grain, the agent's own lifecycle occurrences, and the agent's
+  own seating into a conversation — because a conversation it does not
+  stand in is held unanswered, and hearing its own seating is what
+  releases that hold and re-judges the conversation from conversation
+  truth at once, where anything less would leave the expression that
+  occasioned the seating waiting on a later re-reading; being told is
+  the agent's only wakefulness, of its standing as of its tellings; and
+  it charges
   the harness with the agent's one thread, configured with the bound
   model election and seeded with the leased cognition. It holds the
   delivery cursor and a per-conversation answered frontier as its only
