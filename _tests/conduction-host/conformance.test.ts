@@ -114,6 +114,15 @@ describe.skipIf(HARNESS_DIR === undefined)("the pinned harness under the sealed 
     await rm(root, { recursive: true, force: true });
   });
 
+  test("the harness accepts the policy it is held under", () => {
+    const checked = Bun.spawnSync(
+      [`${HARNESS_DIR}/t3/t3`, "policy", "check", path.join(import.meta.dir, "../../apps/conduction-host/policy.json")],
+      { env: { HOME: root, T3CODE_HOME: path.join(root, "policy-check"), PATH: SYSTEM_PATH } },
+    );
+    expect(checked.stdout.toString()).toContain("Managed by Conduction host");
+    expect(checked.exitCode).toBe(0);
+  });
+
   test("two agents told at once are each heard only under their own lease", async () => {
     await charge("first");
     await charge("second");
