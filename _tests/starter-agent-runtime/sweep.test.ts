@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import type { Cognition } from "../../organization-integrations/starter-agent-runtime/conductor/cognition";
+import { FakeHarness } from "./fake-harness";
 import {
   AGENT_ID,
   ALL_ACTS,
@@ -205,15 +205,11 @@ describe("at-claim participation sweep", () => {
     seedPreAdmission(world, "t1", "hello");
     const fake = startFakePlatform(world);
     cleanups.push(fake.stop);
-    let thought = 0;
-    const cognition: Cognition = {
-      think: async () => {
-        thought += 1;
-        if (thought === 1) appendMessage(world, "t1", consoleMessage("t1", 0, "person-1", "follow-up"));
-        return { outcome: "answered", text: "ok", model: "stub" };
-      },
-    };
-    const running = await runConductor(fake.address, world, await interiorFile(), { cognition: () => cognition });
+    const harness = new FakeHarness(() => {
+      if (harness.tellings.length === 1) appendMessage(world, "t1", consoleMessage("t1", 0, "person-1", "follow-up"));
+      return { outcome: "answered", text: "ok", model: "stub" };
+    });
+    const running = await runConductor(fake.address, world, await interiorFile(), { harness });
     cleanups.push(running.stop);
     await until(() => of(fake.requests, "conversation.append").length === 2);
     await until(() => running.store.read().agents[AGENT_ID]?.cursor === world.ledger.at(-1)!.cursor);

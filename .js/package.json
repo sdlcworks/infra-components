@@ -14,7 +14,6 @@
     "typescript": "^5.9.3"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "1.20.0",
     "@pulumi/aws": "^7.14.0",
     "@pulumi/awsx": "^3.1.0",
     "@pulumi/cloudflare": "6.19.0",

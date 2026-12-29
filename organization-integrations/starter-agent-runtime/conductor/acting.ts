@@ -1,10 +1,16 @@
-import type { ModelTool } from "./cognition.ts";
 import { actToolName } from "./platform.ts";
 import type { AvailableAct } from "./wire.ts";
 
 const TOOL_NAME = /^[a-zA-Z0-9_-]{1,64}$/;
 const CONDUCTOR_ACTS = new Set(["notification.deliver"]);
 const OBJECT_TYPE = "object";
+
+type ModelTool = {
+  name: string;
+  description: string;
+  input_schema: Record<string, unknown>;
+  cache_control?: { type: "ephemeral" };
+};
 
 export type ActTools = { tools: ModelTool[]; acts: Map<string, string> };
 

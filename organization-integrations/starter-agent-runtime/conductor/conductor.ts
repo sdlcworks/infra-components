@@ -1,16 +1,14 @@
 import { createHash } from "node:crypto";
 import { resolveCapacity, type StarterCapacity } from "../catalogue.ts";
-import { actTools } from "./acting.ts";
+import type { EmbodimentHarness, Material, MountedSurface, ThreadCharge } from "../harness/face.ts";
 import { ALLOCATED, allocationAttestation, clampCapacity, judgeAllocation, type AllocationVerdict } from "./allocation.ts";
 import type { Charge } from "./charge.ts";
-import { cognitionFor, openConversation, type Acting, type Cognition, type CognitionAnswer, type Material } from "./cognition.ts";
 import { addressedAbove, composeTurn, CONSOLE_MESSAGE_STRUCTURE, occasionAbove, type ReasoningTurn } from "./context.ts";
 import type { AgentInterior, InteriorStore } from "./interior.ts";
-import { PACING, retryDelayMs, type Pacing } from "./pacing.ts";
-import { actHeadline, Presence } from "./presence.ts";
-import { TRANSPORT_FAULT, type ActOutcome, type Answer, type IntentName, type PlatformClient, type Refusal } from "./platform.ts";
+import { PACING, type Pacing } from "./pacing.ts";
+import { Presence } from "./presence.ts";
+import { TRANSPORT_FAULT, type Answer, type IntentName, type PlatformClient, type Refusal } from "./platform.ts";
 import {
-  ACT_NOT_GRANTED,
   ACT_SURFACE_LACKS_ATTENTION,
   Embodiment,
   EmbodimentRefused,
@@ -122,15 +120,12 @@ export function sweepOrder(rows: SweptRow[]): string[] {
   return [...rows].reverse().sort((a, b) => recencyOf(b) - recencyOf(a)).map((row) => row.thread_id);
 }
 
-export function chargedCognition(charge: Charge, opts?: { anthropicFetch?: typeof fetch }): (label: string) => Cognition | null {
-  return (label) => cognitionFor(label, { ...opts, ...(charge.openrouterWireModel ? { openrouterWireModel: charge.openrouterWireModel } : {}) });
-}
-
 type Deps = {
   charge: Charge;
   client: PlatformClient;
   store: InteriorStore;
-  cognition?: (label: string) => Cognition | null;
+  harness: EmbodimentHarness;
+  bridge: { mount(agentId: string): MountedSurface };
   log?: (line: string) => void;
   pacing?: Partial<Pacing>;
 };
@@ -139,13 +134,13 @@ type RunDeps = Required<Omit<Deps, "pacing">> & { pacing: Pacing };
 
 class AgentRun {
   private readonly stop = new AbortController();
-  private material: Material | undefined;
   private consumption: Consumption | undefined;
   private allocation: AllocationVerdict | undefined;
   private allocationPending: object | undefined;
   private embodiment!: Embodiment;
   private heartbeat: ReturnType<typeof setInterval> | undefined;
   private stopped = false;
+  private retired = false;
   private passedCursor: string | undefined;
   private cursorPersistedAt = 0;
   private readonly elsewhere = new Map<string, number>();
@@ -180,7 +175,6 @@ class AgentRun {
     } finally {
       this.stopped = true;
       if (this.heartbeat !== undefined) clearInterval(this.heartbeat);
-      this.material = undefined;
       this.presence?.close();
     }
   }
@@ -206,6 +200,7 @@ class AgentRun {
         draft.agents[this.agentId]!.attention_attached = true;
       });
     }
+    await this.deps.harness.charge(this.threadCharge());
     const verdict = await this.allocate();
     await this.beat();
     this.heartbeat = setInterval(() => {
@@ -217,6 +212,21 @@ class AgentRun {
       const took = Date.now() - began;
       if (took > SLOW_SWEEP_MS) this.deps.log(`agent ${this.agentId} sweep took ${took}ms over ${swept} threads`);
     }
+  }
+
+  private threadCharge(): ThreadCharge {
+    return {
+      agentId: this.agentId,
+      charter: this.envelope.definition.charter,
+      surface: this.deps.bridge.mount(this.agentId),
+    };
+  }
+
+  private async retire(): Promise<void> {
+    if (this.retired) return;
+    this.retired = true;
+    await this.deps.harness.retire(this.agentId)
+      .catch((error) => this.deps.log(`agent ${this.agentId} retirement: ${String(error)}`));
   }
 
   private carriedPresence(): Presence | undefined {
@@ -315,8 +325,8 @@ class AgentRun {
   private async finish(): Promise<never> {
     this.stopped = true;
     if (this.heartbeat !== undefined) clearInterval(this.heartbeat);
-    this.material = undefined;
     this.stop.abort();
+    await this.retire();
     await this.deps.store.update((draft) => {
       delete draft.agents[this.agentId];
     });
@@ -326,6 +336,7 @@ class AgentRun {
   private async fault(fact: string): Promise<never> {
     this.stopped = true;
     if (this.heartbeat !== undefined) clearInterval(this.heartbeat);
+    await this.retire();
     await this.standing.attest(this.agentId, "faulted", { fact });
     return this.finish();
   }
@@ -346,39 +357,6 @@ class AgentRun {
     }
     if (!answer.ok && isStopKind(answer.refusal.kind)) return this.finish();
     return answer;
-  }
-
-  private acting(threadId: string, anchor: number | undefined): Acting {
-    const available = this.envelope.available_acts ?? [];
-    const { tools, acts } = actTools(available);
-    return {
-      tools,
-      act: async (tool, input) => {
-        const actName = acts.get(tool);
-        const granted = actName === undefined ? undefined : available.find((act) => act.name === actName);
-        if (granted === undefined) return this.perform(actName ?? tool, input);
-        this.presence?.engage(threadId, "acting", { headline: actHeadline(granted), anchor });
-        try {
-          return await this.perform(granted.name, input);
-        } finally {
-          this.presence?.engage(threadId, "thinking", { anchor });
-        }
-      },
-    };
-  }
-
-  private async perform(act: string, input: unknown): Promise<ActOutcome> {
-    let answer: Answer<ActOutcome>;
-    try {
-      answer = await this.embodiment.perform(act, input);
-    } catch (error) {
-      if (error instanceof EmbodimentRefused && isStopKind(error.kind)) return this.finish();
-      throw error;
-    }
-    if (answer.ok) return answer.value;
-    if (isStopKind(answer.refusal.kind)) return this.finish();
-    if (answer.refusal.kind !== ACT_NOT_GRANTED) this.deps.log(`agent ${this.agentId} act ${act} refused: ${answer.refusal.kind}`);
-    return { text: JSON.stringify({ rejection_kind: answer.refusal.kind, message: answer.refusal.message }), refused: true };
   }
 
   private async deliverOnce(): Promise<void> {
@@ -402,7 +380,7 @@ class AgentRun {
         } else if (frame.type === "event") {
           backoff = deliveryBackoffInitialMs;
           await this.handle(frame.delivered);
-          if (this.stopped) return;
+          if (this.stopped || this.stop.signal.aborted) return;
         } else if (frame.type === "refused") {
           const { kind } = frame.refusal;
           if (isStopKind(kind)) return this.finish();
@@ -464,16 +442,17 @@ class AgentRun {
       if (judgment.directive === CONCLUSION_DEMANDED) {
         this.stopped = true;
         if (this.heartbeat !== undefined) clearInterval(this.heartbeat);
+        await this.retire();
         await this.standing.attest(this.agentId, "concluded", { outcome: { reason: CONCLUSION_DEMANDED } });
         return this.finish();
       }
       if (judgment.directive === "revoked") return this.finish();
-      this.material = undefined;
       return this.persistCursor(delivered.cursor);
     }
     if (judgment.kind === "ignore") return this.persistCursor(delivered.cursor);
     if ((this.elsewhere.get(judgment.threadId) ?? 0) > Date.now()) return this.passCursor(delivered.cursor);
     const answered = await this.reply(judgment.threadId);
+    if (answered === null && this.stop.signal.aborted) return;
     return this.persistCursor(delivered.cursor, answered === null ? undefined : { threadId: judgment.threadId, position: answered });
   }
 
@@ -554,8 +533,8 @@ class AgentRun {
     if (turn === null) return null;
     const anchor = occasionAbove(truth.messages, heldIdentityId, answered) ?? undefined;
     this.presence?.engage(threadId, "thinking", { anchor });
-    const answer = await this.think(turn, capacity, this.acting(threadId, anchor));
-    return { ...answer, frontier: turn.includedFrontier };
+    const answer = await this.converse(turn, capacity, threadId, turn.includedFrontier);
+    return answer === null ? null : { ...answer, frontier: turn.includedFrontier };
   }
 
   private async disclose(): Promise<Material | { refusal: Refusal }> {
@@ -572,64 +551,44 @@ class AgentRun {
     };
   }
 
-  private async think(turn: ReasoningTurn, capacity: StarterCapacity, acting: Acting): Promise<{ text: string; model: string }> {
-    const { pacing } = this.deps;
-    const began = Date.now();
-    const conversation = openConversation(turn);
-    const notice = { text: COGNITION_UNAVAILABLE_NOTICE, model: NOTICE_MODEL };
-    let redisclosed = false;
-    let failed = 0;
-    let deadline: AbortController | undefined;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const concluded = () => {
-      this.deps.log(`agent ${this.agentId} cognition concluded unavailable after ${failed} failed call(s) in ${Date.now() - began}ms`);
-      return notice;
+  private async converse(
+    turn: ReasoningTurn,
+    capacity: StarterCapacity,
+    threadId: string,
+    frontier: number,
+  ): Promise<{ text: string; model: string } | null> {
+    const unavailable = { text: COGNITION_UNAVAILABLE_NOTICE, model: NOTICE_MODEL };
+    const telling = {
+      key: replyIdentity(this.agentId, threadId, frontier).append_key,
+      text: turn.messages.map(({ role, text }) => JSON.stringify({ from: role === "user" ? "member" : "you", text })).join("\n"),
     };
-    try {
-      while (true) {
-        if (this.material === undefined) {
-          const disclosed = await this.disclose();
-          if ("refusal" in disclosed) {
-            return disclosed.refusal.kind === LEASE_WITHDRAWN ? { text: LEASE_WITHDRAWN_NOTICE, model: NOTICE_MODEL } : notice;
-          }
-          this.material = disclosed;
-        }
-        const material = this.material;
-        const face = this.deps.cognition(material.provider_label);
-        if (face === null) return this.fault(`cognition-provider-unsupported:${material.provider_label}`);
-        const answer: CognitionAnswer = await face.think(turn, capacity, material, acting, {
-          conversation,
-          ...(deadline ? { signal: deadline.signal } : {}),
-        });
-        if (answer.outcome === "answered") {
-          if (answer.consumption !== undefined) {
-            this.consumption = { provider_label: material.provider_label, model: answer.model, ...answer.consumption };
-          }
-          return { text: answer.text, model: answer.model };
-        }
-        if (answer.outcome === "refused-by-model") return { text: MODEL_REFUSAL_NOTICE, model: NOTICE_MODEL };
-        if (answer.outcome === "credential-refused") {
-          this.material = undefined;
-          if (redisclosed) return notice;
-          redisclosed = true;
-          continue;
-        }
-        failed += 1;
-        this.deps.log(`agent ${this.agentId} cognition unavailable (${failed}/${pacing.failedCallLimit}) at round ${conversation.rounds}: ${answer.detail.slice(0, DETAIL_LIMIT)}`);
-        const remaining = began + pacing.turnBudgetMs - Date.now();
-        if (failed >= pacing.failedCallLimit || remaining <= 0) return concluded();
-        if (this.stop.signal.aborted) return notice;
-        const delay = retryDelayMs(failed, pacing);
-        if (delay >= remaining) return concluded();
-        if (deadline === undefined) {
-          const controller = new AbortController();
-          deadline = controller;
-          timer = setTimeout(() => controller.abort(), remaining);
-        }
-        await sleep(delay, this.stop.signal);
+    let retold = false;
+    while (true) {
+      const material = await this.disclose();
+      if ("refusal" in material) {
+        return material.refusal.kind === LEASE_WITHDRAWN ? { text: LEASE_WITHDRAWN_NOTICE, model: NOTICE_MODEL } : unavailable;
       }
-    } finally {
-      clearTimeout(timer);
+      if (!this.deps.harness.supports(material.provider_label)) {
+        return this.fault(`cognition-provider-unsupported:${material.provider_label}`);
+      }
+      const expression = await this.deps.harness.converse(this.agentId, material, capacity, telling, this.stop.signal);
+      switch (expression.outcome) {
+        case "answered":
+          if (expression.consumption !== undefined) {
+            this.consumption = { provider_label: material.provider_label, model: expression.model, ...expression.consumption };
+          }
+          return { text: expression.text, model: expression.model };
+        case "refused-by-model":
+          return { text: MODEL_REFUSAL_NOTICE, model: NOTICE_MODEL };
+        case "unavailable":
+          this.deps.log(`agent ${this.agentId} cognition unavailable: ${expression.detail.slice(0, DETAIL_LIMIT)}`);
+          return unavailable;
+        case "stopped":
+          return null;
+        case "credential-refused":
+          if (retold) return unavailable;
+          retold = true;
+      }
     }
   }
 }
@@ -641,7 +600,6 @@ export class Conductor {
 
   constructor(deps: Deps) {
     this.deps = {
-      cognition: chargedCognition(deps.charge),
       log: (line) => console.error(`${new Date().toISOString()} ${line}`),
       ...deps,
       pacing: { ...PACING, ...deps.pacing },
