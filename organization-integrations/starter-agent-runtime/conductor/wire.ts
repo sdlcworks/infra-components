@@ -105,6 +105,12 @@ export const MessageAcceptedPayload = z.object({
 }).passthrough();
 export type MessageAcceptedPayload = z.infer<typeof MessageAcceptedPayload>;
 
+export const ParticipantEnrolledPayload = z.object({
+  project_id: z.string(),
+  thread_id: z.string(),
+  participant_id: z.string(),
+}).passthrough();
+
 export const MessageView = z.object({
   thread_id: z.string(),
   position: z.number(),

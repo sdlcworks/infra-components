@@ -61,6 +61,7 @@ export type ActAnswer =
 
 export type FakeWorld = {
   readsWithoutMessages?: boolean;
+  deliversFromPresent?: boolean;
   resource: string;
   tokens: Map<string, { sub: string; next: string; chain: "standing" | "embodiment" }>;
   accessChains: Map<string, "standing" | "embodiment">;
@@ -229,6 +230,25 @@ export function appendMessage(world: FakeWorld, threadId: string, message: Omit<
   thread.messages.push(stored);
   world.ledger.push(messageEvent(unique("c"), threadId, position, message.author_agent_id, new Date().toISOString(), thread.project_id));
   return stored;
+}
+
+export function seat(world: FakeWorld, threadId: string, participant: string): void {
+  const thread = world.threads.get(threadId)!;
+  thread.participant_agent_ids.push(participant);
+  world.ledger.push({
+    cursor: unique("c"),
+    event: {
+      EventID: unique("ev"),
+      EventTypeRef: { scope: { Kind: "platform", ID: "" }, Namespace: "conversation", Name: "participant-enrolled" },
+      Payload: { project_id: thread.project_id, thread_id: threadId, participant_id: participant },
+      Subjects: [
+        { role: "project", kind: "project", id: thread.project_id },
+        { role: "thread", kind: "conversation-thread", id: threadId },
+        { role: "participant", kind: "conversation-agent", id: participant },
+      ],
+      DispatchedAt: new Date().toISOString(),
+    },
+  });
 }
 
 export function startFakePlatform(world: FakeWorld): { address: string; requests: RecordedRequest[]; stop(): void } {
@@ -452,7 +472,7 @@ function subjectOf(access: string): string {
 }
 
 function deliver(world: FakeWorld, input: { cursor?: string; within?: { seconds: number } }, signal: AbortSignal): Response {
-  let start = 0;
+  let start = world.deliversFromPresent ? world.ledger.length : 0;
   if (input.cursor !== undefined) {
     const index = world.ledger.findIndex((entry) => entry.cursor === input.cursor);
     if (index < 0) return refuse({ status: 400, kind: "notification_cursor_invalid" });

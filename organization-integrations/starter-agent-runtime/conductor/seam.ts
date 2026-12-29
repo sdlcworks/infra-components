@@ -12,6 +12,7 @@ import {
   type ExecutionEnvelope,
   type PendingDemand,
 } from "./wire.ts";
+import { MESSAGE_ACCEPTED_TYPE, PARTICIPANT_ENROLLED_TYPE } from "./telling.ts";
 
 export { IDENTITY_EXPIRED };
 export const INVALID_GRANT = "invalid_grant";
@@ -19,7 +20,6 @@ export const ACT_NOT_GRANTED = "act-not-granted";
 export const ACT_SURFACE_LACKS_ATTENTION = "act-surface-lacks-attention";
 export const EMBODIMENT_CREDENTIAL_ABSENT = "embodiment-credential-absent";
 const RENEWAL_MARGIN_MS = 60_000;
-const MESSAGE_ACCEPTED = "conversation.message-accepted";
 const AGENT_OCCURRENCES = [
   "agent.admitted",
   "agent.claimed",
@@ -284,7 +284,8 @@ export const attentionFilterName = (agentId: string) => `starter-agent-${agentId
 export function attentionCriteria(envelope: ExecutionEnvelope) {
   return {
     clauses: [
-      { pattern: MESSAGE_ACCEPTED, subjects: [{ reference: "project" as const, in: [envelope.project_id] }] },
+      { pattern: MESSAGE_ACCEPTED_TYPE, subjects: [{ reference: "project" as const, in: [envelope.project_id] }] },
+      { pattern: PARTICIPANT_ENROLLED_TYPE, subjects: [{ reference: "participant" as const, attached_identity: true }] },
       ...AGENT_OCCURRENCES.map((pattern) => ({
         pattern,
         subjects: [{ reference: "agent" as const, in: [envelope.agent_id] }],

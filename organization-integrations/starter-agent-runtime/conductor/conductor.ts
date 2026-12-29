@@ -16,7 +16,7 @@ import {
 import type { AgentInterior, InteriorStore } from "./interior.ts";
 import { PACING, type Pacing } from "./pacing.ts";
 import { actHeadline, Presence } from "./presence.ts";
-import { TRANSPORT_FAULT, type ActOutcome, type Answer, type IntentName, type PlatformClient, type Refusal } from "./platform.ts";
+import { TRANSPORT_FAULT, type ActOutcome, type Answer, type DeliveryFrame, type IntentName, type PlatformClient, type Refusal } from "./platform.ts";
 import {
   ACT_NOT_GRANTED,
   ACT_SURFACE_LACKS_ATTENTION,
@@ -122,6 +122,13 @@ const sleep = (ms: number, signal?: AbortSignal) =>
 
 class AgentStopped extends Error {}
 
+async function* resumed(first: Promise<IteratorResult<DeliveryFrame>>, rest: AsyncGenerator<DeliveryFrame>): AsyncGenerator<DeliveryFrame> {
+  const opening = await first;
+  if (opening.done) return;
+  yield opening.value;
+  yield* rest;
+}
+
 type SweptRow = { thread_id: string; created_at?: string; last_activity_at?: string };
 
 const recencyOf = (row: SweptRow) => {
@@ -155,6 +162,7 @@ class AgentRun {
   private stopped = false;
   private retired = false;
   private ended = false;
+  private opened: AsyncGenerator<DeliveryFrame> | undefined;
   private passedCursor: string | undefined;
   private cursorPersistedAt = 0;
   private readonly elsewhere = new Map<string, number>();
@@ -193,6 +201,7 @@ class AgentRun {
       }
     } finally {
       this.stopped = true;
+      this.stop.abort();
       if (this.heartbeat !== undefined) clearInterval(this.heartbeat);
       this.presence?.close();
     }
@@ -230,6 +239,8 @@ class AgentRun {
       this.beat().catch((error) => this.deps.log(`agent ${this.agentId} heartbeat: ${String(error)}`));
     }, heartbeatSeconds(this.envelope.attest_bound_seconds) * MS_PER_SECOND);
     if (verdict?.verdict === ALLOCATED) {
+      // A cursorless delivery begins at the present: opened after the sweep, it would miss what landed during it.
+      this.opened = await this.openDelivery();
       const began = Date.now();
       const swept = await this.sweep();
       const took = Date.now() - began;
@@ -420,22 +431,31 @@ class AgentRun {
     return refusedAct(answer.refusal.kind, answer.refusal.message);
   }
 
-  private async deliverOnce(): Promise<void> {
+  private async openDelivery(): Promise<AsyncGenerator<DeliveryFrame>> {
     if (!this.embodiment.allows("notification.deliver")) return this.fault("act-not-granted:notification.deliver");
+    const cursor = this.passedCursor ?? this.agent.cursor;
+    let bearer: string;
+    try {
+      bearer = await this.embodiment.bearer();
+    } catch (error) {
+      if (error instanceof EmbodimentRefused && isStopKind(error.kind)) return this.finish(error.kind);
+      throw error;
+    }
+    const input = { ...(cursor !== undefined ? { cursor } : {}), within: { seconds: DELIVERY_WINDOW_SECONDS } };
+    const frames = this.deps.client.deliver(input, bearer, this.stop.signal);
+    const first = frames.next();
+    first.catch(() => undefined);
+    return resumed(first, frames);
+  }
+
+  private async deliverOnce(): Promise<void> {
     const { deliveryBackoffInitialMs, deliveryBackoffCeilingMs } = this.deps.pacing;
     let backoff = deliveryBackoffInitialMs;
     while (!this.stop.signal.aborted && !this.stopped) {
-      const cursor = this.passedCursor ?? this.agent.cursor;
-      let bearer: string;
-      try {
-        bearer = await this.embodiment.bearer();
-      } catch (error) {
-        if (error instanceof EmbodimentRefused && isStopKind(error.kind)) return this.finish(error.kind);
-        throw error;
-      }
-      const input = { ...(cursor !== undefined ? { cursor } : {}), within: { seconds: DELIVERY_WINDOW_SECONDS } };
+      const frames = this.opened ?? await this.openDelivery();
+      this.opened = undefined;
       let faulted = false;
-      for await (const frame of this.deps.client.deliver(input, bearer, this.stop.signal)) {
+      for await (const frame of frames) {
         if (frame.type === "standing") {
           backoff = deliveryBackoffInitialMs;
         } else if (frame.type === "event") {
@@ -511,10 +531,21 @@ class AgentRun {
       return this.persistCursor(delivered.cursor);
     }
     if (judgment.kind === "ignore") return this.persistCursor(delivered.cursor);
-    if ((this.elsewhere.get(judgment.threadId) ?? 0) > Date.now()) return this.passCursor(delivered.cursor);
-    const answered = await this.reply(judgment.threadId);
+    const { threadId } = judgment;
+    if (judgment.kind === "seated") this.release(threadId);
+    const held = () => (this.elsewhere.get(threadId) ?? 0) > Date.now();
+    const passed = held();
+    const answered = passed ? null : await this.reply(threadId);
+    if (judgment.kind === "telling" && held()) {
+      this.deps.log(`agent ${this.agentId} message held: not seated thread=${threadId} position=${judgment.position}`);
+    }
+    if (passed) return this.passCursor(delivered.cursor);
     if (answered === null && this.stop.signal.aborted) return;
-    return this.persistCursor(delivered.cursor, answered === null ? undefined : { threadId: judgment.threadId, position: answered });
+    return this.persistCursor(delivered.cursor, answered === null ? undefined : { threadId, position: answered });
+  }
+
+  private release(threadId: string): void {
+    if (this.elsewhere.delete(threadId)) this.deps.log(`agent ${this.agentId} hold cleared: seated thread=${threadId}`);
   }
 
   private async reply(threadId: string): Promise<number | null> {
@@ -580,7 +611,7 @@ class AgentRun {
       this.elsewhere.set(threadId, Date.now() + ELSEWHERE_HELD_MS);
       return null;
     }
-    this.elsewhere.delete(threadId);
+    this.release(threadId);
     const read = truth.messages.reduce((max, message) => Math.max(max, message.position), 0);
     if (read > 0) this.presence?.acknowledge(threadId, read);
     const answered = answeredFrontier(truth.messages);
