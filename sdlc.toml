@@ -12,5 +12,5 @@ build_deps = []
 
 ["conduction-host"]
 ["conduction-host".build.default]
-build_cmd = "docker build --platform linux/arm64 -t conduction-host -f apps/conduction-host/Dockerfile ."
+build_cmd = "docker build --provenance=false --sbom=false --platform linux/arm64 -t conduction-host -f apps/conduction-host/Dockerfile ."
 build_destination = "docker://conduction-host"
