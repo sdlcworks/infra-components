@@ -1,0 +1,12 @@
+{
+  "designated": true,
+  "channel": "stable",
+  "version": "2.1.357",
+  "assets": {
+    "x86_64-linux": {
+      "name": "claude",
+      "url": "https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases/2.1.357/linux-x64/claude",
+      "sha256": "13a0a73b1ffac5dd027d6ae91715fe2d23f5c64d6a48ddf70b7012f9ece5dc62"
+    }
+  }
+}

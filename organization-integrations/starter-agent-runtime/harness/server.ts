@@ -10,6 +10,8 @@ const ENVIRONMENT_PATH = "/.well-known/t3/environment";
 const ENVIRONMENT_MARKER = "\"environmentId\"";
 const ESTABLISH_TIMEOUT_MS = 60_000;
 const ESTABLISH_POLL_MS = 250;
+// The runtime's own spawn ignores a uid it is given, so the privilege is dropped by the program that is spawned.
+const PRIVILEGE_DROP = "/usr/bin/setpriv";
 const PROBE_TIMEOUT_MS = 5_000;
 const BEARER_TIMEOUT_MS = 30_000;
 const BEARER_COMMAND = [
@@ -49,18 +51,17 @@ export class HarnessServer {
 
   async establish(): Promise<void> {
     await this.stop();
-    const { executable, home, work, port, uid } = this.charge;
+    const { home, work, port, uid } = this.charge;
     for (const directory of [home, work]) {
       await emptyDirectory(directory);
       await ownedDirectory(directory, uid);
     }
     await this.settings.write();
-    const child = spawn(executable, ["serve", "--host", LOOPBACK, "--port", String(port), "--no-browser", work], {
+    const child = spawn(...this.command(["serve", "--host", LOOPBACK, "--port", String(port), "--no-browser", work]), {
       cwd: work,
       env: this.environment(),
       stdio: "ignore",
       detached: true,
-      ...this.identity(),
     });
     this.child = child;
     child.once("error", () => this.ended(child));
@@ -89,11 +90,10 @@ export class HarnessServer {
 
   bearer(): Promise<string> {
     return new Promise((resolve, reject) => {
-      execFile(this.charge.executable, BEARER_COMMAND, {
+      execFile(...this.command(BEARER_COMMAND), {
         cwd: this.charge.work,
         env: this.environment(),
         timeout: BEARER_TIMEOUT_MS,
-        ...this.identity(),
       }, (error, stdout) => {
         const bearer = stdout.trim();
         if (error !== null || bearer.length === 0) reject(new Error("harness bearer was not issued"));
@@ -126,8 +126,9 @@ export class HarnessServer {
     return { HOME: home, T3CODE_HOME: home, PATH: searchPath, T3CODE_TELEMETRY_ENABLED: "false" };
   }
 
-  private identity(): { uid?: number; gid?: number } {
-    const { uid } = this.charge;
-    return uid === undefined ? {} : { uid, gid: uid };
+  private command(args: string[]): [string, string[]] {
+    const { executable, uid } = this.charge;
+    if (uid === undefined) return [executable, args];
+    return [PRIVILEGE_DROP, [`--reuid=${uid}`, `--regid=${uid}`, "--clear-groups", "--no-new-privs", "--", executable, ...args]];
   }
 }
