@@ -5,10 +5,10 @@
   "tag": "v0.1.17",
   "version": "0.1.17",
   "assets": {
-    "x86_64-linux": {
-      "name": "t3-0.1.17-linux-x64.tar.gz",
-      "url": "https://github.com/pingdotgg/t3code/releases/download/v0.1.17/t3-0.1.17-linux-x64.tar.gz",
-      "sha256": "bf4f5fb427ccc44d980f67884252febc8f34f5902ac07734c1cac2b2b33f332e"
+    "aarch64-linux": {
+      "name": "t3-0.1.17-linux-arm64.tar.gz",
+      "url": "https://github.com/pingdotgg/t3code/releases/download/v0.1.17/t3-0.1.17-linux-arm64.tar.gz",
+      "sha256": "16e3f22dcad0a3263d8c8908961ab085a7ccdfcbc69abd9400f262a7def0f931"
     }
   }
 }

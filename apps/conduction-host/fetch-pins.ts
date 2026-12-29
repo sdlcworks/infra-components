@@ -4,7 +4,7 @@ import path from "node:path";
 import claudePin from "./claude-pin.json";
 import t3Pin from "./t3-pin.json";
 
-const PLATFORM = "x86_64-linux";
+const PLATFORM = "aarch64-linux";
 const EXECUTABLE = 0o755;
 
 type Asset = { name: string; url: string; sha256: string };
