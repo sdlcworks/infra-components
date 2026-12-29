@@ -37,7 +37,22 @@ definition: >
   attestation. It seeds the orchestrator's provider instance from the
   delivered provided-cognition facet in the facet's one canonical shape
   and attests witnessed consumption back to the platform — the
-  environment is the only witness of use. It orients the agents seated in
+  environment is the only witness of use. That facet is a finite lease,
+  and while the machine wakes this node sustains it as its own act:
+  ahead of the lease's horizon — or upon witnessing the standing
+  credential refused by its provider — it demands renewal through the
+  platform's one door under the run's own machine session, adopts the
+  answered fresh issuance seamlessly into the standing orchestrator —
+  no restart, no interruption of seated work — and holds the credential
+  behind its own relay so no seat ever reads it; a provider refusal is
+  absorbed into renewal and retry, never relayed raw into a seat's
+  conversation, and the lease's standing — met to its horizon,
+  renewing, or lapsed with the platform's named cause — is spoken only
+  within this node's own readiness testimony, a lapse carrying the
+  named cause and its safe next act, never a provider fault. Sleep ends
+  the loop and the wake's delivered facet reseeds it; this node never
+  extends an issuance — sustained access is only ever the fresh finite
+  issuance the platform answers. It orients the agents seated in
   the environment: every seat's working surroundings carry the platform's
   one door — the terminal client the provision placed, acting under the
   run's own machine-session custody, whose use by a seat never holds up
@@ -81,7 +96,25 @@ inputs:
       Flows inward to be consumed into the orchestrator's provider
       instance; never re-emitted, never surfaced to the member, and
       regenerated as configuration at this consuming end rather than
-      transported in any derived shape.
+      transported in any derived shape. It is the lease's seeding: each
+      launch or wake delivers a fresh finite issuance here, and while
+      the machine stays awake this node sustains the lease by its own
+      renewal demand rather than by any further delivery on this
+      carriage.
+  - name: cognition-lease-conveyance
+    boundary: environment/platform-intent-surface
+    description: >
+      The renewed finite issuance — or the renewal demand's named
+      refusal — answered to this run's own machine session as the
+      demand's answer. Flows inward because the lease's continuity must
+      reach the live environment without re-enactment: this node adopts
+      the fresh facet seamlessly into the standing orchestrator, no
+      restart and no interruption of seated work, so an issuance's
+      horizon passing on a live machine is a transition absorbed here,
+      never an error a person sees; a named refusal crossing here is
+      the ground on which this node states its lease standing
+      truthfully — the named cause and its safe next act — rather than
+      relaying a provider's raw fault.
   - name: resident-launch-grounding
     boundary: environment/task-environment
     description: >
@@ -150,7 +183,11 @@ outputs:
       The resident's standing published through the task boundary's
       output carriage as task truth: the readiness document's resident-
       engine constituent — met, or unmet with the named earliest missing
-      fact — beside the layer-established constituents, and the run's one
+      fact — beside the layer-established constituents, with the
+      cognition constituent stated as the lease standing it is — met to
+      its declared horizon, renewing, or lapsed with its named cause,
+      never a one-time met this testimony cannot revise — and the run's
+      one
       attach coordinate. Flows outward because only the resident
       witnesses these facts, and the console may judge connectability
       from judged task truth alone.
@@ -162,6 +199,22 @@ outputs:
       session, retained at rest nowhere outside this environment. Flows
       outward because admission is minted where the machine lives and
       consumed where the member is.
+  - name: cognition-lease-renewal-demand
+    boundary: environment/platform-intent-surface
+    description: >
+      This node's demand, under the run's own machine session through
+      the platform's one door, that the environment's provided
+      cognition lease be sustained — raised ahead of the standing
+      issuance's declared horizon, or upon witnessing the standing
+      credential refused by its provider, and naming nothing but
+      itself: the requirement and the source election are the run's
+      recorded truth, never this demander's claim. Flows outward
+      because only the awake environment knows it is awake — the demand
+      is exactly co-extensive with the live machine, sleep ends the
+      loop and the wake's delivered facet reseeds it — and because it
+      is never a credential write or an extension: what it asks for is
+      a new finite issuance, and a refusal is this node's named
+      standing, never a retry of the platform's judgment.
   - name: resident-coordinate-registration
     boundary: environment/platform-intent-surface
     description: >
