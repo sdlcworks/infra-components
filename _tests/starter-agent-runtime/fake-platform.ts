@@ -202,8 +202,9 @@ export function newWorld(): FakeWorld & { standingSeed: { refresh_token: string;
 
 const json = (value: unknown, status = 200) =>
   new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } });
+const rendered = (value: Record<string, unknown>, status = 200) => json({ ...value, interaction_id: unique("interaction") }, status);
 const refuse = (refusal: Refusal) =>
-  json({ message: refusal.message ?? refusal.kind, detail: { kind: refusal.kind } }, refusal.status);
+  rendered({ message: refusal.message ?? refusal.kind, detail: { kind: refusal.kind } }, refusal.status);
 
 function routeOf(method: string, pathname: string): { intent: IntentName; params: Record<string, string> } | null {
   for (const [intent, route] of Object.entries(ROUTES) as [IntentName, { verb: string; path: string }][]) {
@@ -291,7 +292,7 @@ export function startFakePlatform(world: FakeWorld): { address: string; requests
         return new Response(null, { status: 204 });
       }
       const route = routeOf(request.method, url.pathname);
-      if (route === null) return json({ message: "not found" }, 404);
+      if (route === null) return rendered({ message: "not found" }, 404);
       const body = request.method === "POST" ? await request.json() : null;
       requests.push({ intent: route.intent, bearer, body, query, path: url.pathname, headers });
       if (bearer === undefined || !world.accessChains.has(bearer)) return refuse({ status: 401, kind: "identity_absent" });
@@ -300,23 +301,23 @@ export function startFakePlatform(world: FakeWorld): { address: string; requests
       const inner = (body ?? {}) as Record<string, unknown>;
       switch (route.intent) {
         case "agent.conduction.pending":
-          return json({ demands: world.pending });
+          return rendered({ demands: world.pending });
         case "agent.conduction.claim": {
-          if (world.claimAnswer) return json(world.claimAnswer);
+          if (world.claimAnswer) return rendered(world.claimAnswer);
           const envelope = world.envelopes.get(String(inner.agent_id));
           if (!envelope) return refuse({ status: 409, kind: "agent_not_claimable" });
           world.envelopes.delete(String(inner.agent_id));
           world.pending = world.pending.filter((demand) => demand.agent_id !== inner.agent_id);
-          return json({ message: "claimed", data: { claimed: true, envelope } });
+          return rendered({ message: "claimed", data: { claimed: true, envelope } });
         }
         case "agent.conduction.attest":
-          return json({ agent: { agent_id: inner.agent_id, witness: inner.witness } });
+          return rendered({ agent: { agent_id: inner.agent_id, witness: inner.witness } });
         case "agent.scope_provision.read":
           if (inner.runtime !== RUNTIME) return refuse({ status: 404, kind: "agent_runtime_not_found" });
-          return json(world.scopeProvision);
+          return rendered(world.scopeProvision);
         case "agent.custody.disclose":
           if (world.disclosure.withdrawn) return refuse({ status: 409, kind: "agent_lease_withdrawn" });
-          return json({
+          return rendered({
             agent_id: inner.agent_id,
             binding_name: "anthropic",
             disclosure: {
@@ -329,14 +330,14 @@ export function startFakePlatform(world: FakeWorld): { address: string; requests
           const { name, criteria } = body as { name: string; criteria: unknown };
           const converged = JSON.stringify(world.filters.get(name)) === JSON.stringify(criteria);
           world.filters.set(name, criteria);
-          return json({ filter: { name, criteria }, converged });
+          return rendered({ filter: { name, criteria }, converged });
         }
         case "notification.attach": {
           const { filter, identity } = body as { filter: string; identity: string };
           const key = `${filter}|${identity}`;
           const converged = world.attachments.has(key);
           world.attachments.add(key);
-          return json({ filter, identity, converged });
+          return rendered({ filter, identity, converged });
         }
         case "notification.deliver":
           return deliver(world, body as { cursor?: string; within?: { seconds: number } }, request.signal);
@@ -352,7 +353,7 @@ export function startFakePlatform(world: FakeWorld): { address: string; requests
           }
           // 100 mirrors the platform's page cap for conversation.list.
           const rows = population.slice(start, start + 100);
-          return json({
+          return rendered({
             threads: rows.map((t) => ({
               thread_id: t.thread_id,
               created_at: t.created_at ?? new Date().toISOString(),
@@ -366,7 +367,7 @@ export function startFakePlatform(world: FakeWorld): { address: string; requests
           const after = Number(query.after_position ?? 0);
           const messages = thread.messages.filter((m) => m.position > after);
           const frontier = thread.messages.reduce((max, m) => Math.max(max, m.position), 0);
-          return json({ thread: { thread_id: thread.thread_id, project_id: thread.project_id, created_at: new Date().toISOString(), context: {}, participant_agent_ids: thread.participant_agent_ids, messages, frontier } });
+          return rendered({ thread: { thread_id: thread.thread_id, project_id: thread.project_id, created_at: new Date().toISOString(), context: {}, participant_agent_ids: thread.participant_agent_ids, messages, frontier } });
         }
         case "conversation.history": {
           const thread = world.threads.get(route.params.thread_id!)!;
@@ -375,7 +376,7 @@ export function startFakePlatform(world: FakeWorld): { address: string; requests
           const older = thread.messages.filter((m) => m.position < before);
           const items = older.slice(-limit);
           const frontier = thread.messages.reduce((max, m) => Math.max(max, m.position), 0);
-          return json({ items, frontier, next_before: items[0]?.position ?? null, next_after: null, has_more: older.length > items.length });
+          return rendered({ items, frontier, next_before: items[0]?.position ?? null, next_after: null, has_more: older.length > items.length });
         }
         case "conversation.append": {
           const thread = world.threads.get(route.params.thread_id!)!;
@@ -386,7 +387,7 @@ export function startFakePlatform(world: FakeWorld): { address: string; requests
             const prior = thread.messages.find((m) => m.append_key === append_key);
             if (prior) {
               if (prior.append_meaning_identity !== append_meaning_identity) return refuse({ status: 409, kind: "conversation_append_key_conflict" });
-              return json({ thread_id: thread.thread_id, position: prior.position, append_key, append_meaning_identity });
+              return rendered({ thread_id: thread.thread_id, position: prior.position, append_key, append_meaning_identity });
             }
           }
           const author = subjectOf(bearer);
@@ -398,7 +399,7 @@ export function startFakePlatform(world: FakeWorld): { address: string; requests
             append_key,
             append_meaning_identity,
           });
-          return json({ thread_id: thread.thread_id, position: stored.position, append_key, append_meaning_identity });
+          return rendered({ thread_id: thread.thread_id, position: stored.position, append_key, append_meaning_identity });
         }
       }
     },

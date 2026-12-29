@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { z } from "zod";
 import { jwtSubject, PlatformClient, ROUTES, type DeliveryFrame } from "../../organization-integrations/starter-agent-runtime/conductor/platform";
-import { AppendAnswer, ClaimAnswer, ThreadListAnswer } from "../../organization-integrations/starter-agent-runtime/conductor/wire";
+import { AppendAnswer, ClaimAnswer, PendingAnswer, ThreadListAnswer } from "../../organization-integrations/starter-agent-runtime/conductor/wire";
 import { accessToken, agentEvent, messageEvent, newWorld, RESOURCE, startFakePlatform } from "./fake-platform";
 
 const EXPECTED_ROUTES = {
@@ -95,6 +95,20 @@ describe("platform client", () => {
     const { fetcher } = capturing(() => json({ message: "ok", data: { claimed: false } }));
     const client = new PlatformClient({ address: "http://p", fetch: fetcher });
     expect(await client.invoke("agent.conduction.claim", { body: {} }, "t", ClaimAnswer)).toEqual({ ok: true, value: { claimed: false } });
+  });
+
+  test("the envelope is recognised by what it must have, whatever else it carries", async () => {
+    for (const extra of [{}, { interaction_id: "x" }, { interaction_id: "x", later: { any: 1 } }]) {
+      const { fetcher } = capturing(() => json({ message: "Success.", data: { demands: [] }, ...extra }));
+      const client = new PlatformClient({ address: "http://p", fetch: fetcher });
+      expect(await client.invoke("agent.conduction.pending", { body: {} }, "t", PendingAnswer)).toEqual({ ok: true, value: { demands: [] } });
+    }
+  });
+
+  test("a bare answer carrying an interaction identity is read as itself", async () => {
+    const { fetcher } = capturing(() => json({ demands: [], interaction_id: "x" }));
+    const answer = await new PlatformClient({ address: "http://p", fetch: fetcher }).invoke("agent.conduction.pending", { body: {} }, "t", PendingAnswer);
+    expect(answer.ok && answer.value.demands).toEqual([]);
   });
 
   test("redeem posts the refresh grant with resource and rotates", async () => {

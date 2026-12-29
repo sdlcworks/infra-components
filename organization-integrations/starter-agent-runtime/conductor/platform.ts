@@ -103,6 +103,7 @@ function actReplies(body: string, streamed: boolean): unknown[] {
   });
 }
 
+const AnswerEnvelope = z.object({ message: z.string(), data: z.record(z.string(), z.unknown()) }).passthrough();
 const ProtectedResource = z.object({ resource: z.string() }).passthrough();
 const StreamError = z.object({ kind: z.string().optional(), message: z.string().optional() }).passthrough();
 
@@ -129,15 +130,8 @@ async function refusalOf(response: Response): Promise<Refusal> {
 }
 
 function unwrap(value: unknown): unknown {
-  if (value !== null && typeof value === "object" && !Array.isArray(value)) {
-    const keys = Object.keys(value);
-    const data = (value as Record<string, unknown>).data;
-    if (keys.length === 2 && keys.includes("message") && keys.includes("data") &&
-        data !== null && typeof data === "object" && !Array.isArray(data)) {
-      return data;
-    }
-  }
-  return value;
+  const envelope = AnswerEnvelope.safeParse(value);
+  return envelope.success ? envelope.data.data : value;
 }
 
 function decodeSegment(segment: string): Record<string, unknown> {
