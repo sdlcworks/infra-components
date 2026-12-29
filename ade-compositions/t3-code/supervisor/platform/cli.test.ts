@@ -63,6 +63,20 @@ test("deliver and attest carry their declared body", async () => {
   assert.deepEqual(JSON.parse(calls[1]!.argv[6]!), { body: attestation });
 });
 
+test("a lease renewal names nothing but itself and answers the fresh facet", async () => {
+  const value = JSON.stringify({ provider: "openrouter", access_token: "sk-2", expires_at_unix: 1798000000 });
+  const { calls, lane: subject } = lane(() => ok({ facet: { source: "provided", source_identity: "i", expires_at: "2026-12-22T12:00:00Z", value } }));
+  assert.deepEqual(await subject.renewLease(), { provider: "openrouter", access_token: "sk-2", expires_at_unix: 1798000000 });
+  assert.deepEqual(calls[0]!.argv.slice(3), ["devenvironment", "cognition-lease-renew", "--in", "{}"]);
+});
+
+test("a refused lease renewal keeps the platform's name for the refusal", async () => {
+  for (const kind of ["provided_cognition_exhausted", "cognition-lease-not-yet-renewable", "cognition-lease-run-not-standing", "cognition-source-absent"]) {
+    const { lane: subject } = lane(() => ({ code: 1, stdout: "", stderr: "Error: " + kind }));
+    await assert.rejects(subject.renewLease(), (error: unknown) => error instanceof PlatformRefused && error.kind === kind);
+  }
+});
+
 test("machine session end is a named refusal", async () => {
   const { lane: subject } = lane(() => ({ code: 1, stdout: "", stderr: "error: machine_session_ended" }));
   await assert.rejects(subject.pending(), (error: unknown) => error instanceof PlatformRefused && error.kind === "machine-session-ended");

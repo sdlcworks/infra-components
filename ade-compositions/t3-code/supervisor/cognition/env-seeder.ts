@@ -1,9 +1,15 @@
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { hasErrno, isRecord } from "../protocol.ts";
+import type { RelayConnection } from "./relay.ts";
 import { PROVIDED_INSTANCE_LABEL_PREFIX, PROVIDER_HARNESS, type CanonicalFacet, type ProviderInstanceSeeder, type ProviderKey } from "./seed.ts";
 
-export const PROVIDER_ENVIRONMENT: Record<ProviderKey, string> = { openrouter: "OPENROUTER_API_KEY" };
+export const PROVIDER_ENVIRONMENT: Record<ProviderKey, (relay: RelayConnection) => Record<string, string>> = {
+  openrouter: ({ baseUrl, standIn }) => ({
+    OPENROUTER_API_KEY: standIn,
+    OPENCODE_CONFIG_CONTENT: JSON.stringify({ providers: { openrouter: { settings: { baseURL: baseUrl } } } }),
+  }),
+};
 export const PROVIDER_DEFAULT_MODEL: Record<ProviderKey, string> = { openrouter: "openrouter/anthropic/claude-sonnet-5.5" };
 export const SETTINGS_RELATIVE_PATH = "userdata/settings.json";
 
@@ -39,9 +45,11 @@ async function writeAtomic(path: string, content: string): Promise<void> {
 
 export class ProviderEnvironmentSeeder implements ProviderInstanceSeeder {
   readonly #settingsPath: string;
+  readonly #relay: RelayConnection;
   #environment: Record<string, string> = {};
 
-  constructor(t3Home: string) {
+  constructor(t3Home: string, relay: RelayConnection) {
+    this.#relay = relay;
     this.#settingsPath = join(t3Home, SETTINGS_RELATIVE_PATH);
   }
 
@@ -50,7 +58,6 @@ export class ProviderEnvironmentSeeder implements ProviderInstanceSeeder {
   }
 
   async apply(facet: CanonicalFacet): Promise<boolean> {
-    const name = PROVIDER_ENVIRONMENT[facet.provider];
     const id = providedInstanceId(facet.provider);
     const instance = { driver: PROVIDER_HARNESS[facet.provider], displayName: PROVIDED_INSTANCE_LABEL_PREFIX, enabled: true };
     const settings = await readSettings(this.#settingsPath);
@@ -65,8 +72,9 @@ export class ProviderEnvironmentSeeder implements ProviderInstanceSeeder {
         ...(modelUnset ? { defaultModelSelection: { instanceId: id, model: PROVIDER_DEFAULT_MODEL[facet.provider] } } : {}),
       }, null, 2) + "\n");
     }
-    const keyChanged = this.#environment[name] !== facet.access_token;
-    this.#environment = { ...this.#environment, [name]: facet.access_token };
-    return settingsChanged || keyChanged;
+    const environment = { ...this.#environment, ...PROVIDER_ENVIRONMENT[facet.provider](this.#relay) };
+    const environmentChanged = JSON.stringify(environment) !== JSON.stringify(this.#environment);
+    this.#environment = environment;
+    return settingsChanged || environmentChanged;
   }
 }

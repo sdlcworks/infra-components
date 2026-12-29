@@ -1,6 +1,8 @@
 // sdlc:claim node:ade-compositions/t3-code
 import { createHash, generateKeyPairSync, type KeyObject } from "node:crypto";
 import type { Consumption } from "./cognition/consumption.ts";
+import { CognitionLease } from "./cognition/lease.ts";
+import type { CanonicalFacet } from "./cognition/seed.ts";
 import type { LaunchGrounding, ServingAddress } from "./config.ts";
 import { Resident, type ResidentDependencies } from "./main.ts";
 import type { SealedPairing } from "./pairing/seal.ts";
@@ -49,8 +51,19 @@ export class World {
   starts: Array<Record<string, string>> = [];
   running = false;
   added: string[] = [];
-  refuse: Partial<Record<"pending" | "deliver" | "register" | "attest", string>> = {};
+  refuse: Partial<Record<"pending" | "deliver" | "register" | "attest" | "renew", string>> = {};
   removed = false;
+  renewal: CanonicalFacet | null = null;
+  renewals = 0;
+  readonly lease = new CognitionLease({
+    renew: async () => {
+      this.renewals += 1;
+      this.#refuse("renew");
+      if (this.renewal === null) throw new PlatformRefused("platform-unavailable");
+      return this.renewal;
+    },
+    now: () => this.now, report: reason => { this.reports.push(reason); },
+  });
 
   #refuse(act: keyof World["refuse"]): void {
     const kind = this.refuse[act];
@@ -85,6 +98,7 @@ export class World {
       checkouts: async () => [],
       addProject: async directory => { this.added.push(directory); },
       readFacet: async () => this.facet,
+      lease: this.lease,
       seeder: { apply: async () => true, environment: () => ({}) },
       consumption: { read: async () => this.consumption },
       ledger: { load: async () => this.ledger, save: async value => { this.ledger = value; } },

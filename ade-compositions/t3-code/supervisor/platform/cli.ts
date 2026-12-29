@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
+import { parseFacet, type CanonicalFacet } from "../cognition/seed.ts";
 import type { LaunchGrounding, ServingAddress } from "../config.ts";
 import type { SealedPairing } from "../pairing/seal.ts";
 import { hasKeys, isRecord } from "../protocol.ts";
@@ -12,18 +13,21 @@ export const CLI_COMMANDS = {
   deliver: "pairing-deliver",
   register: "resident-register",
   attest: "cognition-usage-attest",
+  renewLease: "cognition-lease-renew",
 } as const;
 export const CREDENTIAL_STORE = "file";
 const CLI_TIMEOUT_MS = 60_000;
 const CLI_MAX_OUTPUT_BYTES = 1024 * 1024;
 const MACHINE_SESSION_ENDED = "machine-session-ended";
 const MACHINE_SESSION_ENDED_PATTERN = /machine[_-]session[_-]ended/;
-const PLATFORM_UNAVAILABLE = "platform-unavailable";
+export const PLATFORM_UNAVAILABLE = "platform-unavailable";
 const SCHEMED_SERVING = "https";
 const KNOWN_REFUSALS = [
   "pairing-not-machine-session", "pairing-demand-absent", "pairing-envelope-invalid", "pairing-conflict",
   "resident-address-invalid", "resident-coordinate-foreign", "edge-unconfigured",
   "attestation-invalid", "attestation-conflict", "cognition-not-provided",
+  "cognition-lease-run-not-standing", "cognition-lease-not-yet-renewable", "cognition-source-absent",
+  "provided_cognition_exhausted", "cognition_provider_unreachable", "cognition_provider_unsupported",
 ] as const;
 
 export type CliResult = { code: number; stdout: string; stderr: string };
@@ -127,5 +131,11 @@ export class PlatformLane {
 
   async attest(attestation: UsageAttestation): Promise<void> {
     await this.#act(CLI_COMMANDS.attest, { body: attestation });
+  }
+
+  async renewLease(): Promise<CanonicalFacet> {
+    const output = await this.#act(CLI_COMMANDS.renewLease, {});
+    if (!isRecord(output) || !isRecord(output.facet) || typeof output.facet.value !== "string") throw new PlatformRefused(PLATFORM_UNAVAILABLE);
+    return parseFacet(output.facet.value);
   }
 }

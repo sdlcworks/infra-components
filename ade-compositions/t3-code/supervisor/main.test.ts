@@ -4,17 +4,19 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { setImmediate as settle } from "node:timers/promises";
+import { DELIVERY_GRACE_MS } from "./cognition/lease.ts";
 import { PROJECT_RETRY_MS } from "./main.ts";
 import { grounding, World } from "./resident-fixture.test.ts";
 import { workspaceCheckouts } from "./t3/projects.ts";
 
 const NOW_SECONDS = Date.parse("2026-12-22T00:00:00Z") / 1000;
-const carriage = (token: string) => JSON.stringify({
-  source: "provided-cognition", sourceIdentity: "i", expiresAt: "2026-12-22T01:00:00Z",
-  value: JSON.stringify({ provider: "openrouter", access_token: token, expires_at_unix: NOW_SECONDS + 3600 }),
+const facet = (token: string, seconds = 3600) => ({ provider: "openrouter" as const, access_token: token, expires_at_unix: NOW_SECONDS + seconds });
+const carriage = (token: string, seconds?: number) => JSON.stringify({
+  source: "provided-cognition", sourceIdentity: "i", expiresAt: "2026-12-22T01:00:00Z", value: JSON.stringify(facet(token, seconds)),
 });
 
-test("the facet is seeded before T3 first starts and a rotation restarts T3", async () => {
+test("the facet is seeded before T3 first starts and a change to what T3 was started with restarts it", async () => {
   const world = new World();
   let environment: Record<string, string> = {};
   const seeded: string[] = [];
@@ -33,6 +35,37 @@ test("the facet is seeded before T3 first starts and a rotation restarts T3", as
   await resident.tick();
   assert.deepEqual(seeded, ["sk-1", "sk-2"]);
   assert.deepEqual(world.starts.map(env => env.OPENROUTER_API_KEY), ["sk-1", "sk-2"]);
+});
+
+test("a renewed lease is adopted without restarting T3 and testified to its new horizon", async () => {
+  const world = new World();
+  const resident = world.resident({ seeder: { apply: async () => false, environment: () => ({}) } });
+  world.facet = carriage("sk-1", 30);
+  world.renewal = facet("sk-2", 7200);
+  await resident.tick();
+  assert.deepEqual(world.latest()?.cognition, { standing: "met", until: "2026-12-22T00:00:30.000Z" });
+  world.now += DELIVERY_GRACE_MS;
+  await resident.tick();
+  await settle();
+  await resident.tick();
+  assert.equal(world.renewals, 1);
+  assert.deepEqual(world.latest()?.cognition, { standing: "met", until: "2026-12-22T02:00:00.000Z" });
+  assert.equal(world.latest()?.engine.standing, "met");
+  assert.equal(world.starts.length, 1);
+});
+
+test("a lease that lapsed is testified with its cause and leaves the engine standing", async () => {
+  const world = new World();
+  const resident = world.resident({ seeder: { apply: async () => false, environment: () => ({}) } });
+  world.facet = carriage("sk-1", 30);
+  world.refuse.renew = "provided_cognition_exhausted";
+  await resident.tick();
+  world.now += DELIVERY_GRACE_MS;
+  await resident.tick();
+  await settle();
+  await resident.tick();
+  assert.deepEqual(world.latest()?.cognition, { standing: "lapsed", reason: "provided_cognition_exhausted" });
+  assert.equal(world.latest()?.engine.standing, "met");
 });
 
 test("a malformed facet leaves the orchestrator unseeded and the engine truthful", async () => {

@@ -25,18 +25,21 @@ function parseJson(text: string): unknown {
   }
 }
 
-export function parseCarriage(text: string, nowMs: number): CanonicalFacet | null {
+export function parseCarriage(text: string): CanonicalFacet | null {
   if (!text.trim()) return null;
   const carriage = parseJson(text);
   if (!hasKeys(carriage, ["source", "sourceIdentity", "expiresAt", "value"]) || typeof carriage.value !== "string") {
     throw new FacetError("facet-malformed");
   }
-  const facet = parseJson(carriage.value);
+  return parseFacet(carriage.value);
+}
+
+export function parseFacet(value: string): CanonicalFacet {
+  const facet = parseJson(value);
   if (!hasKeys(facet, ["provider", "access_token", "expires_at_unix"]) ||
       typeof facet.access_token !== "string" || !facet.access_token.trim() || !isInteger(facet.expires_at_unix)) {
     throw new FacetError("facet-malformed");
   }
   if (facet.provider !== "openrouter") throw new FacetError("facet-provider-unsupported");
-  if (facet.expires_at_unix * 1000 <= nowMs) throw new FacetError("facet-expired");
   return { provider: facet.provider, access_token: facet.access_token, expires_at_unix: facet.expires_at_unix };
 }

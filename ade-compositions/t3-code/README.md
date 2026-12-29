@@ -98,6 +98,31 @@ when its serving scheme is `https`.
 ## Provided cognition and its account
 
 The supervisor regenerates OpenCode's provided instance from the canonical
-facet in the staged carriage and restarts T3 when the access token rotates. It
-reads OpenCode's own assistant-message records to attest consumption, counts
-only, never key material or prices.
+facet in the staged carriage. The access token never enters T3's environment:
+T3 is started with a stand-in key and a loopback address, and the supervisor
+answers that address as a relay to the provider, putting the token it holds at
+that moment on each call that presents the stand-in. A call with any other key
+passes through as it is. T3 restarts only when what it was started with changes,
+which a new token does not do.
+
+The supervisor renews the lease with `sdlc devenvironment cognition-lease-renew`
+an hour before its horizon, or within the last sixth of a shorter lease, and
+whenever the provider answers 401 to the held token. On a 401 the relay waits up
+to 20 seconds for the renewal and repeats the call under the new token. Where no
+new token came it answers in the provider's error shape: 503 with "is being
+renewed" while the renewal is unanswered, which OpenCode retries by itself, or
+401 with the named cause once the renewal was refused. Every other provider
+answer passes through unchanged. After a start or a wake the supervisor waits a
+minute for a delivered facet before it asks for a renewal.
+
+The testimony file states the lease beside the engine standing, once a facet was
+delivered, as `cognition`:
+
+| Value | Meaning |
+|---|---|
+| `{"standing":"met","until":"<instant>"}` | model access stands until that horizon |
+| `{"standing":"renewing"}` | the lease lapsed and its renewal is not answered yet |
+| `{"standing":"lapsed","reason":"<cause>"}` | the lease lapsed and the renewal was refused, by the platform's name for the refusal, or `platform-unavailable` |
+
+The supervisor reads OpenCode's own assistant-message records to attest
+consumption, counts only, never key material or prices.

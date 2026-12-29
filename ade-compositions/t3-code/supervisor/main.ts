@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -6,6 +6,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { OpenCodeConsumption, OPENCODE_DB_RELATIVE_PATH, type Consumption, type ConsumptionReader } from "./cognition/consumption.ts";
 import { ProviderEnvironmentSeeder } from "./cognition/env-seeder.ts";
+import { CognitionLease } from "./cognition/lease.ts";
+import { createCognitionRelay, serveCognitionRelay } from "./cognition/relay.ts";
 import { FacetError, parseCarriage, type ProviderInstanceSeeder } from "./cognition/seed.ts";
 import { loadComposition, loadGrounding, type LaunchGrounding, type ServingAddress } from "./config.ts";
 import { seedGuide } from "./guide/guide.ts";
@@ -56,6 +58,7 @@ export type ResidentDependencies = {
   checkouts: (workspaceRoot: string) => Promise<string[]>;
   addProject: (directory: string) => Promise<void>;
   seeder: ProviderInstanceSeeder;
+  lease: Pick<CognitionLease, "deliver" | "sustain" | "standing">;
   consumption: ConsumptionReader;
   ledger: Ledger;
   writeTestimony: (testimony: Testimony) => Promise<void>;
@@ -109,8 +112,10 @@ export class Resident {
     if (digest === this.#facetDigest) return false;
     this.#facetDigest = digest;
     try {
-      const facet = parseCarriage(text, this.#deps.now());
-      return facet === null ? false : await this.#deps.seeder.apply(facet);
+      const facet = parseCarriage(text);
+      if (facet === null) return false;
+      this.#deps.lease.deliver(facet);
+      return await this.#deps.seeder.apply(facet);
     } catch (error) {
       this.#deps.report(error instanceof FacetError ? error.message : "facet-unseeded");
       return false;
@@ -179,6 +184,7 @@ export class Resident {
     const testimony = judge({
       t3Healthy: this.#t3Healthy, registered: this.#registered !== null, sessionAwaited: this.#sessionAwaited,
       registrationRefusal: this.#registrationRefusal, coordinate: this.#coordinate,
+      cognition: this.#deps.lease.standing(),
     });
     const text = JSON.stringify(testimony);
     if (text === this.#lastTestimony) return;
@@ -246,6 +252,7 @@ export class Resident {
       }
     }
     const reseeded = await this.#seed();
+    this.#deps.lease.sustain();
     if (this.#prepared) await this.#supervise(reseeded);
     if (this.#t3Healthy) await this.#register();
     await this.#testify().catch(() => this.#deps.report("testimony-unwritable"));
@@ -347,17 +354,21 @@ async function main(): Promise<void> {
   const toolPaths = await seatToolPaths(grounding.cliPath, process.env.PATH);
   const serveEnvironment = (provider: Record<string, string>) =>
     t3Environment(home, grounding.adePort, provider, toolPaths);
-  const seeder = new ProviderEnvironmentSeeder(t3Home(home));
-  const runT3 = (args: string[], timeout: number) =>
-    runExecutable(t3Executable(composition, home), args, serveEnvironment(seeder.environment()), timeout);
+  const lane = new PlatformLane(grounding);
+  const lease = new CognitionLease({ renew: () => lane.renewLease(), now: Date.now, report });
   const termination = new AbortController();
   process.once("SIGTERM", () => termination.abort());
+  const standIn = "sdlc-lease-" + randomBytes(24).toString("hex");
+  const relay = await serveCognitionRelay(createCognitionRelay(standIn, lease), standIn, termination.signal);
+  const seeder = new ProviderEnvironmentSeeder(t3Home(home), relay);
+  const runT3 = (args: string[], timeout: number) =>
+    runExecutable(t3Executable(composition, home), args, serveEnvironment(seeder.environment()), timeout);
   if (grounding.serving?.scheme !== "https") {
     const bindings = new PreviewBindings(() => readBindings([grounding.adePort, PREVIEW_DELIVERY_PORT]), Date.now);
     servePreviews(createPreviewServer(app => bindings.targetOf(app)), PREVIEW_DELIVERY_PORT, termination.signal, report);
   }
   const resident = new Resident({
-    grounding, bootId, lane: new PlatformLane(grounding), seeder,
+    grounding, bootId, lane, seeder, lease,
     async prepare() {
       await seedGuide(home, previewNote(grounding.edgeOrigin, grounding.adePort))
         .catch(() => report("guide-unseeded"));
