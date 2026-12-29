@@ -3,6 +3,7 @@ import type {
   EmbodimentHarness,
   Expression,
   Material,
+  MountedSurface,
   Telling,
   ThreadCharge,
 } from "../../organization-integrations/starter-agent-runtime/harness/face";
@@ -56,4 +57,19 @@ export class FakeHarness implements EmbodimentHarness {
   async retire(agentId: string): Promise<void> {
     this.retired.push(agentId);
   }
+}
+
+export type RpcAnswer = { result?: any; error?: { code: number; message: string } };
+
+export function callSurface(surface: MountedSurface, method: string, params: unknown = {}, headers: Record<string, string> = surface.headers): Promise<Response> {
+  return fetch(surface.url, {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...headers },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+  });
+}
+
+export async function elect(surface: MountedSurface, name: string, input: unknown): Promise<{ text: string; isError: boolean }> {
+  const answer = await (await callSurface(surface, "tools/call", { name, arguments: input })).json() as RpcAnswer;
+  return { text: answer.result.content[0].text, isError: answer.result.isError === true };
 }

@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { elect, FakeHarness } from "./fake-harness";
 import { AGENT_ID, ALL_ACTS, appendMessage, consoleMessage, envelopeFor, HELD_IDENTITY_ID, newWorld, startFakePlatform } from "./fake-platform";
 import { attests, interiorFile, of, runConductor, until } from "./harness";
 
+const REASONING_MS = 300;
 const SUBSCRIBE = "conversation.subscribe";
 
 let cleanups: (() => unknown)[] = [];
@@ -56,7 +58,32 @@ describe("presence flow", () => {
     expect(running.logs.some((line) => line.includes("presence: carried"))).toBe(true);
   });
 
-  test.skip("acting is asserted during the election and thinking after it", () => undefined);
+  test("acting is asserted during the election and thinking after it", async () => {
+    const world = newWorld();
+    world.envelopes.set(AGENT_ID, envelopeFor(world.embodimentRefresh, {
+      available_acts: grantedActs([{ name: "project.list", description: "Lists projects.", kind: "read", admission: "whole" }]),
+    }));
+    world.acts.set("project_list", () => ({ text: JSON.stringify({ projects: ["acme"] }) }));
+    world.actDelayMs = REASONING_MS;
+    const fake = startFakePlatform(world);
+    cleanups.push(fake.stop);
+    const harness = new FakeHarness(async () => {
+      await Bun.sleep(REASONING_MS);
+      await elect(harness.charges[0]!.surface, "project_list", { limit: 5 });
+      await Bun.sleep(REASONING_MS);
+      return { outcome: "answered", text: "You have one project.", model: "m" };
+    });
+    const running = await runConductor(fake.address, world, await interiorFile(), { harness });
+    cleanups.push(running.stop);
+    await until(() => of(fake.requests, "notification.deliver").length > 0);
+    appendMessage(world, "t1", consoleMessage("t1", 0, "person-1", "what projects do we have?"));
+    await until(() => frames(world).some(ended), 10_000);
+    const engaged = frames(world).filter((frame) => frame.state === "engaged");
+    expect(engaged.map((frame) => frame.kind)).toEqual(["thinking", "acting", "thinking"]);
+    expect(engaged.map((frame) => frame.headline)).toEqual([undefined, "Reading project", undefined]);
+    const serialized = JSON.stringify(world.carried);
+    for (const interior of ["limit", "acme", "what projects", "one project"]) expect(serialized).not.toContain(interior);
+  });
 
   test("without conversation.subscribe the agent claims nothing", async () => {
     const world = newWorld();

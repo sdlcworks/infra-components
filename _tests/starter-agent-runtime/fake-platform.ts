@@ -80,6 +80,7 @@ export type FakeWorld = {
   acts: Map<string, (args: Record<string, unknown>) => ActAnswer>;
   actsAnswerJson?: boolean;
   actDelayMs?: number;
+  actRefusal?: Refusal;
   subscriptions: Set<string>;
   carried: { subject: string; frame: Record<string, unknown> }[];
   acked: Map<string, number>;
@@ -266,6 +267,7 @@ export function startFakePlatform(world: FakeWorld): { address: string; requests
         requests.push({ intent: "act", bearer, body: rpc, query, path: url.pathname, headers });
         if (bearer === undefined || !world.accessChains.has(bearer)) return new Response(null, { status: 401 });
         await Bun.sleep(world.actDelayMs ?? 0);
+        if (world.actRefusal) return refuse(world.actRefusal);
         return actReply(world, rpc);
       }
       if (url.pathname === "/realtime/observe" && request.method === "POST") {

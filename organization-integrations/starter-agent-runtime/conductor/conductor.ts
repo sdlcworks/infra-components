@@ -1,14 +1,16 @@
 import { createHash } from "node:crypto";
+import { refusedAct, type ActBridge } from "../bridge/bridge.ts";
 import { resolveCapacity, type StarterCapacity } from "../catalogue.ts";
-import type { EmbodimentHarness, Material, MountedSurface, ThreadCharge } from "../harness/face.ts";
+import type { EmbodimentHarness, Material, ThreadCharge } from "../harness/face.ts";
 import { ALLOCATED, allocationAttestation, clampCapacity, judgeAllocation, type AllocationVerdict } from "./allocation.ts";
 import type { Charge } from "./charge.ts";
 import { addressedAbove, composeTurn, CONSOLE_MESSAGE_STRUCTURE, occasionAbove, type ReasoningTurn } from "./context.ts";
 import type { AgentInterior, InteriorStore } from "./interior.ts";
 import { PACING, type Pacing } from "./pacing.ts";
-import { Presence } from "./presence.ts";
-import { TRANSPORT_FAULT, type Answer, type IntentName, type PlatformClient, type Refusal } from "./platform.ts";
+import { actHeadline, Presence } from "./presence.ts";
+import { TRANSPORT_FAULT, type ActOutcome, type Answer, type IntentName, type PlatformClient, type Refusal } from "./platform.ts";
 import {
+  ACT_NOT_GRANTED,
   ACT_SURFACE_LACKS_ATTENTION,
   Embodiment,
   EmbodimentRefused,
@@ -35,8 +37,9 @@ export const DELIVERY_WINDOW_SECONDS = 300;
 export const LEASE_WITHDRAWN_NOTICE = "I can't answer right now: this organization's AI provider credential for me has been withdrawn.";
 export const COGNITION_UNAVAILABLE_NOTICE = "I couldn't reach my AI provider just now. Please ask again in a moment.";
 export const MODEL_REFUSAL_NOTICE = "I can't help with that request.";
+const AGENT_TERMINAL = "agent_terminal";
 export const STOP_KINDS = [
-  "agent_terminal",
+  AGENT_TERMINAL,
   "agent_not_found",
   "agent_foreign_runtime",
   "identity_lineage_revoked",
@@ -125,7 +128,7 @@ type Deps = {
   client: PlatformClient;
   store: InteriorStore;
   harness: EmbodimentHarness;
-  bridge: { mount(agentId: string): MountedSurface };
+  bridge: ActBridge;
   log?: (line: string) => void;
   pacing?: Partial<Pacing>;
 };
@@ -145,6 +148,7 @@ class AgentRun {
   private cursorPersistedAt = 0;
   private readonly elsewhere = new Map<string, number>();
   private presence: Presence | undefined;
+  private current: { threadId: string; anchor: number | undefined } | undefined;
 
   constructor(
     private readonly agentId: string,
@@ -218,7 +222,11 @@ class AgentRun {
     return {
       agentId: this.agentId,
       charter: this.envelope.definition.charter,
-      surface: this.deps.bridge.mount(this.agentId),
+      surface: this.deps.bridge.mount(
+        this.agentId,
+        this.envelope.available_acts ?? [],
+        (act, input) => this.embodyElection(act, input),
+      ),
     };
   }
 
@@ -327,6 +335,7 @@ class AgentRun {
     if (this.heartbeat !== undefined) clearInterval(this.heartbeat);
     this.stop.abort();
     await this.retire();
+    this.deps.bridge.unmount(this.agentId);
     await this.deps.store.update((draft) => {
       delete draft.agents[this.agentId];
     });
@@ -357,6 +366,36 @@ class AgentRun {
     }
     if (!answer.ok && isStopKind(answer.refusal.kind)) return this.finish();
     return answer;
+  }
+
+  private async embodyElection(act: string, input: unknown): Promise<ActOutcome> {
+    const { current } = this;
+    const granted = (this.deps.store.read().agents[this.agentId]?.envelope.available_acts ?? []).find(({ name }) => name === act);
+    if (current === undefined || granted === undefined) return refusedAct(ACT_NOT_GRANTED, act);
+    this.presence?.engage(current.threadId, "acting", { headline: actHeadline(granted), anchor: current.anchor });
+    try {
+      return await this.perform(act, input);
+    } catch (error) {
+      if (error instanceof AgentStopped) return refusedAct(AGENT_TERMINAL, act);
+      if (error instanceof EmbodimentRefused) return refusedAct(error.kind, act);
+      throw error;
+    } finally {
+      if (this.current === current) this.presence?.engage(current.threadId, "thinking", { anchor: current.anchor });
+    }
+  }
+
+  private async perform(act: string, input: unknown): Promise<ActOutcome> {
+    let answer: Answer<ActOutcome>;
+    try {
+      answer = await this.embodiment.perform(act, input);
+    } catch (error) {
+      if (error instanceof EmbodimentRefused && isStopKind(error.kind)) return this.finish();
+      throw error;
+    }
+    if (answer.ok) return answer.value;
+    if (isStopKind(answer.refusal.kind)) return this.finish();
+    if (answer.refusal.kind !== ACT_NOT_GRANTED) this.deps.log(`agent ${this.agentId} act ${act} refused: ${answer.refusal.kind}`);
+    return refusedAct(answer.refusal.kind, answer.refusal.message);
   }
 
   private async deliverOnce(): Promise<void> {
@@ -533,8 +572,13 @@ class AgentRun {
     if (turn === null) return null;
     const anchor = occasionAbove(truth.messages, heldIdentityId, answered) ?? undefined;
     this.presence?.engage(threadId, "thinking", { anchor });
-    const answer = await this.converse(turn, capacity, threadId, turn.includedFrontier);
-    return answer === null ? null : { ...answer, frontier: turn.includedFrontier };
+    this.current = { threadId, anchor };
+    try {
+      const answer = await this.converse(turn, capacity, threadId, turn.includedFrontier);
+      return answer === null ? null : { ...answer, frontier: turn.includedFrontier };
+    } finally {
+      this.current = undefined;
+    }
   }
 
   private async disclose(): Promise<Material | { refusal: Refusal }> {

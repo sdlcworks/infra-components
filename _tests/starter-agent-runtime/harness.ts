@@ -1,6 +1,7 @@
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { ActBridge } from "../../organization-integrations/starter-agent-runtime/bridge/bridge";
 import { Conductor } from "../../organization-integrations/starter-agent-runtime/conductor/conductor";
 import type { Pacing } from "../../organization-integrations/starter-agent-runtime/conductor/pacing";
 import { InteriorStore } from "../../organization-integrations/starter-agent-runtime/conductor/interior";
@@ -38,12 +39,13 @@ export async function runConductor(
   const logs: string[] = [];
   const harness = opts.harness ?? new FakeHarness();
   const controller = new AbortController();
+  const bridge = await ActBridge.start({ port: 0, log: (line) => logs.push(line) });
   const conductor = new Conductor({
     charge: { address, runtime: RUNTIME, standingCredentialFile: "", interiorFile: file, pollSeconds: 0.1 },
     client: new PlatformClient({ address }),
     store,
     harness,
-    bridge: { mount: () => ({ url: "", headers: {} }) },
+    bridge,
     ...(opts.pacing ? { pacing: opts.pacing } : {}),
     log: (line) => logs.push(line),
   });
@@ -56,6 +58,7 @@ export async function runConductor(
     stop: async () => {
       controller.abort();
       await done;
+      await bridge.stop();
     },
   };
 }
