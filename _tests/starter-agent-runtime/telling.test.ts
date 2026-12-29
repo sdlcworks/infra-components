@@ -3,7 +3,7 @@ import { resolveCapacity } from "../../organization-integrations/starter-agent-r
 import { addressedAbove, composeTurn } from "../../organization-integrations/starter-agent-runtime/conductor/context";
 import { judgeEvent, judgeParticipation, typeKey } from "../../organization-integrations/starter-agent-runtime/conductor/telling";
 import { EventRecord, MessageView, ThreadProjection } from "../../organization-integrations/starter-agent-runtime/conductor/wire";
-import { AGENT_ID, agentEvent, appendMessage, consoleMessage, HELD_IDENTITY_ID, messageEvent, newWorld, PROJECT_ID, startFakePlatform } from "./fake-platform";
+import { AGENT_ID, agentEvent, appendMessage, consoleMessage, HELD_IDENTITY_ID, envelopeFor, messageEvent, newWorld, PROJECT_ID, startFakePlatform } from "./fake-platform";
 import { interiorFile, of, runConductor, until } from "./harness";
 
 const capacity = (() => {
@@ -116,6 +116,22 @@ describe("telling judgment and context", () => {
       { role: "user", text: "second" },
     ]);
     expect(turn.includedFrontier).toBe(2);
+  });
+
+  test("a history the read left out is paged in whole, up to the window", async () => {
+    const world = newWorld();
+    world.readsWithoutMessages = true;
+    world.envelopes.set(AGENT_ID, envelopeFor(world.embodimentRefresh, { configuration: { history_window_messages: 300 } }));
+    for (let i = 1; i <= 249; i++) world.threads.get("t1")!.messages.push({ ...consoleMessage("t1", i, "person-1", `said-${i}.`), position: i });
+    const fake = startFakePlatform(world);
+    cleanups.push(fake.stop);
+    const running = await runConductor(fake.address, world, await interiorFile());
+    cleanups.push(running.stop);
+    await until(() => of(fake.requests, "notification.deliver").length > 0);
+    appendMessage(world, "t1", consoleMessage("t1", 0, "person-1", "said-250."));
+    await until(() => running.harness.tellings.length === 1);
+    expect(of(fake.requests, "conversation.history").map(({ query }) => query.before_position)).toEqual(["251", "51"]);
+    for (const position of [1, 50, 51, 250]) expect(running.harness.tellings[0]!.telling.text).toContain(`said-${position}.`);
   });
 
   test("participation is checked at reading", () => {

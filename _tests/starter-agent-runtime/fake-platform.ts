@@ -60,6 +60,7 @@ export type ActAnswer =
   | { rpcError: { code: number; message: string } };
 
 export type FakeWorld = {
+  readsWithoutMessages?: boolean;
   resource: string;
   tokens: Map<string, { sub: string; next: string; chain: "standing" | "embodiment" }>;
   accessChains: Map<string, "standing" | "embodiment">;
@@ -367,7 +368,7 @@ export function startFakePlatform(world: FakeWorld): { address: string; requests
           const thread = world.threads.get(route.params.thread_id!);
           if (!thread || world.projects[route.params.project_name!] !== thread.project_id) return refuse({ status: 404, kind: "conversation_not_found" });
           const after = Number(query.after_position ?? 0);
-          const messages = thread.messages.filter((m) => m.position > after);
+          const messages = world.readsWithoutMessages ? [] : thread.messages.filter((m) => m.position > after);
           const frontier = thread.messages.reduce((max, m) => Math.max(max, m.position), 0);
           return rendered({ thread: { thread_id: thread.thread_id, project_id: thread.project_id, created_at: new Date().toISOString(), context: {}, participant_agent_ids: thread.participant_agent_ids, messages, frontier } });
         }

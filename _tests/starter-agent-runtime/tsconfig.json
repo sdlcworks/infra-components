@@ -3,11 +3,15 @@
   "compilerOptions": {
     "noEmit": true,
     "rootDir": "../..",
-    "allowImportingTsExtensions": true
+    "allowImportingTsExtensions": true,
+    "target": "es2022",
+    "resolveJsonModule": true
   },
   "include": [
     "../../providers/starter/index.ts",
     "../../organization-integrations/starter-agent-runtime/**/*.ts",
-    "./*.ts"
+    "./*.ts",
+    "../conduction-host/*.ts",
+    "../../apps/conduction-host/*.ts"
   ]
 }
