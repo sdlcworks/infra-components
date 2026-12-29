@@ -110,6 +110,7 @@ describe.skipIf(HARNESS_DIR === undefined)("the pinned harness under the sealed 
     await bridge?.stop();
     await starter?.stop();
     await cognition?.stop();
+    expect(cognition?.aside.length ?? 0).toBe(0);
     await rm(root, { recursive: true, force: true });
   });
 
@@ -268,6 +269,18 @@ describe.skipIf(HARNESS_DIR === undefined)("the pinned harness under the sealed 
     const expression = await tell("counted", anthropic("lease-counted"), "hi", (_heard, earlier) =>
       ({ ...(earlier.length < 2 ? call("mcp__acts__project_list", {}) : say("counted")), usage }));
     expect(expression).toMatchObject({ outcome: "answered", consumption: { input_tokens: 33, output_tokens: 21 } });
+  });
+
+  test("one telling asks cognition exactly its attested rounds, and nothing after", async () => {
+    await charge("attested");
+    const usage = { input_tokens: 11, output_tokens: 7 };
+    const before = cognition.heard.length;
+    const expression = await tell("attested", anthropic("lease-attested"), "hi", (_heard, earlier) =>
+      ({ ...(earlier.length === 0 ? call("mcp__acts__project_list", {}) : say("attested")), usage }));
+    await Bun.sleep(SETTLED_MS);
+    expect(expression).toMatchObject({ consumption: { input_tokens: 22, output_tokens: 14 } });
+    expect(cognition.heard.length - before).toBe(2);
+    expect(cognition.aside.map(({ credential }) => credential)).toEqual([]);
   });
 
   test("each of the five effort levels is accepted for a custom model", async () => {
