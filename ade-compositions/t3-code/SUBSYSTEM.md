@@ -46,7 +46,10 @@ definition: >
   arcs, and the boundaries that are never bypassed: every platform act
   goes through the door, providers are never approached directly, and
   code moves only by push to the platform-bound repository under the
-  platform-issued credential. The guide is seeded idempotently where the
+  platform-issued credential — finishing itself including that push:
+  work is finished only once it stands on the environment's own code
+  branch, while sending it onward stays the person's act.
+  The guide is seeded idempotently where the
   seat's agent reads instructions, drifted guide text is restored to the
   shipped words, and a guide that cannot seed is a named standing of this
   node, never a stopped environment. The agent orchestrator it
@@ -128,9 +131,16 @@ outputs:
       surroundings for the agents seated there: the platform's one door —
       the terminal client on the seat's path, acting under the run's own
       machine-session custody — and the one guide naming the platform's
-      capabilities, the orchestration arcs, and the never-bypassed
-      boundaries. Flows outward because an agent chooses its acts by what
-      it reads before it acts, so the boundaries must already stand where
+      capabilities, the orchestration arcs, the never-bypassed
+      boundaries, and the finishing rule: work the person asked for
+      counts as finished only once it stands pushed on the environment's
+      own code branch, so the seated agent commits and pushes what it
+      changed as part of finishing — to that branch alone, never by
+      force — and says that it pushed or why it did not, while sending a
+      change request stays the person's own act and the machine itself
+      never pushes by any act of this node's. Flows outward because an
+      agent chooses its acts by what it reads before it acts, so the
+      boundaries must already stand where
       instructions are read; the orientation carries direction and
       placement, never a secret of its own, and a guide that cannot seed
       is this node's named standing, never silence.
