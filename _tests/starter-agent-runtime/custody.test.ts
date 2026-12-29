@@ -6,7 +6,7 @@ import {
   MODEL_REFUSAL_NOTICE,
 } from "../../organization-integrations/starter-agent-runtime/conductor/conductor";
 import type { Expression } from "../../organization-integrations/starter-agent-runtime/harness/face";
-import { FakeHarness, type Script } from "./fake-harness";
+import { elect, FakeHarness, type Script } from "./fake-harness";
 import { AGENT_ID, appendMessage, consoleMessage, newWorld, RUNTIME, startFakePlatform } from "./fake-platform";
 import { attests, interiorFile, of, runConductor, until } from "./harness";
 
@@ -76,6 +76,18 @@ describe("custody", () => {
     await until(() => replies().length === 1);
     expect(replies()[0]!.text).toBe(COGNITION_UNAVAILABLE_NOTICE);
     expect(harness.tellings.length).toBe(2);
+  });
+
+  test("a credential refused after an embodied act is not retold", async () => {
+    const { harness, running, ask, replies } = await leasedWorld(async ({ agentId }) => {
+      await elect(harness.charges.find((charge) => charge.agentId === agentId)!.surface, "conversation_read", { project_name: "p", thread_id: "t1" });
+      return { outcome: "credential-refused" };
+    });
+    ask("hi");
+    await until(() => replies().length === 1);
+    expect(replies()[0]!.text).toBe(COGNITION_UNAVAILABLE_NOTICE);
+    expect(harness.tellings.length).toBe(1);
+    expect(running.logs.some((line) => /^agent a1 telling concluded outcome=credential-refused model=notice ms=\d+$/.test(line))).toBe(true);
   });
 
   test("a withdrawn lease is answered without a telling", async () => {

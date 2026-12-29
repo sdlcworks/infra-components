@@ -125,7 +125,7 @@ export function sweepOrder(rows: SweptRow[]): string[] {
 }
 
 type Deps = {
-  charge: Charge;
+  charge: Pick<Charge, "runtime" | "pollSeconds">;
   client: PlatformClient;
   store: InteriorStore;
   harness: EmbodimentHarness;
@@ -607,6 +607,7 @@ class AgentRun {
       key: replyIdentity(this.agentId, threadId, frontier).append_key,
       ...tellingText(turn),
     };
+    const electedBefore = this.deps.bridge.elections(this.agentId);
     let retold = false;
     while (true) {
       const material = await this.disclose();
@@ -616,7 +617,10 @@ class AgentRun {
       if (!this.deps.harness.supports(material.provider_label)) {
         return this.fault(`cognition-provider-unsupported:${material.provider_label}`);
       }
+      const began = Date.now();
       const expression = await this.deps.harness.converse(this.agentId, material, capacity, telling, this.stop.signal);
+      const model = expression.outcome === "answered" ? expression.model : NOTICE_MODEL;
+      this.deps.log(`agent ${this.agentId} telling concluded outcome=${expression.outcome} model=${model} ms=${Date.now() - began}`);
       switch (expression.outcome) {
         case "answered":
           if (expression.consumption !== undefined) {
@@ -631,7 +635,7 @@ class AgentRun {
         case "stopped":
           return null;
         case "credential-refused":
-          if (retold) return unavailable;
+          if (retold || this.deps.bridge.elections(this.agentId) > electedBefore) return unavailable;
           retold = true;
       }
     }
@@ -642,6 +646,7 @@ export class Conductor {
   private readonly deps: RunDeps;
   private readonly standing: Standing;
   private readonly running = new Map<string, Promise<void>>();
+  private pendingOkAt: number | undefined;
 
   constructor(deps: Deps) {
     this.deps = {
@@ -650,6 +655,10 @@ export class Conductor {
       pacing: { ...PACING, ...deps.pacing },
     };
     this.standing = new Standing(deps.client, deps.store, deps.charge.runtime);
+  }
+
+  get lastPendingOkAt(): number | undefined {
+    return this.pendingOkAt;
   }
 
   async run(signal: AbortSignal): Promise<void> {
@@ -683,6 +692,7 @@ export class Conductor {
       this.deps.log(`pending refused: ${pending.refusal.kind}`);
       return;
     }
+    this.pendingOkAt = Date.now();
     for (const demand of pending.value) {
       if (signal.aborted) return;
       if (this.running.has(demand.agent_id) || this.deps.store.read().agents[demand.agent_id]) continue;
@@ -715,6 +725,7 @@ export class Conductor {
         frontier: {},
       };
     });
+    this.deps.log(`claimed ${envelope.agent_id}`);
     this.start(envelope.agent_id, signal);
   }
 }

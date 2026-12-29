@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { FakeHarness } from "./fake-harness";
+import { FakeHarness, untilAborted } from "./fake-harness";
 import {
   AGENT_ID,
   ALL_ACTS,
@@ -218,6 +218,27 @@ describe("at-claim participation sweep", () => {
     expect(appends.length).toBe(2);
     expect(appends.map(appendKey)).toEqual(["starter-agent-runtime:a1:t1:1", "starter-agent-runtime:a1:t1:2"]);
     expect(running.store.read().agents[AGENT_ID]!.frontier.t1).toBe(2);
+  });
+
+  test("a restart mid-telling answers once, from the sweep", async () => {
+    const world = sweepingWorld();
+    seedPreAdmission(world, "t1", "hello");
+    const fake = startFakePlatform(world);
+    cleanups.push(fake.stop);
+    const file = await interiorFile();
+    const cut = new FakeHarness(({ signal }) => untilAborted(signal));
+    const first = await runConductor(fake.address, world, file, { harness: cut });
+    await until(() => cut.tellings.length === 1);
+    await first.stop();
+    expect(of(fake.requests, "conversation.append").length).toBe(0);
+
+    const second = await runConductor(fake.address, world, file);
+    cleanups.push(second.stop);
+    await until(() => second.store.read().agents[AGENT_ID]?.cursor === world.ledger.at(-1)!.cursor);
+    await Bun.sleep(200);
+    expect(of(fake.requests, "conversation.append").map(appendKey)).toEqual(["starter-agent-runtime:a1:t1:1"]);
+    expect(second.harness.tellings[0]!.telling.key).toBe(cut.tellings[0]!.telling.key);
+    expect(of(fake.requests, "agent.conduction.claim").length).toBe(1);
   });
 
   test("restart re-tells nothing answered and answers what landed during downtime once", async () => {

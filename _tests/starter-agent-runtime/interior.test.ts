@@ -16,43 +16,80 @@ function deferred() {
   return { promise, resolve };
 }
 
+const charged = {
+  SDLC_PLATFORM_ADDRESS: "http://p",
+  STARTER_RUNTIME: "starter-agent-runtime",
+  STARTER_STANDING_CREDENTIAL: JSON.stringify(seed),
+  STARTER_INTERIOR_FILE: "/i",
+  STARTER_HARNESS_EXECUTABLE: "/h/t3",
+  STARTER_HARNESS_PATH: "/h/bin:/bin",
+  STARTER_HARNESS_HOME: "/h/home",
+  STARTER_HARNESS_WORK: "/h/work",
+};
+
 describe("charge and carried interior", () => {
   test("readCharge names every missing variable", () => {
     expect(readCharge({})).toEqual({
       ok: false,
-      missing: ["SDLC_PLATFORM_ADDRESS", "STARTER_RUNTIME", "STARTER_STANDING_CREDENTIAL_FILE", "STARTER_INTERIOR_FILE"],
+      missing: Object.keys(charged),
     });
   });
 
   test("reads the optional openrouter wire model", () => {
-    const base = { SDLC_PLATFORM_ADDRESS: "http://p", STARTER_RUNTIME: "starter-agent-runtime", STARTER_STANDING_CREDENTIAL_FILE: "/s", STARTER_INTERIOR_FILE: "/i" };
-    const set = readCharge({ ...base, STARTER_OPENROUTER_WIRE_MODEL: " z-ai/glm-5.3:free " });
+    const set = readCharge({ ...charged, STARTER_OPENROUTER_WIRE_MODEL: " z-ai/glm-5.3:free " });
     expect(set.ok && set.charge.openrouterWireModel).toBe("z-ai/glm-5.3:free");
-    const unset = readCharge(base);
+    const unset = readCharge(charged);
     expect(unset.ok && "openrouterWireModel" in unset.charge).toBe(false);
-    const blank = readCharge({ ...base, STARTER_OPENROUTER_WIRE_MODEL: "  " });
+    const blank = readCharge({ ...charged, STARTER_OPENROUTER_WIRE_MODEL: "  " });
     expect(blank.ok && "openrouterWireModel" in blank.charge).toBe(false);
   });
 
   test("defaults poll to 2", () => {
-    const charge = readCharge({
-      SDLC_PLATFORM_ADDRESS: "http://p",
-      STARTER_RUNTIME: "starter-agent-runtime",
-      STARTER_STANDING_CREDENTIAL_FILE: "/s",
-      STARTER_INTERIOR_FILE: "/i",
-    });
+    const charge = readCharge(charged);
     expect(charge.ok && charge.charge.pollSeconds).toBe(2);
   });
 
-  test("open seeds once and prefers stored state", async () => {
+  test("an unreadable standing credential is refused without printing it", () => {
+    for (const unreadable of ["secret-standing", JSON.stringify({ refresh_token: "secret-standing" })]) {
+      const refused = readCharge({ ...charged, STARTER_STANDING_CREDENTIAL: unreadable });
+      expect(refused).toEqual({ ok: false, unreadable: "STARTER_STANDING_CREDENTIAL" });
+    }
+  });
+
+  test("the harness is given a lesser uid only when one is named", () => {
+    const harness = { executable: "/h/t3", searchPath: "/h/bin:/bin", home: "/h/home", work: "/h/work" };
+    expect(readCharge(charged)).toMatchObject({ ok: true, charge: { standing: seed, harness } });
+    const named = readCharge({ ...charged, STARTER_HARNESS_UID: "10001" });
+    expect(named.ok && named.charge.harness).toEqual({ ...harness, uid: 10001 });
+  });
+
+  test("the stored, rotated standing is preferred while the seed is the same", async () => {
     const file = await tempFile();
     const first = await InteriorStore.open(file, seed);
     await first.update((draft) => {
       draft.standing.refresh_token = "rotated";
     });
     await first.flush();
-    const second = await InteriorStore.open(file, { refresh_token: "other", client_id: "c" });
+    const second = await InteriorStore.open(file, seed);
     expect(second.read().standing.refresh_token).toBe("rotated");
+  });
+
+  test("a different seed replaces the standing and keeps the agents", async () => {
+    const file = await tempFile();
+    const first = await InteriorStore.open(file, seed);
+    await first.update((draft) => {
+      draft.standing.refresh_token = "rotated";
+      draft.agents.a = {
+        agent_id: "a", admitted_at: "", claimed_at: "", envelope: {} as never,
+        embodiment: { refresh_token: "e", client_id: "", held_identity_id: "" }, attention_attached: true, frontier: { t: 4 },
+      };
+    });
+    await first.flush();
+    const renewed = { refresh_token: "seed-2", client_id: "c2" };
+    await InteriorStore.open(file, renewed);
+    const { standing, agents } = JSON.parse(await readFile(file, "utf8"));
+    expect(standing).toEqual(renewed);
+    expect(agents.a).toMatchObject({ embodiment: { refresh_token: "e" }, frontier: { t: 4 } });
   });
 
   test("persists the rotated refresh token once flushed", async () => {

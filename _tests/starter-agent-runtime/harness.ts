@@ -41,7 +41,7 @@ export async function runConductor(
   const controller = new AbortController();
   const bridge = await ActBridge.start({ port: 0, log: (line) => logs.push(line) });
   const conductor = new Conductor({
-    charge: { address, runtime: RUNTIME, standingCredentialFile: "", interiorFile: file, pollSeconds: 0.1 },
+    charge: { runtime: RUNTIME, pollSeconds: 0.1 },
     client: new PlatformClient({ address }),
     store,
     harness,
