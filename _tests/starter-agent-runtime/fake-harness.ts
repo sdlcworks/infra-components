@@ -7,23 +7,18 @@ import type {
   Telling,
   ThreadCharge,
 } from "../../organization-integrations/starter-agent-runtime/harness/face";
+import { starterCognitionText } from "../../organization-integrations/starter-agent-runtime/harness/starter-cognition";
 
 export type ToldCall = { agentId: string; material: Material; capacity: StarterCapacity; telling: Telling; signal: AbortSignal };
 export type Script = (call: ToldCall) => Expression | Promise<Expression>;
 
 const SUPPORTED = ["anthropic", "openrouter", "starter"];
-const LAST_TEXT_LIMIT = 200;
 // Reasoning is never instant: a thinking assertion needs a moment to be carried before it ends.
 const REASONING_LATENCY_MS = 60;
 
-export function echoOf(text: string): string {
-  const lines = text.split("\n").filter((line) => line.startsWith("{")).map((line) => JSON.parse(line) as { text: string });
-  return `Starter runtime here. I read ${lines.length} message(s) in this thread; the latest says: "${lines.at(-1)!.text.slice(0, LAST_TEXT_LIMIT)}"`;
-}
-
 const echoing: Script = async ({ telling }) => {
   await Bun.sleep(REASONING_LATENCY_MS);
-  return { outcome: "answered", text: echoOf(telling.text), model: "starter" };
+  return { outcome: "answered", text: starterCognitionText(telling.text), model: "starter" };
 };
 
 export const untilAborted = (signal: AbortSignal) =>
