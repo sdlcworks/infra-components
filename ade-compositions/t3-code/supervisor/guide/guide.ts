@@ -19,6 +19,12 @@ change request or use any platform capability, read \`~/.claude/skills/sdlc/SKIL
 - Act on the platform only through the \`sdlc\` command.
 - Never use \`gh\`, a code host's API or website, or any provider's own tools, keys or console. The one exception
   is \`git push\` to the repository already checked out here.
+- Finishing includes pushing. Work is not finished while it sits only on this machine's disk. When the work the
+  person asked for is done and files changed, commit it and run \`git push\` in each repository you changed, before
+  you say it is done. Then say what you pushed, or why you could not. Skip this only if the person asks you to.
+- Use plain \`git push\`, with nothing after it. Push only the branch that was checked out here for you, which is this
+  environment's code branch. Never push another branch, and never force.
+- Pushing is not sending. Send a change request only when the person asks.
 - Approve or apply a change request only when the person asks you to.
 `;
 

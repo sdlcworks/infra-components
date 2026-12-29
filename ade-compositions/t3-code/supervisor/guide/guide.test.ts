@@ -32,6 +32,19 @@ test("the note gives the boundaries and the skill file, then how to show a runni
   assert.ok(note.endsWith(`asks you to.\n\n${preview}`));
 });
 
+test("finishing work means pushing it, to the environment's own branch and never by force", () => {
+  const read = (text: string) => text.replace(/\s+/g, " ");
+  assert.ok(read(note).includes("Finishing includes pushing."));
+  assert.ok(read(note).includes("commit it and run `git push` in each repository you changed, before you say it is done."));
+  assert.ok(read(note).includes("Never push another branch, and never force."));
+  assert.ok(shipped.indexOf("## When you finish work") > 0);
+  assert.ok(shipped.indexOf("## When you finish work") < shipped.indexOf("## Send work upstream"));
+  for (const text of [note, shipped]) {
+    assert.doesNotMatch(text, /git push (?:origin|-)/);
+    assert.doesNotMatch(text, /--force|push -f\b/);
+  }
+});
+
 test("the shipped skill is one Claude discovers and never sends an agent to a provider", () => {
   assert.ok(shipped.startsWith("---\nname: sdlc\n"));
   assert.ok(!shipped.includes("gh pr"));

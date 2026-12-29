@@ -1,6 +1,6 @@
 ---
 name: sdlc
-description: How to use the SDLC platform from this machine. Use when the person wants to push, send work upstream, open or check a change request or pull request, share a running server, or see what the platform can do.
+description: How to use the SDLC platform from this machine. Use when you finish work, or when the person wants to push, send work upstream, open or check a change request or pull request, share a running server, or see what the platform can do.
 ---
 
 # Using the SDLC platform from this machine
@@ -23,16 +23,42 @@ sdlc branch-definition-lineage read --in '{"project_name":"P","branch_name":"B"}
 sdlc branch list --in '{"project_name":"P","include_deleted":false}'                # its name
 ```
 
+## When you finish work
+
+Work is finished when it is committed and pushed to this environment's code branch, not while it sits only on this
+machine's disk. In each repository you changed:
+
+1. If `git config user.email` prints nothing, set the person's name and email from `user.full_name` and `user.email`
+   in `sdlc user read --in '{}'`.
+
+   ```sh
+   git config user.name "FULL NAME"
+   git config user.email "EMAIL"
+   ```
+
+2. Commit the work itself, on the branch that was checked out here for you. Never commit secrets or build output.
+
+3. Push, with nothing after the command:
+
+   ```sh
+   git push
+   ```
+
+Then tell the person what you pushed: the repository, the branch and the commits.
+
+- **The push is rejected because the branch moved:** run `git pull --rebase`, then push once more. If there is a
+  conflict, stop and tell the person.
+- **Git says the branch has no upstream:** you are not on this environment's branch. Do not run the command git
+  suggests. Bring your commits to the branch that was checked out here for you, and push that.
+- Never force a push, and never push another branch.
+
+Pushing does not send anything to the parent. Send only when the person asks.
+
 ## Send work upstream
 
 Only pushed commits are sent.
 
-1. Commit and push every repository you changed, on the branch already checked out. If git asks who you are, use the
-   person's name and email from `sdlc user read --in '{}'`.
-
-   ```sh
-   git push origin HEAD
-   ```
+1. Commit and push every repository you changed, as in "When you finish work".
 
 2. Take a snapshot. Keep the `identity` inside `record`.
 
