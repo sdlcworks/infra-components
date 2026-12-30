@@ -1,7 +1,8 @@
 // sdlc:claim rel:ade-compositions/t3-code=resident-coordinate-registration=env:platform-intent-surface
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { REGISTER_RETRY_MS } from "./main.ts";
+import { REGISTER_RETRY_MIN_MS, REGISTER_RETRY_MS } from "./main.ts";
+import { PlatformRefused } from "./platform/cli.ts";
 import { COORDINATE, HTTP_ADDRESS, World } from "./resident-fixture.test.ts";
 
 test("the resident registers its private address and coordinate once per boot", async () => {
@@ -24,16 +25,43 @@ test("re-registers after the private address changes", async () => {
 
 test("a refused registration is retried after its interval", async () => {
   const world = new World();
-  world.refuse.register = "platform-unavailable";
-  const resident = world.resident();
+  const begun = world.now;
+  const attempts: number[] = [];
+  let refused = true;
+  const resident = world.resident({
+    lane: {
+      pending: async () => [],
+      deliver: async () => "delivered",
+      register: async () => {
+        attempts.push(world.now - begun);
+        if (refused) throw new PlatformRefused("platform-unavailable");
+      },
+      attest: async () => {},
+    },
+  });
   await resident.tick();
-  delete world.refuse.register;
+  for (const due of [3000, 9000, 21_000, 45_000, 75_000]) {
+    const made = attempts.length;
+    world.now = begun + due - 1;
+    await resident.tick();
+    assert.equal(attempts.length, made);
+    world.now = begun + due;
+    await resident.tick();
+  }
+  assert.deepEqual(attempts, [0, 3000, 9000, 21_000, 45_000, 75_000]);
+  refused = false;
+  world.now = begun + 75_000 + REGISTER_RETRY_MS;
   await resident.tick();
-  assert.equal(world.registrations.length, 0);
-  assert.deepEqual(world.latest(), { engine: { standing: "unmet", reason: "edge-unregistered" } });
-  world.now += REGISTER_RETRY_MS;
+  refused = true;
+  world.address = { ...HTTP_ADDRESS, host: "10.0.0.9" };
   await resident.tick();
-  assert.equal(world.registrations.length, 1);
+  assert.equal(attempts.length, 8);
+  world.now += REGISTER_RETRY_MIN_MS - 1;
+  await resident.tick();
+  assert.equal(attempts.length, 8);
+  world.now += 1;
+  await resident.tick();
+  assert.equal(attempts.length, 9);
 });
 
 test("a grounded https coordinate is registered once and re-registered when it changes", async () => {

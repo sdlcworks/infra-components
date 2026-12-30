@@ -86,6 +86,7 @@ export class World {
         attest: async attestation => { this.#refuse("attest"); this.attestations.push(attestation); },
       },
       prepare: async () => {},
+      prepareBrowser: async () => {},
       t3: {
         running: () => this.running,
         start: env => { this.starts.push(env); this.running = true; },

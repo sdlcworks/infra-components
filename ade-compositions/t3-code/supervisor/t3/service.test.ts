@@ -6,7 +6,7 @@ import type { ChildProcess } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { privateAddress, seatToolPaths, servingAddress, t3Environment, T3Server } from "./service.ts";
+import { privateAddress, runExecutable, seatToolPaths, servingAddress, t3Environment, T3Server } from "./service.ts";
 
 test("T3 serves on every interface of the private port with telemetry off and the provider key in its environment", () => {
   assert.deepEqual(t3Environment("/holder", 6768, { OPENROUTER_API_KEY: "sk" }, []), {
@@ -76,4 +76,13 @@ test("a grounded serving address is used without consulting IMDS", async () => {
   const serving = { scheme: "https" as const, host: "6768-sbx1.e2b.app", port: 443 };
   assert.deepEqual(await servingAddress({ serving, adePort: 6768 }, refuse), serving);
   assert.deepEqual(await servingAddress({ serving: null, adePort: 6768 }, request("10.0.0.5")), { scheme: "http", host: "10.0.0.5", port: 6768 });
+});
+
+test("a stopping resident is not held open by a command it runs", async () => {
+  const controller = new AbortController();
+  const running = runExecutable(process.execPath, ["-e", "setTimeout(()=>{},60000)"], {}, 60_000, controller.signal);
+  const abortedAt = Date.now();
+  controller.abort();
+  await assert.rejects(running, /supervisor-executable-failed/);
+  assert.ok(Date.now() - abortedAt < 1000);
 });

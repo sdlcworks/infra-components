@@ -26,10 +26,12 @@ import {
 import { judge, removeTestimony, writeTestimony, type Testimony } from "./testimony.ts";
 
 export const PAIRING_POLL_INTERVAL = 3000;
+export const STARTING_POLL_INTERVAL = 500;
 export const PAIRING_MINT_TTL_SECONDS = 1800;
 export const PAIRING_ENVELOPE_TTL_MS = 30 * 60 * 1000;
 export const PAIRING_LABEL = "sdlc-console";
 export const ATTEST_INTERVAL_MS = 60_000;
+export const REGISTER_RETRY_MIN_MS = 3000;
 export const REGISTER_RETRY_MS = 30_000;
 export const PROJECT_RETRY_MS = 5000;
 export const SIGTERM_GRACE_MILLISECONDS = 30_000;
@@ -49,6 +51,7 @@ export type ResidentDependencies = {
   bootId: string;
   lane: Lane;
   prepare: () => Promise<void>;
+  prepareBrowser: () => Promise<void>;
   t3: { running(): boolean; start(env: Record<string, string>): void; stop(graceMilliseconds: number): Promise<void> };
   healthy: () => Promise<boolean>;
   t3Environment: (provider: Record<string, string>) => Record<string, string>;
@@ -79,12 +82,14 @@ export class Resident {
   readonly #projects = new Set<string>();
   #nextProjectAt = 0;
   #prepared = false;
+  #browserBegun = false;
   #facetDigest: string | null = null;
   #t3Healthy = false;
   #starts = 0;
   #nextStartAt = 0;
   #registered: string | null = null;
   #nextRegisterAt = 0;
+  #registerRefusals = 0;
   #registrationRefusal: typeof EDGE_UNCONFIGURED | null = null;
   #sessionAwaited = false;
   #lastTestimony: string | null = null;
@@ -156,9 +161,11 @@ export class Resident {
     try {
       await this.#platform(() => this.#deps.lane.register(address, this.#coordinate));
       this.#registered = key;
+      this.#registerRefusals = 0;
       this.#registrationRefusal = null;
     } catch (error) {
-      this.#nextRegisterAt = this.#deps.now() + REGISTER_RETRY_MS;
+      this.#nextRegisterAt = this.#deps.now() + Math.min(REGISTER_RETRY_MIN_MS * 2 ** this.#registerRefusals, REGISTER_RETRY_MS);
+      this.#registerRefusals += 1;
       const kind = error instanceof PlatformRefused ? error.kind : "platform-unavailable";
       this.#registrationRefusal = kind === EDGE_UNCONFIGURED ? EDGE_UNCONFIGURED : null;
       this.#deps.report("registration-refused:" + kind);
@@ -256,9 +263,16 @@ export class Resident {
     if (this.#prepared) await this.#supervise(reseeded);
     if (this.#t3Healthy) await this.#register();
     await this.#testify().catch(() => this.#deps.report("testimony-unwritable"));
-    if (this.#t3Healthy) await this.#reconcileProjects();
     if (this.#t3Healthy) await this.#pair();
+    if (this.#t3Healthy) await this.#reconcileProjects();
     await this.#testify().catch(() => this.#deps.report("testimony-unwritable"));
+    this.#beginBrowser();
+  }
+
+  #beginBrowser(): void {
+    if (this.#registered === null || this.#browserBegun) return;
+    this.#browserBegun = true;
+    void this.#deps.prepareBrowser().catch(() => this.#deps.report("browser-host-unprepared"));
   }
 
   async attest(): Promise<void> {
@@ -306,7 +320,8 @@ export class Resident {
           await this.attest();
           nextAttest = this.#deps.now() + ATTEST_INTERVAL_MS;
         }
-        await wait(PAIRING_POLL_INTERVAL, signal);
+        const starting = this.#deps.t3.running() && !this.#t3Healthy;
+        await wait(starting ? STARTING_POLL_INTERVAL : PAIRING_POLL_INTERVAL, signal);
       }
     } finally {
       await this.#deps.removeTestimony().catch(() => this.#deps.report("testimony-unremovable"));
@@ -350,6 +365,14 @@ async function main(): Promise<void> {
   const stateDir = join(dirname(grounding.testimonyFile), "resident");
   const bootId = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
   const report = (reason: string): void => { process.stderr.write("ade-supervisor " + reason + "\n"); };
+  const timed = async <T>(phase: string, act: () => Promise<T>): Promise<T> => {
+    const begunAt = performance.now();
+    try {
+      return await act();
+    } finally {
+      report("timing:" + phase + "=" + Math.round(performance.now() - begunAt));
+    }
+  };
   const server = new T3Server(t3Executable(composition, home));
   const toolPaths = await seatToolPaths(grounding.cliPath, process.env.PATH);
   const serveEnvironment = (provider: Record<string, string>) =>
@@ -368,16 +391,27 @@ async function main(): Promise<void> {
     servePreviews(createPreviewServer(app => bindings.targetOf(app)), PREVIEW_DELIVERY_PORT, termination.signal, report);
   }
   const resident = new Resident({
-    grounding, bootId, lane, seeder, lease,
-    async prepare() {
-      await seedGuide(home, previewNote(grounding.edgeOrigin, grounding.adePort))
-        .catch(() => report("guide-unseeded"));
-      await ensureInstalled(composition, home, runExecutable);
-      await prepareBrowserHost(composition, home, runExecutable).catch(() => report("browser-host-unprepared"));
-      const policy = await deployPolicy({ check: async staged => { await runT3(["policy", "check", staged], 30_000); } })
-        .catch(() => { report("t3-policy-unavailable"); return null; });
-      if (policy !== null && !await policyServed(stateDir, policy)) await recordPolicyServed(stateDir, policy);
+    grounding, bootId, seeder, lease,
+    lane: {
+      pending: () => lane.pending(),
+      deliver: (sessionRef, envelope, expiresAt) => lane.deliver(sessionRef, envelope, expiresAt),
+      async register(address, coordinateValue) {
+        await lane.register(address, coordinateValue);
+        report("timing:registered=" + Math.round(performance.now()));
+      },
+      attest: attestation => lane.attest(attestation),
     },
+    async prepare() {
+      await timed("guide", () => seedGuide(home, previewNote(grounding.edgeOrigin, grounding.adePort)))
+        .catch(() => report("guide-unseeded"));
+      await timed("install", () => ensureInstalled(composition, home, runExecutable));
+      await timed("policy", async () => {
+        const policy = await deployPolicy({ check: async staged => { await runT3(["policy", "check", staged], 30_000); } })
+          .catch(() => { report("t3-policy-unavailable"); return null; });
+        if (policy !== null && !await policyServed(stateDir, policy)) await recordPolicyServed(stateDir, policy);
+      });
+    },
+    prepareBrowser: () => timed("browser", () => prepareBrowserHost(composition, home, runExecutable, termination.signal)),
     t3: server,
     healthy: () => healthy(grounding.adePort, fetch),
     t3Environment: serveEnvironment,

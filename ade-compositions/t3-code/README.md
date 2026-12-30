@@ -49,6 +49,27 @@ cd supervisor && node --experimental-strip-types --test
 
 Run them on a build host, not on a development machine.
 
+## Stand-up
+
+The supervisor prepares only what serving needs, in this order: the guide, the
+T3 install with its version check, the managed policy, T3 itself. While T3 is
+starting its health is asked every half second. Once it is healthy the
+supervisor registers, answers pending pairings, adds the workspace's checkouts
+as projects, and only then lets the browser host's packages and
+`t3 browser setup` converge in the background. That aide runs once per start; a
+failure is reported as `browser-host-unprepared` and the machine keeps serving.
+A refused registration is retried after 3 seconds, doubling to 30.
+
+The supervisor writes what each part took to its standard error, in whole
+milliseconds:
+
+| Line | Meaning |
+|---|---|
+| `timing:guide=`, `timing:install=`, `timing:policy=`, `timing:browser=` | how long that part took, whether or not it succeeded |
+| `timing:registered=` | from the process's start to an accepted registration |
+
+`scripts/measure-stand-up.ts` measures the whole on a disposable host.
+
 ## Managed runtime policy
 
 Before serving T3 the supervisor writes `/etc/t3code/policy.json`: every thread

@@ -16,10 +16,10 @@ const EXEC_MAX_BYTES = 65536;
 const INSTALL_TIMEOUT_MS = 110_000;
 const STOP_POLL_MS = 100;
 
-export type Runner = (file: string, args: string[], env: Record<string, string>, timeout?: number) => Promise<Buffer>;
+export type Runner = (file: string, args: string[], env: Record<string, string>, timeout?: number, signal?: AbortSignal) => Promise<Buffer>;
 
-export const runExecutable: Runner = (file, args, env, timeout = 8000) => new Promise((resolve, reject) => {
-  execFile(file, args, { env, encoding: "buffer", timeout, maxBuffer: EXEC_MAX_BYTES }, (error, stdout, stderr) => {
+export const runExecutable: Runner = (file, args, env, timeout = 8000, signal) => new Promise((resolve, reject) => {
+  execFile(file, args, { env, encoding: "buffer", timeout, signal, maxBuffer: EXEC_MAX_BYTES }, (error, stdout, stderr) => {
     stderr.fill(0);
     if (error) {
       stdout.fill(0);
@@ -133,9 +133,11 @@ if (needed.length) {
 }
 `;
 
-export async function prepareBrowserHost(composition: Pick<Composition, "t3Version">, home: string, run: Runner): Promise<void> {
-  await run(process.execPath, ["--input-type=commonjs", "-e", INSTALL_BROWSER_HOST, "--", JSON.stringify(BROWSER_HOST_PACKAGES)], { PATH: HOST_PATH }, 900_000);
-  await run(t3Executable(composition, home), ["browser", "setup", "--base-dir", t3Home(home)], { HOME: home, PATH: HOST_PATH }, 300_000);
+export async function prepareBrowserHost(
+  composition: Pick<Composition, "t3Version">, home: string, run: Runner, signal: AbortSignal,
+): Promise<void> {
+  await run(process.execPath, ["--input-type=commonjs", "-e", INSTALL_BROWSER_HOST, "--", JSON.stringify(BROWSER_HOST_PACKAGES)], { PATH: HOST_PATH }, 900_000, signal);
+  await run(t3Executable(composition, home), ["browser", "setup", "--base-dir", t3Home(home)], { HOME: home, PATH: HOST_PATH }, 300_000, signal);
 }
 
 export async function healthy(port: number, request: typeof fetch): Promise<boolean> {

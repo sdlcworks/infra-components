@@ -6,8 +6,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { setImmediate as settle } from "node:timers/promises";
 import { DELIVERY_GRACE_MS } from "./cognition/lease.ts";
-import { PROJECT_RETRY_MS } from "./main.ts";
-import { grounding, World } from "./resident-fixture.test.ts";
+import { PAIRING_POLL_INTERVAL, PROJECT_RETRY_MS, STARTING_POLL_INTERVAL } from "./main.ts";
+import { demandFor, grounding, World } from "./resident-fixture.test.ts";
 import { workspaceCheckouts } from "./t3/projects.ts";
 
 const NOW_SECONDS = Date.parse("2026-12-22T00:00:00Z") / 1000;
@@ -132,4 +132,55 @@ test("without a workspace root nothing is looked for or registered", async () =>
   await world.resident({ checkouts: async () => assert.fail("workspace read") }).tick();
   assert.deepEqual(world.added, []);
   assert.deepEqual(world.reports, []);
+});
+
+test("the browser aide begins only after registration, once, and holds up neither pairing nor the next tick", async () => {
+  const world = new World();
+  let begun = 0;
+  const resident = world.resident({ prepareBrowser: () => { begun += 1; return new Promise(() => {}); } });
+  world.healthy = false;
+  await resident.tick();
+  assert.equal(begun, 0);
+  world.healthy = true;
+  await resident.tick();
+  assert.equal(world.registrations.length, 1);
+  assert.equal(begun, 1);
+  world.demands = [demandFor("s".repeat(43)).demand];
+  await resident.tick();
+  assert.equal(world.deliveries.length, 1);
+  assert.equal(begun, 1);
+});
+
+test("a browser aide that fails is reported once and leaves the machine serving", async () => {
+  const world = new World();
+  const resident = world.resident({ prepareBrowser: async () => { throw new Error("apt"); } });
+  await resident.tick();
+  await settle();
+  await resident.tick();
+  assert.deepEqual(world.reports, ["browser-host-unprepared"]);
+  assert.equal(world.registrations.length, 1);
+});
+
+test("a pending demand is answered before projects are added", async () => {
+  const world = new World();
+  world.demands = [demandFor("s".repeat(43)).demand];
+  let answered = -1;
+  await world.resident({
+    grounding: { ...grounding, workspaceRoot: "/workspace" }, checkouts: async () => ["/workspace/web"],
+    addProject: async () => { answered = world.deliveries.length; },
+  }).tick();
+  assert.equal(answered, 1);
+});
+
+test("a starting engine is looked at every half second, a serving one every three", async () => {
+  const world = new World();
+  world.healthy = false;
+  const controller = new AbortController();
+  const waits: number[] = [];
+  await world.resident().run(controller.signal, async milliseconds => {
+    waits.push(milliseconds);
+    if (waits.length === 2) world.healthy = true;
+    if (waits.length === 3) controller.abort();
+  });
+  assert.deepEqual(waits, [STARTING_POLL_INTERVAL, STARTING_POLL_INTERVAL, PAIRING_POLL_INTERVAL]);
 });
