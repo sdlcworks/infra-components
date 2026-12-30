@@ -134,11 +134,12 @@ export class Resident {
 
   async #withdraw(attempts: number): Promise<void> {
     this.#registered = null;
-    if (this.#position === null) return;
+    const position = this.#position;
+    if (position === null) return;
     let refusal = PLATFORM_UNAVAILABLE;
     for (let attempt = 0; attempt < attempts && refusal === PLATFORM_UNAVAILABLE; attempt += 1) {
       try {
-        await this.#deps.lane.withdraw(this.#position);
+        await this.#deps.lane.withdraw(position);
         this.#position = null;
         return;
       } catch (error) {
