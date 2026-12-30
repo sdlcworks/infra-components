@@ -45,13 +45,17 @@ export class World {
   testimonies: Testimony[] = [];
   reports: string[] = [];
   registrations: Array<[ServingAddress, string]> = [];
+  position = 0;
+  standing: { position: number; address: ServingAddress } | null = null;
+  withdrawals: number[] = [];
+  events: string[] = [];
   deliveries: Array<{ sessionRef: string; envelope: SealedPairing; expiresAt: Date }> = [];
   attestations: UsageAttestation[] = [];
   mints = 0;
   starts: Array<Record<string, string>> = [];
   running = false;
   added: string[] = [];
-  refuse: Partial<Record<"pending" | "deliver" | "register" | "attest" | "renew", string>> = {};
+  refuse: Partial<Record<"pending" | "deliver" | "register" | "withdraw" | "attest" | "renew", string>> = {};
   removed = false;
   renewal: CanonicalFacet | null = null;
   renewals = 0;
@@ -82,15 +86,31 @@ export class World {
           this.demands = this.demands.filter(demand => demand.sessionRef !== sessionRef);
           return "delivered";
         },
-        register: async (address, coordinate) => { this.#refuse("register"); this.registrations.push([address, coordinate]); },
+        register: async (address, coordinate) => {
+          this.events.push("register");
+          this.#refuse("register");
+          this.registrations.push([address, coordinate]);
+          this.position += 1;
+          this.standing = { position: this.position, address };
+          return this.position;
+        },
+        withdraw: async position => {
+          this.events.push("withdraw");
+          this.withdrawals.push(position);
+          this.#refuse("withdraw");
+          if (this.standing?.position !== position) return false;
+          this.standing = null;
+          this.position += 1;
+          return true;
+        },
         attest: async attestation => { this.#refuse("attest"); this.attestations.push(attestation); },
       },
       prepare: async () => {},
       prepareBrowser: async () => {},
       t3: {
         running: () => this.running,
-        start: env => { this.starts.push(env); this.running = true; },
-        stop: async () => { this.running = false; },
+        start: env => { this.events.push("start"); this.starts.push(env); this.running = true; },
+        stop: async () => { this.events.push("stop"); this.running = false; },
       },
       healthy: async () => this.healthy,
       t3Environment: provider => ({ ...provider, T3CODE_PORT: "6768" }),

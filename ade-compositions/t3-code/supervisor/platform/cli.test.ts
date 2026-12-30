@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { LaunchGrounding } from "../config.ts";
-import { coordinate, edgeName, PlatformLane, PlatformRefused, type CliResult } from "./cli.ts";
+import { coordinate, edgeName, PlatformLane, PlatformRefused, WITHDRAW_TIMEOUT_MS, type CliResult } from "./cli.ts";
 
 const RUN = "00000000-0000-4000-8000-000000000001";
 const grounding: LaunchGrounding = {
@@ -12,14 +12,14 @@ const grounding: LaunchGrounding = {
 };
 
 function lane(answer: (argv: string[]) => CliResult) {
-  const calls: Array<{ argv: string[]; env: Record<string, string> }> = [];
-  return { calls, lane: new PlatformLane(grounding, async (argv, env) => { calls.push({ argv, env }); return answer(argv); }) };
+  const calls: Array<{ argv: string[]; env: Record<string, string>; timeout: number | undefined }> = [];
+  return { calls, lane: new PlatformLane(grounding, async (argv, env, timeout) => { calls.push({ argv, env, timeout }); return answer(argv); }) };
 }
 
 const ok = (body: unknown): CliResult => ({ code: 0, stdout: JSON.stringify(body), stderr: "" });
 
 test("every platform act is serialized through flock", async () => {
-  const { calls, lane: subject } = lane(() => ok({ demands: [] }));
+  const { calls, lane: subject } = lane(() => ok({ demands: [], position: 1 }));
   await subject.pending();
   await subject.register({ scheme: "http", host: "10.0.0.5", port: 6768 }, coordinate(grounding.edgeOrigin, RUN));
   assert.equal(calls.length, 2);
@@ -88,7 +88,34 @@ test("the edge name and attach coordinate are derived from the run identity", ()
 });
 
 test("an https serving address carries its scheme in the register body", async () => {
-  const { calls, lane: subject } = lane(() => ok({}));
+  const { calls, lane: subject } = lane(() => ok({ position: 1 }));
   await subject.register({ scheme: "https", host: "6768-sbx1.e2b.app", port: 443 }, coordinate(grounding.edgeOrigin, RUN));
   assert.deepEqual(JSON.parse(calls[0]!.argv[6]!).body.private_address, { host: "6768-sbx1.e2b.app", port: 443, scheme: "https" });
+});
+
+test("a withdrawal names the position it withdraws, waits a bounded time and answers whether it did", async () => {
+  for (const withdrawn of [true, false]) {
+    const { calls, lane: subject } = lane(() => ok({ withdrawn, position: 8 }));
+    assert.equal(await subject.withdraw(7), withdrawn);
+    assert.deepEqual(calls[0]!.argv, [
+      "flock", grounding.lockFile, grounding.cliPath, "devenvironment", "resident-withdraw", "--in", '{"body":{"position":7}}',
+    ]);
+    assert.equal(calls[0]!.timeout, WITHDRAW_TIMEOUT_MS);
+    assert.equal(WITHDRAW_TIMEOUT_MS, 5000);
+  }
+});
+
+test("a withdrawal answered without its outcome is refused", async () => {
+  const { lane: subject } = lane(() => ok({ position: 8 }));
+  await assert.rejects(subject.withdraw(7), (error: unknown) => error instanceof PlatformRefused && error.kind === "platform-unavailable");
+});
+
+test("a registration answers its position and one without a position is refused", async () => {
+  const register = (body: unknown) =>
+    lane(() => ok(body)).lane.register({ scheme: "http", host: "10.0.0.5", port: 6768 }, coordinate(grounding.edgeOrigin, RUN));
+  assert.equal(await register({ position: 0 }), 0);
+  assert.equal(await register({ position: 4 }), 4);
+  for (const body of [{}, { position: -1 }, { position: 1.5 }, { position: "4" }]) {
+    await assert.rejects(register(body), (error: unknown) => error instanceof PlatformRefused && error.kind === "platform-unavailable");
+  }
 });

@@ -13,7 +13,7 @@ import { loadComposition, loadGrounding, type LaunchGrounding, type ServingAddre
 import { seedGuide } from "./guide/guide.ts";
 import { mintPairing } from "./pairing/mint.ts";
 import { sealPairing } from "./pairing/seal.ts";
-import { coordinate, PlatformLane, PlatformRefused, type PendingDemand } from "./platform/cli.ts";
+import { coordinate, PLATFORM_UNAVAILABLE, PlatformLane, PlatformRefused, type PendingDemand } from "./platform/cli.ts";
 import { PreviewBindings, readBindings } from "./preview/bindings.ts";
 import { createPreviewServer, PREVIEW_DELIVERY_PORT, servePreviews } from "./preview/delivery.ts";
 import { hasErrno, x25519Spki } from "./protocol.ts";
@@ -33,6 +33,7 @@ export const PAIRING_LABEL = "sdlc-console";
 export const ATTEST_INTERVAL_MS = 60_000;
 export const REGISTER_RETRY_MIN_MS = 3000;
 export const REGISTER_RETRY_MS = 30_000;
+export const EXIT_WITHDRAW_ATTEMPTS = 2;
 export const PROJECT_RETRY_MS = 5000;
 export const SIGTERM_GRACE_MILLISECONDS = 30_000;
 export const T3_RESTART_BACKOFF_MS = 1000;
@@ -43,7 +44,7 @@ const EDGE_UNCONFIGURED = "edge-unconfigured";
 const ATTESTATION_CONFLICT = "attestation-conflict";
 const PAIRING_DEMAND_ABSENT = "pairing-demand-absent";
 
-export type Lane = Pick<PlatformLane, "pending" | "deliver" | "register" | "attest">;
+export type Lane = Pick<PlatformLane, "pending" | "deliver" | "register" | "withdraw" | "attest">;
 export type Ledger = { load(): Promise<Consumption>; save(consumption: Consumption): Promise<void> };
 
 export type ResidentDependencies = {
@@ -88,6 +89,7 @@ export class Resident {
   #starts = 0;
   #nextStartAt = 0;
   #registered: string | null = null;
+  #position: number | null = null;
   #nextRegisterAt = 0;
   #registerRefusals = 0;
   #registrationRefusal: typeof EDGE_UNCONFIGURED | null = null;
@@ -130,9 +132,11 @@ export class Resident {
   async #supervise(reseeded: boolean): Promise<void> {
     const { t3 } = this.#deps;
     if (reseeded && t3.running()) {
+      await this.#withdraw(1);
       await t3.stop(SIGTERM_GRACE_MILLISECONDS);
       this.#nextStartAt = 0;
     }
+    if (!t3.running()) await this.#withdraw(1);
     if (!t3.running() && this.#deps.now() >= this.#nextStartAt) {
       const backoff = Math.min(T3_RESTART_BACKOFF_MS * 2 ** this.#starts, T3_RESTART_BACKOFF_MAX_MS);
       this.#starts += 1;
@@ -141,6 +145,22 @@ export class Resident {
     }
     this.#t3Healthy = t3.running() && await this.#deps.healthy();
     if (this.#t3Healthy) this.#starts = 0;
+  }
+
+  async #withdraw(attempts: number): Promise<void> {
+    this.#registered = null;
+    if (this.#position === null) return;
+    let refusal = PLATFORM_UNAVAILABLE;
+    for (let attempt = 0; attempt < attempts && refusal === PLATFORM_UNAVAILABLE; attempt += 1) {
+      try {
+        await this.#deps.lane.withdraw(this.#position);
+        this.#position = null;
+        return;
+      } catch (error) {
+        refusal = error instanceof PlatformRefused ? error.kind : PLATFORM_UNAVAILABLE;
+      }
+    }
+    this.#deps.report("withdrawal-unanswered:" + refusal);
   }
 
   async #register(): Promise<void> {
@@ -159,7 +179,7 @@ export class Resident {
     }
     this.#registered = null;
     try {
-      await this.#platform(() => this.#deps.lane.register(address, this.#coordinate));
+      this.#position = await this.#platform(() => this.#deps.lane.register(address, this.#coordinate));
       this.#registered = key;
       this.#registerRefusals = 0;
       this.#registrationRefusal = null;
@@ -324,8 +344,11 @@ export class Resident {
         await wait(starting ? STARTING_POLL_INTERVAL : PAIRING_POLL_INTERVAL, signal);
       }
     } finally {
-      await this.#deps.removeTestimony().catch(() => this.#deps.report("testimony-unremovable"));
-      await this.#deps.t3.stop(SIGTERM_GRACE_MILLISECONDS);
+      await Promise.all([
+        this.#withdraw(EXIT_WITHDRAW_ATTEMPTS),
+        this.#deps.t3.stop(SIGTERM_GRACE_MILLISECONDS),
+        this.#deps.removeTestimony().catch(() => this.#deps.report("testimony-unremovable")),
+      ]);
     }
   }
 }
@@ -380,7 +403,7 @@ async function main(): Promise<void> {
   const lane = new PlatformLane(grounding);
   const lease = new CognitionLease({ renew: () => lane.renewLease(), now: Date.now, report });
   const termination = new AbortController();
-  process.once("SIGTERM", () => termination.abort());
+  process.on("SIGTERM", () => termination.abort());
   const standIn = "sdlc-lease-" + randomBytes(24).toString("hex");
   const relay = await serveCognitionRelay(createCognitionRelay(standIn, lease), standIn, termination.signal);
   const seeder = new ProviderEnvironmentSeeder(t3Home(home), relay);
@@ -396,9 +419,11 @@ async function main(): Promise<void> {
       pending: () => lane.pending(),
       deliver: (sessionRef, envelope, expiresAt) => lane.deliver(sessionRef, envelope, expiresAt),
       async register(address, coordinateValue) {
-        await lane.register(address, coordinateValue);
+        const position = await lane.register(address, coordinateValue);
         report("timing:registered=" + Math.round(performance.now()));
+        return position;
       },
+      withdraw: position => lane.withdraw(position),
       attest: attestation => lane.attest(attestation),
     },
     async prepare() {

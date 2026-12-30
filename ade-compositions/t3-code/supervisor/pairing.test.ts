@@ -45,7 +45,8 @@ test("a demand still disclosed after a conflicting redelivery is not minted agai
     lane: {
       pending: async () => [demand],
       deliver: async () => { answers.push("already"); return "already"; },
-      register: async () => {},
+      register: async () => 1,
+      withdraw: async () => true,
       attest: async () => {},
     },
     mint: async () => { const link = Buffer.from(LINK); minted.push(link); return link; },

@@ -60,6 +60,14 @@ as projects, and only then lets the browser host's packages and
 failure is reported as `browser-host-unprepared` and the machine keeps serving.
 A refused registration is retried after 3 seconds, doubling to 30.
 
+The registration says that T3 answers now, so the supervisor withdraws it, by
+the position the platform gave it, when it stops itself, when T3 exits and
+before it restarts T3 for new provider settings. A changed address replaces the
+registration without a withdrawal, and one failed health check of a living T3
+withdraws nothing. A stopping supervisor tries twice, 5 seconds each, beside
+stopping T3, and exits whether or not the platform answered; a withdrawal
+without an answer is reported as `withdrawal-unanswered:<reason>`.
+
 The supervisor writes what each part took to its standard error, in whole
 milliseconds:
 

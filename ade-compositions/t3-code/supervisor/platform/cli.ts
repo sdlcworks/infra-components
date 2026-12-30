@@ -12,11 +12,13 @@ export const CLI_COMMANDS = {
   pending: "pairing-pending",
   deliver: "pairing-deliver",
   register: "resident-register",
+  withdraw: "resident-withdraw",
   attest: "cognition-usage-attest",
   renewLease: "cognition-lease-renew",
 } as const;
 export const CREDENTIAL_STORE = "file";
 const CLI_TIMEOUT_MS = 60_000;
+export const WITHDRAW_TIMEOUT_MS = 5000;
 const CLI_MAX_OUTPUT_BYTES = 1024 * 1024;
 const MACHINE_SESSION_ENDED = "machine-session-ended";
 const MACHINE_SESSION_ENDED_PATTERN = /machine[_-]session[_-]ended/;
@@ -31,7 +33,7 @@ const KNOWN_REFUSALS = [
 ] as const;
 
 export type CliResult = { code: number; stdout: string; stderr: string };
-export type CliRun = (argv: string[], env: Record<string, string>) => Promise<CliResult>;
+export type CliRun = (argv: string[], env: Record<string, string>, timeout?: number) => Promise<CliResult>;
 export type PendingDemand = { sessionRef: string; commandId: string; recipientKey: string; requestedUntil: string };
 export type UsageTokens = { input: number; output: number; cache: number };
 export type UsageAttestation = {
@@ -60,8 +62,8 @@ export function coordinate(edgeOrigin: string, runId: string): string {
   return origin.protocol + "//" + edgeName(runId) + "." + origin.hostname + "/";
 }
 
-export const runCli: CliRun = (argv, env) => new Promise(resolve => {
-  execFile(argv[0]!, argv.slice(1), { env, timeout: CLI_TIMEOUT_MS, maxBuffer: CLI_MAX_OUTPUT_BYTES, encoding: "utf8" },
+export const runCli: CliRun = (argv, env, timeout = CLI_TIMEOUT_MS) => new Promise(resolve => {
+  execFile(argv[0]!, argv.slice(1), { env, timeout, maxBuffer: CLI_MAX_OUTPUT_BYTES, encoding: "utf8" },
     (error, stdout, stderr) => {
       const code = error ? (typeof error.code === "number" ? error.code : 1) : 0;
       resolve({ code, stdout, stderr });
@@ -94,11 +96,12 @@ export class PlatformLane {
     this.#run = run;
   }
 
-  async #act(command: string, input: unknown): Promise<unknown> {
+  async #act(command: string, input: unknown, timeout?: number): Promise<unknown> {
     const g = this.#grounding;
     const result = await this.#run(
       ["flock", g.lockFile, g.cliPath, CLI_DOMAIN, command, "--in", JSON.stringify(input)],
       { HOME: g.cliHome, PATH: process.env.PATH ?? "", SDLC_CONFIG_CREDENTIAL_STORE: CREDENTIAL_STORE },
+      timeout,
     );
     if (result.code !== 0) throw new PlatformRefused(refusalKind(result.stderr + "\n" + result.stdout));
     try {
@@ -124,9 +127,19 @@ export class PlatformLane {
     }
   }
 
-  async register({ scheme, host, port }: ServingAddress, coordinateValue: string): Promise<void> {
+  async register({ scheme, host, port }: ServingAddress, coordinateValue: string): Promise<number> {
     const privateAddress = { host, port, ...(scheme === SCHEMED_SERVING ? { scheme } : {}) };
-    await this.#act(CLI_COMMANDS.register, { body: { private_address: privateAddress, coordinate: coordinateValue } });
+    const output = await this.#act(CLI_COMMANDS.register, { body: { private_address: privateAddress, coordinate: coordinateValue } });
+    if (!isRecord(output) || typeof output.position !== "number" || !Number.isSafeInteger(output.position) || output.position < 0) {
+      throw new PlatformRefused(PLATFORM_UNAVAILABLE);
+    }
+    return output.position;
+  }
+
+  async withdraw(position: number): Promise<boolean> {
+    const output = await this.#act(CLI_COMMANDS.withdraw, { body: { position } }, WITHDRAW_TIMEOUT_MS);
+    if (!isRecord(output) || typeof output.withdrawn !== "boolean") throw new PlatformRefused(PLATFORM_UNAVAILABLE);
+    return output.withdrawn;
   }
 
   async attest(attestation: UsageAttestation): Promise<void> {
