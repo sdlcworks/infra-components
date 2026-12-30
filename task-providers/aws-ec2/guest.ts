@@ -216,6 +216,8 @@ export function awsPoolCloudInitProgram(
   const content = q(pool.contentPrefix);
   const slot = q(pool.slotPrefix);
   const verify = `${q(guest.nodePath)} -e 'const fs=require("fs"),crypto=require("crypto");if(crypto.createHash("sha256").update(fs.readFileSync(process.argv[1])).digest("hex")!==process.argv[2])process.exit(1)'`;
+  // Prints whether launch-ready names this machine.
+  const ownership = `${q(guest.nodePath)} -e 'const h=require("http"),ask=(method,path,headers)=>new Promise((ok,no)=>{const r=h.request({host:"169.254.169.254",method,path,headers,timeout:5000},s=>{let b="";s.on("data",c=>b+=c);s.on("end",()=>s.statusCode===200?ok(b):no(Error("imds")))});r.on("error",no);r.on("timeout",()=>r.destroy(Error("imds")));r.end()});ask("PUT","/latest/api/token",{"X-aws-ec2-metadata-token-ttl-seconds":"60"}).then(t=>ask("GET","/latest/meta-data/instance-id",{"X-aws-ec2-metadata-token":t})).then(id=>process.stdout.write(id===JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).instanceId?"own":"other")).catch(()=>process.exit(1))' ${workspace}/launch-ready.json`;
   const memberGuard = `${q(guest.tarPath)} -tzf ${workspace}/task.archive | while IFS= read -r member; do case "$member" in /*|../*|*/../*|*/..) exit 1;; esac; done`;
   const prewarm = pool.prewarm
     ? `
@@ -270,7 +272,12 @@ ${guest.awsCliPath} s3 cp "s3://"${bucket}"/$prefix/guest/carriage.mjs" ${worksp
 ${guest.awsCliPath} s3 cp "s3://"${bucket}"/$prefix/delivery.json" ${workspace}/delivery.json
 ${verify} ${workspace}/task.archive "$run_archive_sha256"
 ${memberGuard}
-while ! ${guest.awsCliPath} s3 cp "s3://"${bucket}"/$prefix/launch-ready.json" ${workspace}/launch-ready.json; do sleep 1; done${mountData}
+while ! ${guest.awsCliPath} s3 cp "s3://"${bucket}"/$prefix/launch-ready.json" ${workspace}/launch-ready.json; do sleep 1; done
+launched=$(${ownership})
+if [ "$launched" != own ]; then
+  systemctl poweroff || true
+  exit 0
+fi${mountData}
 chmod 0700 ${workspace}/task-runner
 SDLC_DELIVERY=${workspace}/delivery.json ${guest.nodePath} ${workspace}/carriage.mjs
 SDLC_GUEST_BOOTSTRAP

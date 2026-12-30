@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "bun:test";
 import type { AwsEc2Configuration } from "../../task-providers/aws-ec2/schemas";
 import { loadGuest, loadPool, loadSchemas } from "./load-aws-ec2";
@@ -442,4 +445,67 @@ test("a failing reservoir never fails the ask", async () => {
   const { account } = await world.conduct(allocationWith(ready));
   assert.deepEqual(account.outcome, { kind: "witnessed" });
   assert.equal(world.instances.size, 1);
+});
+
+for (const [failing, fault] of [
+  ["tagging the spare", (command: string) => command === "CreateTagsCommand" ? "UnauthorizedOperation" : null],
+  ["looking for a spare", (command: string, input: any) => command === "DescribeInstancesCommand" && input.Filters ? "UnauthorizedOperation" : null],
+] as const) {
+  test(`an ask whose claim fails at ${failing} launches fresh and succeeds`, async () => {
+    let broken = false;
+    const world = keyedWorld({ fault: (command, input) => broken ? fault(command, input) : null });
+    const first = await world.conduct(allocationWith(ready), "run-1", "machine-1");
+    const [spare] = [...world.instances.values()].filter((instance) => waitingTag(instance) === "px763");
+    heartbeat(world);
+    broken = true;
+    const second = await world.conduct(first.state, "run-2", "machine-2");
+    assert.deepEqual(second.account.outcome, { kind: "witnessed" });
+    const taken = world.instances.get(second.account.runState!.instanceId);
+    assert.notEqual(taken.InstanceId, spare.InstanceId);
+    assert.ok(!taken.Tags.some((tag: any) => tag.Key === POOL_TAG_DIGEST));
+    assert.equal(waitingTag(spare), "px763");
+  });
+}
+
+test("an ask whose pool storage is denied launches fresh and succeeds", async () => {
+  const world = keyedWorld();
+  const first = await world.conduct(allocationWith(ready), "run-1", "machine-1");
+  const send = world.dependencies.s3.send;
+  world.dependencies.s3.send = async (command: any) => {
+    if (command.input.Key?.includes("/pools/")) throw Object.assign(new Error("denied"), { name: "AccessDenied" });
+    return send(command);
+  };
+  const second = await world.conduct(first.state, "run-2", "machine-2");
+  assert.deepEqual(second.account.outcome, { kind: "witnessed" });
+});
+
+test("a spare whose run launched another machine powers off without running the task", () => {
+  const root = mkdtempSync(join(tmpdir(), "ec2-pool-"));
+  try {
+    const program = (name: string, body: string) => {
+      writeFileSync(join(root, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+      return join(root, name);
+    };
+    program("systemctl", `echo "$1" >> ${root}/log`);
+    const base = configuration();
+    const config = {
+      ...base,
+      attachedVolume: { mode: "none" },
+      guest: { ...base.guest, workspaceRoot: root, nodePath: program("node", `case "$1" in -e) printf %s "$LAUNCHED";; *) echo carriage >> ${root}/log;; esac`), pathDirectories: [root, "/usr/bin", "/bin"] },
+    } as AwsEc2Configuration;
+    const script = awsPoolCloudInitProgram(config, {
+      contentPrefix: "content", slotPrefix: "slot", archiveSha256: hex64, runnerSha256: hex64, flakeSelector: "run", prewarm: false, assignmentPollSeconds: 2,
+    });
+    const tail = script.slice(script.indexOf("launched=$("), script.indexOf("\nSDLC_GUEST_BOOTSTRAP\n"));
+    const run = (launched: string) => {
+      writeFileSync(join(root, "log"), "");
+      writeFileSync(join(root, "task-runner"), "");
+      execFileSync("bash", ["-c", `set -euo pipefail\n${tail}`], { env: { PATH: `${root}:/usr/bin:/bin`, LAUNCHED: launched } });
+      return readFileSync(join(root, "log"), "utf8");
+    };
+    assert.equal(run("other"), "poweroff\n");
+    assert.equal(run("own"), "carriage\n");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

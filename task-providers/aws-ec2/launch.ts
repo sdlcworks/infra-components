@@ -209,7 +209,15 @@ export function createLaunch(dependencies: AwsEc2Dependencies) {
         context,
       );
       if (pool && shape && !context.runState?.instanceId) {
-        const claimed = await claimPooledInstance(dependencies, classedContext, pool, shape, carriage);
+        let claimed: Awaited<ReturnType<typeof claimPooledInstance>> = null;
+        try {
+          claimed = await claimPooledInstance(dependencies, classedContext, pool, shape, carriage);
+        } catch (error) {
+          // A failed claim never refuses the ask. A spare it left assigned retires
+          // itself once launch-ready names the fresh machine.
+          const failure = typeof error === "object" && error !== null && "kind" in error ? error : classifyAwsError("Claim", "mutation", error);
+          poolLog(`claim: pool ${shape.digest} failed, launching fresh ${canonical(failure)}`);
+        }
         if (claimed) return await settle(claimed);
       }
       const input = buildRunInstancesInput(classedContext, carriage);
