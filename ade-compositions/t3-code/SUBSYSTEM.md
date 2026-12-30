@@ -25,12 +25,22 @@ definition: >
   platform records names, never ports, and this node resolves names to
   ports, never minting a name.
   It mints the run's one attach coordinate — the edge's public origin
-  joined with its run's name — and registers, at every boot and resume,
-  the serving coordinate at which it currently answers the
-  platform-operated edge, and publishes its readiness standing and the
-  attach coordinate as task truth, naming the earliest missing fact
-  whenever it does not yet stand ready, so an unconnectable machine is
-  never silent. It knows its own serving coordinate only by what the
+  joined with its run's name — and holds the registration as the
+  environment's serving standing itself: at every boot and resume, once
+  every serving constituent stands — the engine healthy, its session
+  live — it registers the serving coordinate at which it currently
+  answers the platform-operated edge together with the attach
+  coordinate, and it withdraws that registration under the same session
+  at its own exit, before each relaunch, and upon witnessing the engine
+  it serves die or restart beneath it — a reground that stops the
+  engine being a relaunch — re-registering only when serving stands
+  whole again, so an admitted registration never outlives the answering
+  it attests and a re-registration is replacement, never a gap. Its
+  readiness testimony publishes the environment's remaining standing as
+  task truth — naming the earliest missing fact whenever the
+  environment does not yet stand whole, so an unconnectable machine is
+  never silent — and carries neither the engine constituent nor the
+  attach coordinate, whose one voice is the registration. It knows its own serving coordinate only by what the
   machine's own establishment gave it — read from the provision's
   surroundings where they disclose it, handed in its launch grounding
   where they do not; either way the registration is its own present
@@ -181,16 +191,19 @@ outputs:
     boundary: environment/platform-intent-surface
     description: >
       The resident's standing published through the task boundary's
-      output carriage as task truth: the readiness document's resident-
-      engine constituent — met, or unmet with the named earliest missing
-      fact — beside the layer-established constituents, with the
+      output carriage as task truth: the readiness document's
+      constituents this node witnesses beside the layer-established
+      ones — unmet standing named by its earliest missing fact, and the
       cognition constituent stated as the lease standing it is — met to
       its declared horizon, renewing, or lapsed with its named cause,
-      never a one-time met this testimony cannot revise — and the run's
-      one
-      attach coordinate. Flows outward because only the resident
-      witnesses these facts, and the console may judge connectability
-      from judged task truth alone.
+      never a one-time met this testimony cannot revise. It carries
+      neither the resident-engine constituent nor the attach
+      coordinate: the environment's serving standing speaks once,
+      through the registration, and this document never seconds or
+      contradicts that voice. Flows outward because only the resident
+      witnesses these facts, and the console renders the environment's
+      remaining standing from judged task truth while judging
+      connectability from the serving ground alone.
   - name: pairing-conveyance
     boundary: environment/platform-intent-surface
     description: >
@@ -222,11 +235,20 @@ outputs:
       answers the platform-operated edge — a complete manner of approach:
       where to dial, under what confidentiality, and any entry-manner
       proof the environment's own door requires of its dialer — together
-      with its public edge coordinate, registered under the run's machine
-      session at every boot and resume. Flows outward because the
-      registration is the environment's own present attestation that it
-      answers there now, and the edge reads addressing truth from the
-      platform, never from discovery. The coordinate is confidential
-      routing truth: published to no one, and granting at most reach —
-      never entry — to whoever holds it.
+      with its public edge coordinate, which is the run's attach
+      coordinate, registered under the run's machine session at every
+      boot and resume once every serving constituent stands, and
+      withdrawn under the same session at this node's own exit, before
+      each relaunch, and upon the engine's death or restart beneath a
+      living resident — a reground that stops the engine being a
+      relaunch — re-registration being replacement, never a gap. Flows
+      outward because the registration is the environment's own present
+      attestation that its resident engine answers there now — its
+      standing is the environment's serving truth, the one voice of the
+      engine constituent and the attach coordinate, for the edge that
+      routes by it and the person's surface that judges connectability
+      by it alike — and the edge reads addressing truth from the
+      platform, never from discovery. The serving coordinate is
+      confidential routing truth: published to no one, and granting at
+      most reach — never entry — to whoever holds it.
 ---
