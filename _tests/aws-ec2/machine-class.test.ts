@@ -105,6 +105,7 @@ async function launchRequest(computeConstraints: Record<string, unknown>, inputD
         requests.push(command.input);
         throw Object.assign(new Error("refused"), { name: "UnauthorizedOperation", $metadata: { httpStatusCode: 403 } });
       }
+      if (command.constructor.name === "DescribeInstancesCommand") return { Reservations: [] };
       throw new Error("unexpected ec2 " + command.constructor.name);
     },
   };

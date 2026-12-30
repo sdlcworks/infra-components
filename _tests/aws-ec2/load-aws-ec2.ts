@@ -56,3 +56,7 @@ export function loadIndex(): Promise<typeof import("../../task-providers/aws-ec2
 export function loadRetireAllocations(): Promise<typeof import("../../task-providers/aws-ec2/retire-allocations")> {
   return realization("retire-allocations.ts");
 }
+
+export function loadPool(): Promise<typeof import("../../task-providers/aws-ec2/pool")> {
+  return realization("pool.ts");
+}

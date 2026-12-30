@@ -187,15 +187,30 @@ export function keyedWorld(options: { pageSize?: number; fault?: (command: strin
       const InstanceId = `i-${input.ClientToken}`;
       if (!instances.has(InstanceId))
         instances.set(InstanceId, {
-          InstanceId, ImageId: input.ImageId, InstanceType: input.InstanceType, SubnetId: input.NetworkInterfaces[0].SubnetId,
+          InstanceId, ClientToken: input.ClientToken, LaunchTime: new Date(clock).toISOString(), ImageId: input.ImageId, InstanceType: input.InstanceType, SubnetId: input.NetworkInterfaces[0].SubnetId,
           IamInstanceProfile: input.IamInstanceProfile, HibernationOptions: { Configured: true }, State: { Name: "running" },
           Tags: input.TagSpecifications[0].Tags,
           BlockDeviceMappings: [{ DeviceName: input.BlockDeviceMappings[0].DeviceName, Ebs: { VolumeId: `root-${InstanceId}` } }],
         });
       return { Instances: [instances.get(InstanceId)] };
     }
-    if (name === "DescribeInstancesCommand")
-      return { Reservations: [{ Instances: input.InstanceIds.map((id: string) => instances.get(id)) }] };
+    if (name === "DescribeInstancesCommand") {
+      const found = input.InstanceIds
+        ? input.InstanceIds.map((id: string) => instances.get(id))
+        : [...instances.values()].filter((instance) => input.Filters.every(({ Name, Values }: any) =>
+            Name === "instance-state-name" ? Values.includes(instance.State.Name)
+              : Name === "tag-key" ? instance.Tags.some((tag: Tag) => Values.includes(tag.Key))
+              : instance.Tags.some((tag: Tag) => `tag:${tag.Key}` === Name && Values.includes(tag.Value))));
+      return { Reservations: [{ Instances: found }] };
+    }
+    if (name === "CreateTagsCommand" || name === "DeleteTagsCommand") {
+      for (const id of input.Resources) {
+        const instance = instances.get(id);
+        const kept = instance.Tags.filter((tag: Tag) => !input.Tags.some((changed: Tag) => changed.Key === tag.Key));
+        instance.Tags = name === "CreateTagsCommand" ? [...kept, ...input.Tags] : kept;
+      }
+      return {};
+    }
     throw new Error("unexpected ec2 " + name);
   };
   const dependencies = {
@@ -245,7 +260,7 @@ export function keyedWorld(options: { pageSize?: number; fault?: (command: strin
     }
     throw new Error("launch never settled");
   };
-  return { volumes, dependencies, addVolume, context, launchOnce, conduct };
+  return { volumes, instances, objects: store.objects, dependencies, addVolume, context, launchOnce, conduct };
 }
 
 export const allocationWith = (existingVolume: unknown, attachedVolume = true) => {

@@ -27,6 +27,7 @@ import { awsCloudInitProgram, awsGuestCarriageProgram } from "./guest";
 import type { AwsEc2Dependencies } from "./index";
 import { advanceKeyedVolume } from "./keyed-volumes";
 import { TRANSITION_WAIT_MILLISECONDS } from "./lifecycle";
+import { claimPooledInstance, poolConfigurationOf, poolLog, poolShape, replenishPool } from "./pool";
 import type { AwsEc2AllocationState, AwsEc2Configuration, AwsEc2Credentials, AwsEc2RunState } from "./schemas";
 
 type Context = TaskRealizationContext<AwsEc2Configuration, AwsEc2Credentials, AwsEc2AllocationState, AwsEc2RunState>;
@@ -141,6 +142,19 @@ export function createLaunch(dependencies: AwsEc2Dependencies) {
           fetchContent: dependencies.fetchContent,
         });
       }
+      const classedContext = { ...context, configuration: classed.configuration };
+      const pool = poolConfigurationOf(context.configuration);
+      const shape = pool ? poolShape(classed.configuration, context.allocationState, carriage) : null;
+      const poolContent = async () => {
+        const { archive } = packageEc2Program(
+          context.definition.program, context.configuration.statusCarriage.maximumObjectBytes,
+        );
+        return {
+          archive,
+          runner: await dependencies.fetchContent(runner.path),
+          flakeSelector: context.definition.entry.flakeSelector,
+        };
+      };
       const settle = async (
         claimed: { instanceId: string; clientToken: string; rootVolumeId: string },
       ): Promise<TaskEnactmentAccount<AwsEc2AllocationState, AwsEc2RunState>> => {
@@ -176,6 +190,14 @@ export function createLaunch(dependencies: AwsEc2Dependencies) {
           return { ...base, outcome: taskProviderRefusal("ec2-attached-volume-association-conflict", awsNativeJSON(described)) };
         const association = stateAssociation(carriage);
         await putAwsObjectImmutable(dependencies.s3, { bucket: carriage.bucket, runPrefix: carriage.runPrefix, maximumObjectBytes: context.configuration.statusCarriage.maximumObjectBytes }, "launch-ready.json", new TextEncoder().encode(canonical({ instanceId, rootVolumeId: claimed.rootVolumeId, attachedVolumeId })), association);
+        if (pool && shape) {
+          try {
+            await replenishPool(dependencies, classedContext, classed.configuration, pool, shape, await poolContent());
+          } catch (error) {
+            // The reservoir refills on the next launch; a claim never fails on it.
+            poolLog(`replenish: pool ${shape.digest} failed ${canonical(classifyAwsError("Replenish", "mutation", error))}`);
+          }
+        }
         const state = String(instance?.State?.Name ?? "pending") as AwsEc2RunState["lastProviderState"];
         const runState: AwsEc2RunState = { version: 1, configurationDigest: context.allocationState!.configurationDigest, clientToken: claimed.clientToken, instanceId, rootVolumeId: claimed.rootVolumeId, attachedVolumeId, attachedVolumeOwnership: ownership, carriage, launchAssociationDigest: sha256(canonical({ instanceId, rootVolumeId: claimed.rootVolumeId, attachedVolumeId, clientToken: claimed.clientToken })), lastProviderState: state, pauseWitnessedAt: null, commandSequence: 0, supervisorCommandSequence: 0 };
         return { ...base, runState, providerTestimony: { kind: "witnessed", standing: state === "running" ? "live" : "pending", observedAt: dependencies.now().toISOString(), native: awsNativeJSON(described) }, outcome: { kind: "witnessed" } };
@@ -186,7 +208,11 @@ export function createLaunch(dependencies: AwsEc2Dependencies) {
         stateAssociation(carriage),
         context,
       );
-      const input = buildRunInstancesInput({ ...context, configuration: classed.configuration }, carriage);
+      if (pool && shape && !context.runState?.instanceId) {
+        const claimed = await claimPooledInstance(dependencies, classedContext, pool, shape, carriage);
+        if (claimed) return await settle(claimed);
+      }
+      const input = buildRunInstancesInput(classedContext, carriage);
       let output: any;
       try {
         output = await dependencies.ec2.send(new RunInstancesCommand(input));

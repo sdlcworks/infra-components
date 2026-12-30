@@ -34,6 +34,7 @@ async function launch(materials: { cognitionFacet: unknown; machineSession: unkn
   const ec2 = {
     async send(command: any) {
       world.calls.push(`ec2:${command.constructor.name}`);
+      if (command.constructor.name === "DescribeInstancesCommand") return { Reservations: [] };
       if (command.constructor.name === "RunInstancesCommand") launched.push(command.input);
       throw Object.assign(new Error("refused"), { name: "UnauthorizedOperation", $metadata: { httpStatusCode: 403 } });
     },
