@@ -17,7 +17,7 @@ The task program sets these variables before it starts `ade-supervisor`:
 | `ADE_CLI_PATH` | the pinned `sdlc` CLI |
 | `ADE_CLI_HOME` | the home holding the machine-session credential; also T3's home |
 | `ADE_CLI_LOCK` | the lock file the machine's own CLI calls take with `flock`; a seat's calls do not, so a long-running command never holds up pairing |
-| `ADE_TESTIMONY_FILE` | where the supervisor writes its engine standing and attach coordinate |
+| `ADE_TESTIMONY_FILE` | where the supervisor writes the standing of its cognition lease; absent until a facet was delivered |
 | `ADE_FACET_FILE` | the staged provided-cognition carriage (absent or empty when none) |
 | `ADE_PORT` | T3's private port, default `6768`; it must not be `6770`, the named-preview port |
 | `ADE_WORKSPACE_ROOT` | the directory whose git checkouts are registered as T3 projects (none registered when absent) |
@@ -144,8 +144,8 @@ renewed" while the renewal is unanswered, which OpenCode retries by itself, or
 answer passes through unchanged. After a start or a wake the supervisor waits a
 minute for a delivered facet before it asks for a renewal.
 
-The testimony file states the lease beside the engine standing, once a facet was
-delivered, as `cognition`:
+The testimony file states the lease and nothing else, once a facet was
+delivered, as `cognition`. Whether T3 answers is said by the registration alone.
 
 | Value | Meaning |
 |---|---|

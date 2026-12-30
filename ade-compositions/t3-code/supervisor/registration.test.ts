@@ -20,7 +20,7 @@ test("re-registers after the private address changes", async () => {
   world.address = { ...HTTP_ADDRESS, host: "10.0.0.9" };
   await resident.tick();
   assert.deepEqual(world.registrations, [[HTTP_ADDRESS, COORDINATE], [{ ...HTTP_ADDRESS, host: "10.0.0.9" }, COORDINATE]]);
-  assert.deepEqual(world.latest(), { engine: { standing: "met" }, attach: COORDINATE });
+  assert.deepEqual(world.standing, { position: 2, address: { ...HTTP_ADDRESS, host: "10.0.0.9" } });
 });
 
 test("a refused registration is retried after its interval", async () => {
@@ -78,7 +78,7 @@ test("a grounded https coordinate is registered once and re-registered when it c
   world.address = second;
   await resident.tick();
   assert.deepEqual(world.registrations, [[first, COORDINATE], [second, COORDINATE]]);
-  assert.deepEqual(world.latest(), { engine: { standing: "met" }, attach: COORDINATE });
+  assert.deepEqual(world.standing, { position: 2, address: second });
 });
 
 async function exit(world: World, resident: Resident): Promise<void> {

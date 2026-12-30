@@ -23,7 +23,7 @@ import { addProject, workspaceCheckouts } from "./t3/projects.ts";
 import {
   ensureInstalled, healthy, prepareBrowserHost, runExecutable, seatToolPaths, servingAddress, t3Environment, t3Executable, t3Home, T3Server,
 } from "./t3/service.ts";
-import { judge, removeTestimony, writeTestimony, type Testimony } from "./testimony.ts";
+import { removeTestimony, writeTestimony, type Testimony } from "./testimony.ts";
 
 export const PAIRING_POLL_INTERVAL = 3000;
 export const STARTING_POLL_INTERVAL = 500;
@@ -39,8 +39,6 @@ export const SIGTERM_GRACE_MILLISECONDS = 30_000;
 export const T3_RESTART_BACKOFF_MS = 1000;
 export const T3_RESTART_BACKOFF_MAX_MS = 60_000;
 export const ATTESTED_PROVIDER = "openrouter";
-const MACHINE_SESSION_ENDED = "machine-session-ended";
-const EDGE_UNCONFIGURED = "edge-unconfigured";
 const ATTESTATION_CONFLICT = "attestation-conflict";
 const PAIRING_DEMAND_ABSENT = "pairing-demand-absent";
 
@@ -92,25 +90,12 @@ export class Resident {
   #position: number | null = null;
   #nextRegisterAt = 0;
   #registerRefusals = 0;
-  #registrationRefusal: typeof EDGE_UNCONFIGURED | null = null;
-  #sessionAwaited = false;
   #lastTestimony: string | null = null;
   #attested: Consumption | null = null;
 
   constructor(deps: ResidentDependencies) {
     this.#deps = deps;
     this.#coordinate = coordinate(deps.grounding.edgeOrigin, deps.grounding.runId);
-  }
-
-  async #platform<T>(act: () => Promise<T>): Promise<T> {
-    try {
-      const result = await act();
-      this.#sessionAwaited = false;
-      return result;
-    } catch (error) {
-      if (error instanceof PlatformRefused && error.kind === MACHINE_SESSION_ENDED) this.#sessionAwaited = true;
-      throw error;
-    }
   }
 
   async #seed(): Promise<boolean> {
@@ -179,16 +164,13 @@ export class Resident {
     }
     this.#registered = null;
     try {
-      this.#position = await this.#platform(() => this.#deps.lane.register(address, this.#coordinate));
+      this.#position = await this.#deps.lane.register(address, this.#coordinate);
       this.#registered = key;
       this.#registerRefusals = 0;
-      this.#registrationRefusal = null;
     } catch (error) {
       this.#nextRegisterAt = this.#deps.now() + Math.min(REGISTER_RETRY_MIN_MS * 2 ** this.#registerRefusals, REGISTER_RETRY_MS);
       this.#registerRefusals += 1;
-      const kind = error instanceof PlatformRefused ? error.kind : "platform-unavailable";
-      this.#registrationRefusal = kind === EDGE_UNCONFIGURED ? EDGE_UNCONFIGURED : null;
-      this.#deps.report("registration-refused:" + kind);
+      this.#deps.report("registration-refused:" + (error instanceof PlatformRefused ? error.kind : PLATFORM_UNAVAILABLE));
     }
   }
 
@@ -208,11 +190,9 @@ export class Resident {
   }
 
   async #testify(): Promise<void> {
-    const testimony = judge({
-      t3Healthy: this.#t3Healthy, registered: this.#registered !== null, sessionAwaited: this.#sessionAwaited,
-      registrationRefusal: this.#registrationRefusal, coordinate: this.#coordinate,
-      cognition: this.#deps.lease.standing(),
-    });
+    const cognition = this.#deps.lease.standing();
+    if (cognition === null) return;
+    const testimony = { cognition };
     const text = JSON.stringify(testimony);
     if (text === this.#lastTestimony) return;
     await this.#deps.writeTestimony(testimony);
@@ -239,7 +219,7 @@ export class Resident {
     }
     const expiresAt = new Date(this.#deps.now() + PAIRING_ENVELOPE_TTL_MS);
     try {
-      await this.#platform(() => this.#deps.lane.deliver(demand.sessionRef, envelope, expiresAt));
+      await this.#deps.lane.deliver(demand.sessionRef, envelope, expiresAt);
     } catch (error) {
       if (!(error instanceof PlatformRefused && error.kind === PAIRING_DEMAND_ABSENT)) throw error;
     }
@@ -249,7 +229,7 @@ export class Resident {
   async #pair(): Promise<void> {
     let demands: PendingDemand[];
     try {
-      demands = await this.#platform(() => this.#deps.lane.pending());
+      demands = await this.#deps.lane.pending();
     } catch (error) {
       this.#deps.report("pairing-pending-refused:" + (error instanceof PlatformRefused ? error.kind : "platform-unavailable"));
       return;
@@ -310,7 +290,7 @@ export class Resident {
       if (totals.requests <= base.requests) continue;
       const delta = (value: number, previous: number): number => Math.max(0, value - previous);
       try {
-        await this.#platform(() => this.#deps.lane.attest({
+        await this.#deps.lane.attest({
           witness_id: this.#deps.bootId + ":" + model + ":" + totals.requests,
           observed_at: observedAt,
           provider: ATTESTED_PROVIDER,
@@ -319,7 +299,7 @@ export class Resident {
             requests: totals.requests - base.requests,
             tokens: { input: delta(totals.input, base.input), output: delta(totals.output, base.output), cache: delta(totals.cache, base.cache) },
           },
-        }));
+        });
       } catch (error) {
         if (!(error instanceof PlatformRefused && error.kind === ATTESTATION_CONFLICT)) {
           this.#deps.report("attestation-refused:" + (error instanceof PlatformRefused ? error.kind : "platform-unavailable"));
