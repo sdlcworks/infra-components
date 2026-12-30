@@ -82,9 +82,13 @@ describe("seam acts and embodiment", () => {
     const envelope = ExecutionEnvelope.parse(envelopeFor("x"));
     expect(declare.body).toEqual({ name: "starter-agent-a1", criteria: attentionCriteria(envelope) });
     const criteria = attentionCriteria(envelope);
-    expect(criteria.clauses[0].subjects[0].in).toEqual([PROJECT_ID]);
-    expect(criteria.clauses).toHaveLength(9);
-    const agentClauses = criteria.clauses.slice(1);
+    expect(criteria.clauses[0]!.subjects[0]).toEqual({ reference: "project", in: [PROJECT_ID] });
+    expect(criteria.clauses).toHaveLength(10);
+    expect(criteria.clauses[1]).toEqual({
+      pattern: "conversation.participant-enrolled",
+      subjects: [{ reference: "participant", attached_identity: true }],
+    });
+    const agentClauses = criteria.clauses.slice(2);
     expect(agentClauses.map((clause) => clause.pattern).sort()).toEqual(
       [
         "agent.admitted",

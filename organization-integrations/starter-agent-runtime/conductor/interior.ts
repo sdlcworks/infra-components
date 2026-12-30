@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { open, readFile, rename } from "node:fs/promises";
 import type { ExecutionEnvelope } from "./wire.ts";
 
@@ -14,6 +15,7 @@ export type AgentInterior = {
 
 export type Interior = {
   standing: { refresh_token: string; client_id: string };
+  seed_digest: string;
   resource?: string;
   agents: Record<string, AgentInterior>;
 };
@@ -78,11 +80,11 @@ export class InteriorStore {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
-    if (existing !== undefined) return new InteriorStore(file, JSON.parse(existing) as Interior, write, log);
-    const seeded: Interior = {
-      standing: { refresh_token: standingSeed.refresh_token, client_id: standingSeed.client_id },
-      agents: {},
-    };
+    const carried = existing === undefined ? undefined : JSON.parse(existing) as Interior;
+    const { refresh_token, client_id } = standingSeed;
+    const seed_digest = createHash("sha256").update(JSON.stringify([refresh_token, client_id])).digest("hex");
+    if (carried?.seed_digest === seed_digest) return new InteriorStore(file, carried, write, log);
+    const seeded: Interior = { agents: {}, ...carried, standing: { refresh_token, client_id }, seed_digest };
     await write(file, seeded);
     return new InteriorStore(file, seeded, write, log);
   }

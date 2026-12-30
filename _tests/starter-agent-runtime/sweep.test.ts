@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import type { Cognition } from "../../organization-integrations/starter-agent-runtime/conductor/cognition";
+import { FakeHarness, untilAborted } from "./fake-harness";
 import {
   AGENT_ID,
   ALL_ACTS,
@@ -10,6 +10,7 @@ import {
   messageEvent,
   newWorld,
   PROJECT_ID,
+  seat,
   sha256,
   silentScopeProvision,
   startFakePlatform,
@@ -76,8 +77,28 @@ describe("at-claim participation sweep", () => {
     );
     const firstDeliver = fake.requests.findIndex((r) => r.intent === "notification.deliver");
     expect(firstList).toBeGreaterThan(firstHeartbeat);
-    expect(firstList).toBeLessThan(firstDeliver);
+    expect(firstDeliver).toBeGreaterThan(firstHeartbeat);
+    expect(firstDeliver).toBeLessThan(firstList);
     expect(attests(fake.requests, "faulted").length).toBe(0);
+  });
+
+  test("a newly bound agent leaves its predecessor's answered question alone, and answers the next one with it in view", async () => {
+    const world = sweepingWorld();
+    seedPreAdmission(world, "t1", "what can you do?");
+    world.threads.get("t1")!.messages.push(consoleMessage("t1", 2, "old-agent", "I read and change things.", "assistant"));
+    const fake = startFakePlatform(world);
+    cleanups.push(fake.stop);
+    const running = await runConductor(fake.address, world, await interiorFile());
+    cleanups.push(running.stop);
+    await until(() => running.store.read().agents[AGENT_ID]?.cursor === world.ledger.at(-1)!.cursor);
+    expect(of(fake.requests, "conversation.read").length).toBe(1);
+    expect(running.harness.tellings).toEqual([]);
+    expect(of(fake.requests, "conversation.append")).toEqual([]);
+
+    appendMessage(world, "t1", consoleMessage("t1", 0, "person-1", "then do it"));
+    await until(() => running.store.read().agents[AGENT_ID]?.cursor === world.ledger.at(-1)!.cursor);
+    expect(of(fake.requests, "conversation.append").map(appendKey)).toEqual(["starter-agent-runtime:a1:t1:3"]);
+    expect(running.harness.tellings[0]!.telling.text).toContain("I read and change things.");
   });
 
   test("threads where the agent is not a participant are not answered", async () => {
@@ -88,7 +109,7 @@ describe("at-claim participation sweep", () => {
     cleanups.push(fake.stop);
     const running = await runConductor(fake.address, world, await interiorFile());
     cleanups.push(running.stop);
-    await until(() => of(fake.requests, "notification.deliver").length > 0);
+    await until(() => running.store.read().agents[AGENT_ID]?.cursor === world.ledger.at(-1)!.cursor);
     expect(of(fake.requests, "conversation.append").length).toBe(0);
     expect(of(fake.requests, "agent.custody.disclose").length).toBe(0);
     expect(running.store.read().agents[AGENT_ID]!.frontier.t2).toBeUndefined();
@@ -170,6 +191,67 @@ describe("at-claim participation sweep", () => {
     expect(attests(fake.requests, "faulted").length).toBe(0);
   });
 
+  const readsOf = (requests: RecordedRequest[], thread: string) =>
+    of(requests, "conversation.read").filter((r) => r.path.includes(`/conversations/${thread}/`)).length;
+
+  test("an agent seated after its first sweep answers what was asked before and after its seating, at once", async () => {
+    const world = sweepingWorld();
+    world.deliversFromPresent = true;
+    world.threads.get("t1")!.participant_agent_ids = ["person-1"];
+    const fake = startFakePlatform(world);
+    cleanups.push(fake.stop);
+    const running = await runConductor(fake.address, world, await interiorFile());
+    cleanups.push(running.stop);
+    await until(() => readsOf(fake.requests, "t1") === 1);
+    appendMessage(world, "t1", consoleMessage("t1", 0, "person-1", "the message that caused the rebind"));
+    await until(() => running.logs.some((line) => line.endsWith(`agent ${AGENT_ID} message held: not seated thread=t1 position=1`)));
+    seat(world, "t1", HELD_IDENTITY_ID);
+    await until(() => appendsTo(fake.requests, "t1").length === 1);
+    expect(running.logs.filter((line) => line.endsWith(`agent ${AGENT_ID} hold cleared: seated thread=t1`)).length).toBe(1);
+    appendMessage(world, "t1", consoleMessage("t1", 0, "person-1", "and another"));
+    await until(() => appendsTo(fake.requests, "t1").length === 2);
+    await Bun.sleep(200);
+    expect(appendsTo(fake.requests, "t1").map(appendKey)).toEqual(["starter-agent-runtime:a1:t1:1", "starter-agent-runtime:a1:t1:3"]);
+  });
+
+  test("a seating that lands while the sweep is still running is heard", async () => {
+    const world = sweepingWorld();
+    world.deliversFromPresent = true;
+    const hourAgo = new Date(Date.now() - 3_600_000).toISOString();
+    addThread(world, "t2", ["person-1"]);
+    seedPreAdmission(world, "t2", "the message that caused the rebind");
+    world.threads.get("t1")!.last_activity_at = hourAgo;
+    seedPreAdmission(world, "t1", "an older question");
+    const fake = startFakePlatform(world);
+    cleanups.push(fake.stop);
+    const harness = new FakeHarness(() => {
+      if (harness.tellings.length === 1) seat(world, "t2", HELD_IDENTITY_ID);
+      return { outcome: "answered", text: "ok", model: "stub" };
+    });
+    const running = await runConductor(fake.address, world, await interiorFile(), { harness });
+    cleanups.push(running.stop);
+    await until(() => appendsTo(fake.requests, "t2").length === 1);
+    expect(appendsTo(fake.requests, "t1").length).toBe(1);
+  });
+
+  test("a thread another agent holds stays held, by name, through another's seating", async () => {
+    const world = sweepingWorld();
+    addThread(world, "t2", ["person-1"]);
+    const fake = startFakePlatform(world);
+    cleanups.push(fake.stop);
+    const running = await runConductor(fake.address, world, await interiorFile());
+    cleanups.push(running.stop);
+    await until(() => readsOf(fake.requests, "t2") === 1);
+    seat(world, "t2", "other-agent");
+    appendMessage(world, "t2", consoleMessage("t2", 0, "person-1", "for the other agent"));
+    appendMessage(world, "t1", consoleMessage("t1", 0, "person-1", "mine"));
+    await until(() => appendsTo(fake.requests, "t1").length === 1);
+    expect(appendsTo(fake.requests, "t2")).toEqual([]);
+    expect(readsOf(fake.requests, "t2")).toBe(1);
+    expect(running.logs.filter((line) => line.endsWith(`agent ${AGENT_ID} message held: not seated thread=t2 position=1`)).length).toBe(1);
+    expect(running.logs.some((line) => line.includes("hold cleared"))).toBe(false);
+  });
+
   test("sweep order puts the most recently active thread first", () => {
     expect(sweepOrder([
       { thread_id: "a", created_at: "2026-12-01T00:00:00Z" },
@@ -205,15 +287,11 @@ describe("at-claim participation sweep", () => {
     seedPreAdmission(world, "t1", "hello");
     const fake = startFakePlatform(world);
     cleanups.push(fake.stop);
-    let thought = 0;
-    const cognition: Cognition = {
-      think: async () => {
-        thought += 1;
-        if (thought === 1) appendMessage(world, "t1", consoleMessage("t1", 0, "person-1", "follow-up"));
-        return { outcome: "answered", text: "ok", model: "stub" };
-      },
-    };
-    const running = await runConductor(fake.address, world, await interiorFile(), { cognition: () => cognition });
+    const harness = new FakeHarness(() => {
+      if (harness.tellings.length === 1) appendMessage(world, "t1", consoleMessage("t1", 0, "person-1", "follow-up"));
+      return { outcome: "answered", text: "ok", model: "stub" };
+    });
+    const running = await runConductor(fake.address, world, await interiorFile(), { harness });
     cleanups.push(running.stop);
     await until(() => of(fake.requests, "conversation.append").length === 2);
     await until(() => running.store.read().agents[AGENT_ID]?.cursor === world.ledger.at(-1)!.cursor);
@@ -222,6 +300,27 @@ describe("at-claim participation sweep", () => {
     expect(appends.length).toBe(2);
     expect(appends.map(appendKey)).toEqual(["starter-agent-runtime:a1:t1:1", "starter-agent-runtime:a1:t1:2"]);
     expect(running.store.read().agents[AGENT_ID]!.frontier.t1).toBe(2);
+  });
+
+  test("a restart mid-telling answers once, from the sweep", async () => {
+    const world = sweepingWorld();
+    seedPreAdmission(world, "t1", "hello");
+    const fake = startFakePlatform(world);
+    cleanups.push(fake.stop);
+    const file = await interiorFile();
+    const cut = new FakeHarness(({ signal }) => untilAborted(signal));
+    const first = await runConductor(fake.address, world, file, { harness: cut });
+    await until(() => cut.tellings.length === 1);
+    await first.stop();
+    expect(of(fake.requests, "conversation.append").length).toBe(0);
+
+    const second = await runConductor(fake.address, world, file);
+    cleanups.push(second.stop);
+    await until(() => second.store.read().agents[AGENT_ID]?.cursor === world.ledger.at(-1)!.cursor);
+    await Bun.sleep(200);
+    expect(of(fake.requests, "conversation.append").map(appendKey)).toEqual(["starter-agent-runtime:a1:t1:1"]);
+    expect(second.harness.tellings[0]!.telling.key).toBe(cut.tellings[0]!.telling.key);
+    expect(of(fake.requests, "agent.conduction.claim").length).toBe(1);
   });
 
   test("restart re-tells nothing answered and answers what landed during downtime once", async () => {
@@ -238,7 +337,8 @@ describe("at-claim participation sweep", () => {
 
     const before = fake.requests.length;
     const second = await runConductor(fake.address, world, file);
-    await until(() => of(fake.requests.slice(before), "notification.deliver").length > 0);
+    await until(() => of(fake.requests.slice(before), "conversation.read").length > 0);
+    await Bun.sleep(200);
     const slice = fake.requests.slice(before);
     expect(of(slice, "conversation.list").length).toBe(0);
     expect(of(slice, "conversation.read").some((r) => r.path.includes("/conversations/t1/"))).toBe(true);

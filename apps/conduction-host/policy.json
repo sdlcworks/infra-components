@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "organization": "Conduction host",
+  "limits": {
+    "connect": false,
+    "providers": { "allowedDrivers": ["claudeAgent"] },
+    "updates": { "mode": "off" }
+  }
+}

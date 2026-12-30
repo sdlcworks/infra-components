@@ -1,6 +1,7 @@
-import { MessageAcceptedPayload, type EventRecord, type ThreadProjection } from "./wire.ts";
+import { MessageAcceptedPayload, ParticipantEnrolledPayload, type EventRecord, type ThreadProjection } from "./wire.ts";
 
 export const MESSAGE_ACCEPTED_TYPE = "conversation.message-accepted";
+export const PARTICIPANT_ENROLLED_TYPE = "conversation.participant-enrolled";
 const AGENT_NAMESPACE = "agent";
 const AGENT_SUBJECT_ROLE = "agent";
 const DIRECTIVES = ["conclusion-demanded", "revoked", "custody-withdrawn"] as const;
@@ -11,6 +12,7 @@ export const typeKey = (ref: EventRecord["EventTypeRef"]) =>
 
 export type Judgment =
   | { kind: "telling"; threadId: string; position: number; authorId: string }
+  | { kind: "seated"; threadId: string }
   | { kind: "directive"; directive: Directive }
   | {
     kind: "ignore";
@@ -39,6 +41,13 @@ export function judgeEvent(
     if (author_id === agent.held_identity_id) return { kind: "ignore", reason: "self-authored" };
     if (position <= (agent.frontier[thread_id] ?? 0)) return { kind: "ignore", reason: "already-included" };
     return { kind: "telling", threadId: thread_id, position, authorId: author_id };
+  }
+  if (key === PARTICIPANT_ENROLLED_TYPE) {
+    const payload = ParticipantEnrolledPayload.safeParse(event.Payload);
+    if (!payload.success) return { kind: "ignore", reason: "foreign-type" };
+    if (payload.data.project_id !== agent.project_id) return { kind: "ignore", reason: "foreign-project" };
+    if (payload.data.participant_id !== agent.held_identity_id) return { kind: "ignore", reason: "foreign-agent" };
+    return { kind: "seated", threadId: payload.data.thread_id };
   }
   if (event.EventTypeRef.Namespace === AGENT_NAMESPACE) {
     const subject = (event.Subjects ?? []).find((candidate) => candidate.role === AGENT_SUBJECT_ROLE);

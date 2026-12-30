@@ -1,0 +1,35 @@
+{
+  "stateful": true,
+  "has_code": true,
+  "serving_port": 0,
+  "registry_targets": {},
+  "env": {
+    "SDLC_PLATFORM_ADDRESS": "https://api.qa.sdlc.works",
+    "STARTER_RUNTIME": "starter-agent-runtime",
+    "STARTER_INTERIOR_FILE": "/var/lib/conduction/interior.json",
+    "STARTER_STANDING_CREDENTIAL": "$[[global.kvstore.conduction_host_standing_credential]]",
+    "STARTER_OPENROUTER_WIRE_MODEL": "z-ai/glm-5.3"
+  },
+  "infra_targets": [
+    {
+      "active": true,
+      "target": "sdlc-k3s",
+      "app_component_type": "tcp-service",
+      "artifact_label": "default",
+      "deployment_config": {
+        "workloadType": "stateful-set",
+        "replicas": 1,
+        "containerPort": 8080,
+        "storageSize": "1Gi",
+        "storageMountPath": "/var/lib/conduction",
+        "volumes": [{ "type": "emptyDir", "name": "harness", "medium": "Memory" }],
+        "volumeMounts": [{ "name": "harness", "mountPath": "/run/harness" }],
+        "resourceRequests": { "cpu": "250m", "memory": "1Gi" },
+        "resourceLimits": { "cpu": "2", "memory": "4Gi" },
+        "startupProbe": { "type": "http", "path": "/live", "port": 8080, "failureThreshold": 12 },
+        "livenessProbe": { "type": "http", "path": "/live", "port": 8080 },
+        "readinessProbe": { "type": "http", "path": "/ready", "port": 8080 }
+      }
+    }
+  ]
+}

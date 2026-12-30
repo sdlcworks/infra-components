@@ -1,14 +1,22 @@
 import { createHash } from "node:crypto";
+import { refusedAct, type ActBridge } from "../bridge/bridge.ts";
 import { resolveCapacity, type StarterCapacity } from "../catalogue.ts";
-import { actTools } from "./acting.ts";
+import type { EmbodimentHarness, Material, ThreadCharge } from "../harness/face.ts";
 import { ALLOCATED, allocationAttestation, clampCapacity, judgeAllocation, type AllocationVerdict } from "./allocation.ts";
 import type { Charge } from "./charge.ts";
-import { cognitionFor, openConversation, type Acting, type Cognition, type CognitionAnswer, type Material } from "./cognition.ts";
-import { addressedAbove, composeTurn, CONSOLE_MESSAGE_STRUCTURE, occasionAbove, type ReasoningTurn } from "./context.ts";
+import {
+  addressedAbove,
+  answeredFrontier,
+  composeTurn,
+  CONSOLE_MESSAGE_STRUCTURE,
+  occasionAbove,
+  replyMessageId,
+  type ReasoningTurn,
+} from "./context.ts";
 import type { AgentInterior, InteriorStore } from "./interior.ts";
-import { PACING, retryDelayMs, type Pacing } from "./pacing.ts";
+import { PACING, type Pacing } from "./pacing.ts";
 import { actHeadline, Presence } from "./presence.ts";
-import { TRANSPORT_FAULT, type ActOutcome, type Answer, type IntentName, type PlatformClient, type Refusal } from "./platform.ts";
+import { TRANSPORT_FAULT, type ActOutcome, type Answer, type DeliveryFrame, type IntentName, type PlatformClient, type Refusal } from "./platform.ts";
 import {
   ACT_NOT_GRANTED,
   ACT_SURFACE_LACKS_ATTENTION,
@@ -16,11 +24,13 @@ import {
   EmbodimentRefused,
   heartbeatSeconds,
   IDENTITY_EXPIRED,
+  INVALID_GRANT,
   performAttentionDuty,
   Standing,
   StandingRefused,
 } from "./seam.ts";
 import { judgeEvent, judgeParticipation } from "./telling.ts";
+import { tellingText } from "./telling-text.ts";
 import {
   AppendAnswer,
   HistoryAnswer,
@@ -37,8 +47,9 @@ export const DELIVERY_WINDOW_SECONDS = 300;
 export const LEASE_WITHDRAWN_NOTICE = "I can't answer right now: this organization's AI provider credential for me has been withdrawn.";
 export const COGNITION_UNAVAILABLE_NOTICE = "I couldn't reach my AI provider just now. Please ask again in a moment.";
 export const MODEL_REFUSAL_NOTICE = "I can't help with that request.";
+const AGENT_TERMINAL = "agent_terminal";
 export const STOP_KINDS = [
-  "agent_terminal",
+  AGENT_TERMINAL,
   "agent_not_found",
   "agent_foreign_runtime",
   "identity_lineage_revoked",
@@ -51,8 +62,8 @@ const LEASE_WITHDRAWN = "agent_lease_withdrawn";
 const CURSOR_INVALID = "notification_cursor_invalid";
 const NOTICE_MODEL = "notice";
 const APPEND_KEY_PREFIX = "starter-agent-runtime";
-const LOCAL_MESSAGE_PREFIX = "starter";
 const CONCLUSION_DEMANDED = "conclusion-demanded";
+const REVOKED = "revoked";
 const HISTORY_PAGE_LIMIT = 200;
 const THREAD_LIST_PAGE_SIZE = 100;
 const MS_PER_SECOND = 1000;
@@ -82,7 +93,7 @@ export function replyContent(
 ): ThreadMessageContent {
   return {
     schema: CONSOLE_MESSAGE_STRUCTURE,
-    local_message_id: `${LOCAL_MESSAGE_PREFIX}-${agentId}-${threadId}-${includedFrontier}`,
+    local_message_id: replyMessageId(agentId, threadId, includedFrontier),
     role: "assistant",
     text,
     model,
@@ -111,6 +122,13 @@ const sleep = (ms: number, signal?: AbortSignal) =>
 
 class AgentStopped extends Error {}
 
+async function* resumed(first: Promise<IteratorResult<DeliveryFrame>>, rest: AsyncGenerator<DeliveryFrame>): AsyncGenerator<DeliveryFrame> {
+  const opening = await first;
+  if (opening.done) return;
+  yield opening.value;
+  yield* rest;
+}
+
 type SweptRow = { thread_id: string; created_at?: string; last_activity_at?: string };
 
 const recencyOf = (row: SweptRow) => {
@@ -122,15 +140,12 @@ export function sweepOrder(rows: SweptRow[]): string[] {
   return [...rows].reverse().sort((a, b) => recencyOf(b) - recencyOf(a)).map((row) => row.thread_id);
 }
 
-export function chargedCognition(charge: Charge, opts?: { anthropicFetch?: typeof fetch }): (label: string) => Cognition | null {
-  return (label) => cognitionFor(label, { ...opts, ...(charge.openrouterWireModel ? { openrouterWireModel: charge.openrouterWireModel } : {}) });
-}
-
 type Deps = {
-  charge: Charge;
+  charge: Pick<Charge, "runtime" | "pollSeconds">;
   client: PlatformClient;
   store: InteriorStore;
-  cognition?: (label: string) => Cognition | null;
+  harness: EmbodimentHarness;
+  bridge: ActBridge;
   log?: (line: string) => void;
   pacing?: Partial<Pacing>;
 };
@@ -139,17 +154,20 @@ type RunDeps = Required<Omit<Deps, "pacing">> & { pacing: Pacing };
 
 class AgentRun {
   private readonly stop = new AbortController();
-  private material: Material | undefined;
   private consumption: Consumption | undefined;
   private allocation: AllocationVerdict | undefined;
   private allocationPending: object | undefined;
   private embodiment!: Embodiment;
   private heartbeat: ReturnType<typeof setInterval> | undefined;
   private stopped = false;
+  private retired = false;
+  private ended = false;
+  private opened: AsyncGenerator<DeliveryFrame> | undefined;
   private passedCursor: string | undefined;
   private cursorPersistedAt = 0;
   private readonly elsewhere = new Map<string, number>();
   private presence: Presence | undefined;
+  private current: { threadId: string; anchor: number | undefined } | undefined;
 
   constructor(
     private readonly agentId: string,
@@ -176,13 +194,21 @@ class AgentRun {
       await this.embody();
       while (!this.stop.signal.aborted && !this.stopped) await this.deliverOnce();
     } catch (error) {
-      if (!(error instanceof AgentStopped)) this.deps.log(`agent ${this.agentId} halted: ${String(error)}`);
+      if (error instanceof EmbodimentRefused && error.kind === INVALID_GRANT) {
+        await this.fault(`embodiment-refused:${error.kind}`).catch((failure) => this.halted(failure));
+      } else {
+        this.halted(error);
+      }
     } finally {
       this.stopped = true;
+      this.stop.abort();
       if (this.heartbeat !== undefined) clearInterval(this.heartbeat);
-      this.material = undefined;
       this.presence?.close();
     }
+  }
+
+  private halted(error: unknown): void {
+    if (!(error instanceof AgentStopped)) this.deps.log(`agent ${this.agentId} halted: ${String(error)}`);
   }
 
   private async embody(): Promise<void> {
@@ -192,7 +218,7 @@ class AgentRun {
       if (!isStopKind(redeemed.refusal.kind)) {
         await this.standing.attest(this.agentId, "faulted", { fact: `embodiment-refused:${redeemed.refusal.kind}` });
       }
-      return this.finish();
+      return this.finish(redeemed.refusal.kind);
     }
     this.embodiment = redeemed.value;
     this.presence = this.carriedPresence();
@@ -206,17 +232,39 @@ class AgentRun {
         draft.agents[this.agentId]!.attention_attached = true;
       });
     }
+    await this.deps.harness.charge(this.threadCharge());
     const verdict = await this.allocate();
     await this.beat();
     this.heartbeat = setInterval(() => {
       this.beat().catch((error) => this.deps.log(`agent ${this.agentId} heartbeat: ${String(error)}`));
     }, heartbeatSeconds(this.envelope.attest_bound_seconds) * MS_PER_SECOND);
     if (verdict?.verdict === ALLOCATED) {
+      // A cursorless delivery begins at the present: opened after the sweep, it would miss what landed during it.
+      this.opened = await this.openDelivery();
       const began = Date.now();
       const swept = await this.sweep();
       const took = Date.now() - began;
       if (took > SLOW_SWEEP_MS) this.deps.log(`agent ${this.agentId} sweep took ${took}ms over ${swept} threads`);
     }
+  }
+
+  private threadCharge(): ThreadCharge {
+    return {
+      agentId: this.agentId,
+      charter: this.envelope.definition.charter,
+      surface: this.deps.bridge.mount(
+        this.agentId,
+        this.envelope.available_acts ?? [],
+        (act, input) => this.embodyElection(act, input),
+      ),
+    };
+  }
+
+  private async retire(): Promise<void> {
+    if (this.retired) return;
+    this.retired = true;
+    await this.deps.harness.retire(this.agentId)
+      .catch((error) => this.deps.log(`agent ${this.agentId} retirement: ${String(error)}`));
   }
 
   private carriedPresence(): Presence | undefined {
@@ -287,14 +335,15 @@ class AgentRun {
     const answer = await this.standing.attest(this.agentId, "heartbeat", Object.keys(extra).length > 0 ? extra : undefined);
     if (!answer.ok) {
       if (allocation !== undefined && this.allocationPending === undefined) this.allocationPending = allocation;
-      if (isStopKind(answer.refusal.kind)) await this.finish().catch(() => undefined);
+      if (isStopKind(answer.refusal.kind)) await this.finish(answer.refusal.kind).catch(() => undefined);
+      else this.deps.log(`agent ${this.agentId} heartbeat refused: ${answer.refusal.kind}`);
     }
   }
 
   private async allocate(): Promise<AllocationVerdict | undefined> {
     const read = await this.standing.scopeProvisions();
     if (!read.ok) {
-      if (isStopKind(read.refusal.kind)) return this.finish();
+      if (isStopKind(read.refusal.kind)) return this.finish(read.refusal.kind);
       this.deps.log(`agent ${this.agentId} scope provision read refused: ${read.refusal.kind}`);
       return this.allocation;
     }
@@ -312,11 +361,14 @@ class AgentRun {
     return verdict;
   }
 
-  private async finish(): Promise<never> {
+  private async finish(reason: string): Promise<never> {
+    if (!this.ended) this.deps.log(`agent ${this.agentId} ended: ${reason}`);
+    this.ended = true;
     this.stopped = true;
     if (this.heartbeat !== undefined) clearInterval(this.heartbeat);
-    this.material = undefined;
     this.stop.abort();
+    await this.retire();
+    this.deps.bridge.unmount(this.agentId);
     await this.deps.store.update((draft) => {
       delete draft.agents[this.agentId];
     });
@@ -326,12 +378,13 @@ class AgentRun {
   private async fault(fact: string): Promise<never> {
     this.stopped = true;
     if (this.heartbeat !== undefined) clearInterval(this.heartbeat);
+    await this.retire();
     await this.standing.attest(this.agentId, "faulted", { fact });
-    return this.finish();
+    return this.finish(fact);
   }
 
   private async refused(refusal: Refusal): Promise<never> {
-    if (isStopKind(refusal.kind)) return this.finish();
+    if (isStopKind(refusal.kind)) return this.finish(refusal.kind);
     throw new Error(`refused:${refusal.kind}:${refusal.message}`);
   }
 
@@ -341,30 +394,27 @@ class AgentRun {
     try {
       answer = await this.embodiment.act<T>(intent, input, schema);
     } catch (error) {
-      if (error instanceof EmbodimentRefused && isStopKind(error.kind)) return this.finish();
+      if (error instanceof EmbodimentRefused && isStopKind(error.kind)) return this.finish(error.kind);
       throw error;
     }
-    if (!answer.ok && isStopKind(answer.refusal.kind)) return this.finish();
+    if (!answer.ok && isStopKind(answer.refusal.kind)) return this.finish(answer.refusal.kind);
     return answer;
   }
 
-  private acting(threadId: string, anchor: number | undefined): Acting {
-    const available = this.envelope.available_acts ?? [];
-    const { tools, acts } = actTools(available);
-    return {
-      tools,
-      act: async (tool, input) => {
-        const actName = acts.get(tool);
-        const granted = actName === undefined ? undefined : available.find((act) => act.name === actName);
-        if (granted === undefined) return this.perform(actName ?? tool, input);
-        this.presence?.engage(threadId, "acting", { headline: actHeadline(granted), anchor });
-        try {
-          return await this.perform(granted.name, input);
-        } finally {
-          this.presence?.engage(threadId, "thinking", { anchor });
-        }
-      },
-    };
+  private async embodyElection(act: string, input: unknown): Promise<ActOutcome> {
+    const { current } = this;
+    const granted = (this.deps.store.read().agents[this.agentId]?.envelope.available_acts ?? []).find(({ name }) => name === act);
+    if (current === undefined || granted === undefined) return refusedAct(ACT_NOT_GRANTED, act);
+    this.presence?.engage(current.threadId, "acting", { headline: actHeadline(granted), anchor: current.anchor });
+    try {
+      return await this.perform(act, input);
+    } catch (error) {
+      if (error instanceof AgentStopped) return refusedAct(AGENT_TERMINAL, act);
+      if (error instanceof EmbodimentRefused) return refusedAct(error.kind, act);
+      throw error;
+    } finally {
+      if (this.current === current) this.presence?.engage(current.threadId, "thinking", { anchor: current.anchor });
+    }
   }
 
   private async perform(act: string, input: unknown): Promise<ActOutcome> {
@@ -372,40 +422,49 @@ class AgentRun {
     try {
       answer = await this.embodiment.perform(act, input);
     } catch (error) {
-      if (error instanceof EmbodimentRefused && isStopKind(error.kind)) return this.finish();
+      if (error instanceof EmbodimentRefused && isStopKind(error.kind)) return this.finish(error.kind);
       throw error;
     }
     if (answer.ok) return answer.value;
-    if (isStopKind(answer.refusal.kind)) return this.finish();
+    if (isStopKind(answer.refusal.kind)) return this.finish(answer.refusal.kind);
     if (answer.refusal.kind !== ACT_NOT_GRANTED) this.deps.log(`agent ${this.agentId} act ${act} refused: ${answer.refusal.kind}`);
-    return { text: JSON.stringify({ rejection_kind: answer.refusal.kind, message: answer.refusal.message }), refused: true };
+    return refusedAct(answer.refusal.kind, answer.refusal.message);
+  }
+
+  private async openDelivery(): Promise<AsyncGenerator<DeliveryFrame>> {
+    if (!this.embodiment.allows("notification.deliver")) return this.fault("act-not-granted:notification.deliver");
+    const cursor = this.passedCursor ?? this.agent.cursor;
+    let bearer: string;
+    try {
+      bearer = await this.embodiment.bearer();
+    } catch (error) {
+      if (error instanceof EmbodimentRefused && isStopKind(error.kind)) return this.finish(error.kind);
+      throw error;
+    }
+    const input = { ...(cursor !== undefined ? { cursor } : {}), within: { seconds: DELIVERY_WINDOW_SECONDS } };
+    const frames = this.deps.client.deliver(input, bearer, this.stop.signal);
+    const first = frames.next();
+    first.catch(() => undefined);
+    return resumed(first, frames);
   }
 
   private async deliverOnce(): Promise<void> {
-    if (!this.embodiment.allows("notification.deliver")) return this.fault("act-not-granted:notification.deliver");
     const { deliveryBackoffInitialMs, deliveryBackoffCeilingMs } = this.deps.pacing;
     let backoff = deliveryBackoffInitialMs;
     while (!this.stop.signal.aborted && !this.stopped) {
-      const cursor = this.passedCursor ?? this.agent.cursor;
-      let bearer: string;
-      try {
-        bearer = await this.embodiment.bearer();
-      } catch (error) {
-        if (error instanceof EmbodimentRefused && isStopKind(error.kind)) return this.finish();
-        throw error;
-      }
-      const input = { ...(cursor !== undefined ? { cursor } : {}), within: { seconds: DELIVERY_WINDOW_SECONDS } };
+      const frames = this.opened ?? await this.openDelivery();
+      this.opened = undefined;
       let faulted = false;
-      for await (const frame of this.deps.client.deliver(input, bearer, this.stop.signal)) {
+      for await (const frame of frames) {
         if (frame.type === "standing") {
           backoff = deliveryBackoffInitialMs;
         } else if (frame.type === "event") {
           backoff = deliveryBackoffInitialMs;
           await this.handle(frame.delivered);
-          if (this.stopped) return;
+          if (this.stopped || this.stop.signal.aborted) return;
         } else if (frame.type === "refused") {
           const { kind } = frame.refusal;
-          if (isStopKind(kind)) return this.finish();
+          if (isStopKind(kind)) return this.finish(kind);
           if (kind === CURSOR_INVALID) {
             this.passedCursor = undefined;
             await this.deps.store.update((draft) => {
@@ -464,17 +523,29 @@ class AgentRun {
       if (judgment.directive === CONCLUSION_DEMANDED) {
         this.stopped = true;
         if (this.heartbeat !== undefined) clearInterval(this.heartbeat);
+        await this.retire();
         await this.standing.attest(this.agentId, "concluded", { outcome: { reason: CONCLUSION_DEMANDED } });
-        return this.finish();
+        return this.finish(CONCLUSION_DEMANDED);
       }
-      if (judgment.directive === "revoked") return this.finish();
-      this.material = undefined;
+      if (judgment.directive === REVOKED) return this.finish(REVOKED);
       return this.persistCursor(delivered.cursor);
     }
     if (judgment.kind === "ignore") return this.persistCursor(delivered.cursor);
-    if ((this.elsewhere.get(judgment.threadId) ?? 0) > Date.now()) return this.passCursor(delivered.cursor);
-    const answered = await this.reply(judgment.threadId);
-    return this.persistCursor(delivered.cursor, answered === null ? undefined : { threadId: judgment.threadId, position: answered });
+    const { threadId } = judgment;
+    if (judgment.kind === "seated") this.release(threadId);
+    const held = () => (this.elsewhere.get(threadId) ?? 0) > Date.now();
+    const passed = held();
+    const answered = passed ? null : await this.reply(threadId);
+    if (judgment.kind === "telling" && held()) {
+      this.deps.log(`agent ${this.agentId} message held: not seated thread=${threadId} position=${judgment.position}`);
+    }
+    if (passed) return this.passCursor(delivered.cursor);
+    if (answered === null && this.stop.signal.aborted) return;
+    return this.persistCursor(delivered.cursor, answered === null ? undefined : { threadId, position: answered });
+  }
+
+  private release(threadId: string): void {
+    if (this.elsewhere.delete(threadId)) this.deps.log(`agent ${this.agentId} hold cleared: seated thread=${threadId}`);
   }
 
   private async reply(threadId: string): Promise<number | null> {
@@ -540,10 +611,10 @@ class AgentRun {
       this.elsewhere.set(threadId, Date.now() + ELSEWHERE_HELD_MS);
       return null;
     }
-    this.elsewhere.delete(threadId);
+    this.release(threadId);
     const read = truth.messages.reduce((max, message) => Math.max(max, message.position), 0);
     if (read > 0) this.presence?.acknowledge(threadId, read);
-    const answered = this.agent.frontier[threadId] ?? 0;
+    const answered = answeredFrontier(truth.messages);
     if (!addressedAbove(truth.messages, heldIdentityId, answered)) return null;
     const resolved = resolveCapacity(this.envelope.configuration);
     if (!resolved.ok) return this.fault(resolved.fact);
@@ -554,14 +625,19 @@ class AgentRun {
     if (turn === null) return null;
     const anchor = occasionAbove(truth.messages, heldIdentityId, answered) ?? undefined;
     this.presence?.engage(threadId, "thinking", { anchor });
-    const answer = await this.think(turn, capacity, this.acting(threadId, anchor));
-    return { ...answer, frontier: turn.includedFrontier };
+    this.current = { threadId, anchor };
+    try {
+      const answer = await this.converse(turn, capacity, threadId, turn.includedFrontier);
+      return answer === null ? null : { ...answer, frontier: turn.includedFrontier };
+    } finally {
+      this.current = undefined;
+    }
   }
 
   private async disclose(): Promise<Material | { refusal: Refusal }> {
     const disclosed = await this.standing.disclose(this.agentId);
     if (!disclosed.ok) {
-      if (isStopKind(disclosed.refusal.kind)) return this.finish();
+      if (isStopKind(disclosed.refusal.kind)) return this.finish(disclosed.refusal.kind);
       return { refusal: disclosed.refusal };
     }
     const { disclosure } = disclosed.value;
@@ -572,64 +648,48 @@ class AgentRun {
     };
   }
 
-  private async think(turn: ReasoningTurn, capacity: StarterCapacity, acting: Acting): Promise<{ text: string; model: string }> {
-    const { pacing } = this.deps;
-    const began = Date.now();
-    const conversation = openConversation(turn);
-    const notice = { text: COGNITION_UNAVAILABLE_NOTICE, model: NOTICE_MODEL };
-    let redisclosed = false;
-    let failed = 0;
-    let deadline: AbortController | undefined;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const concluded = () => {
-      this.deps.log(`agent ${this.agentId} cognition concluded unavailable after ${failed} failed call(s) in ${Date.now() - began}ms`);
-      return notice;
+  private async converse(
+    turn: ReasoningTurn,
+    capacity: StarterCapacity,
+    threadId: string,
+    frontier: number,
+  ): Promise<{ text: string; model: string } | null> {
+    const unavailable = { text: COGNITION_UNAVAILABLE_NOTICE, model: NOTICE_MODEL };
+    const telling = {
+      key: replyIdentity(this.agentId, threadId, frontier).append_key,
+      ...tellingText(turn),
     };
-    try {
-      while (true) {
-        if (this.material === undefined) {
-          const disclosed = await this.disclose();
-          if ("refusal" in disclosed) {
-            return disclosed.refusal.kind === LEASE_WITHDRAWN ? { text: LEASE_WITHDRAWN_NOTICE, model: NOTICE_MODEL } : notice;
-          }
-          this.material = disclosed;
-        }
-        const material = this.material;
-        const face = this.deps.cognition(material.provider_label);
-        if (face === null) return this.fault(`cognition-provider-unsupported:${material.provider_label}`);
-        const answer: CognitionAnswer = await face.think(turn, capacity, material, acting, {
-          conversation,
-          ...(deadline ? { signal: deadline.signal } : {}),
-        });
-        if (answer.outcome === "answered") {
-          if (answer.consumption !== undefined) {
-            this.consumption = { provider_label: material.provider_label, model: answer.model, ...answer.consumption };
-          }
-          return { text: answer.text, model: answer.model };
-        }
-        if (answer.outcome === "refused-by-model") return { text: MODEL_REFUSAL_NOTICE, model: NOTICE_MODEL };
-        if (answer.outcome === "credential-refused") {
-          this.material = undefined;
-          if (redisclosed) return notice;
-          redisclosed = true;
-          continue;
-        }
-        failed += 1;
-        this.deps.log(`agent ${this.agentId} cognition unavailable (${failed}/${pacing.failedCallLimit}) at round ${conversation.rounds}: ${answer.detail.slice(0, DETAIL_LIMIT)}`);
-        const remaining = began + pacing.turnBudgetMs - Date.now();
-        if (failed >= pacing.failedCallLimit || remaining <= 0) return concluded();
-        if (this.stop.signal.aborted) return notice;
-        const delay = retryDelayMs(failed, pacing);
-        if (delay >= remaining) return concluded();
-        if (deadline === undefined) {
-          const controller = new AbortController();
-          deadline = controller;
-          timer = setTimeout(() => controller.abort(), remaining);
-        }
-        await sleep(delay, this.stop.signal);
+    const electedBefore = this.deps.bridge.elections(this.agentId);
+    let retold = false;
+    while (true) {
+      const material = await this.disclose();
+      if ("refusal" in material) {
+        return material.refusal.kind === LEASE_WITHDRAWN ? { text: LEASE_WITHDRAWN_NOTICE, model: NOTICE_MODEL } : unavailable;
       }
-    } finally {
-      clearTimeout(timer);
+      if (!this.deps.harness.supports(material.provider_label)) {
+        return this.fault(`cognition-provider-unsupported:${material.provider_label}`);
+      }
+      const began = Date.now();
+      const expression = await this.deps.harness.converse(this.agentId, material, capacity, telling, this.stop.signal);
+      const model = expression.outcome === "answered" ? expression.model : NOTICE_MODEL;
+      this.deps.log(`agent ${this.agentId} telling concluded outcome=${expression.outcome} model=${model} ms=${Date.now() - began}`);
+      switch (expression.outcome) {
+        case "answered":
+          if (expression.consumption !== undefined) {
+            this.consumption = { provider_label: material.provider_label, model: expression.model, ...expression.consumption };
+          }
+          return { text: expression.text, model: expression.model };
+        case "refused-by-model":
+          return { text: MODEL_REFUSAL_NOTICE, model: NOTICE_MODEL };
+        case "unavailable":
+          this.deps.log(`agent ${this.agentId} cognition unavailable: ${expression.detail.slice(0, DETAIL_LIMIT)}`);
+          return unavailable;
+        case "stopped":
+          return null;
+        case "credential-refused":
+          if (retold || this.deps.bridge.elections(this.agentId) > electedBefore) return unavailable;
+          retold = true;
+      }
     }
   }
 }
@@ -638,15 +698,19 @@ export class Conductor {
   private readonly deps: RunDeps;
   private readonly standing: Standing;
   private readonly running = new Map<string, Promise<void>>();
+  private pendingOkAt: number | undefined;
 
   constructor(deps: Deps) {
     this.deps = {
-      cognition: chargedCognition(deps.charge),
       log: (line) => console.error(`${new Date().toISOString()} ${line}`),
       ...deps,
       pacing: { ...PACING, ...deps.pacing },
     };
     this.standing = new Standing(deps.client, deps.store, deps.charge.runtime);
+  }
+
+  get lastPendingOkAt(): number | undefined {
+    return this.pendingOkAt;
   }
 
   async run(signal: AbortSignal): Promise<void> {
@@ -680,6 +744,7 @@ export class Conductor {
       this.deps.log(`pending refused: ${pending.refusal.kind}`);
       return;
     }
+    this.pendingOkAt = Date.now();
     for (const demand of pending.value) {
       if (signal.aborted) return;
       if (this.running.has(demand.agent_id) || this.deps.store.read().agents[demand.agent_id]) continue;
@@ -712,6 +777,7 @@ export class Conductor {
         frontier: {},
       };
     });
+    this.deps.log(`claimed ${envelope.agent_id}`);
     this.start(envelope.agent_id, signal);
   }
 }

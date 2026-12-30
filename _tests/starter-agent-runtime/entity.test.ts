@@ -54,7 +54,7 @@ describe("starter agent-runtime entity", () => {
   test("resolveCapacity fills the schema-default instance", () => {
     expect(resolveCapacity({})).toEqual({
       ok: true,
-      capacity: { model: "claude-opus-5-5", effort: "medium", max_output_tokens: 16000, history_window_messages: 200, refusal_fallback: true },
+      capacity: { model: "claude-opus-5-5", effort: "medium", max_output_tokens: 16000, history_window_messages: 200, refusal_fallback: false },
     });
     const haiku = resolveCapacity({ model: "claude-haiku-5-5", effort: "low" });
     expect(haiku.ok && haiku.capacity.refusal_fallback).toBe(false);

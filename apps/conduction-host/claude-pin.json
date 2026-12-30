@@ -1,0 +1,12 @@
+{
+  "designated": true,
+  "channel": "stable",
+  "version": "2.1.357",
+  "assets": {
+    "aarch64-linux": {
+      "name": "claude",
+      "url": "https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases/2.1.357/linux-arm64/claude",
+      "sha256": "24c6673a7169401174a57bda888e38ed27fa0d8823b6214db9c90d907b285754"
+    }
+  }
+}

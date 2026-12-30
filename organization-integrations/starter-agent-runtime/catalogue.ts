@@ -11,10 +11,10 @@ const MODEL_SHAPE = {
 } as const;
 
 export const STARTER_MODELS = [
-  { id: "claude-opus-5-5", title: "Claude Opus 5.5", ...MODEL_SHAPE, refusal_fallback: true },
-  { id: "claude-fable-5-2", title: "Claude Fable 5.2", ...MODEL_SHAPE, refusal_fallback: true },
-  { id: "claude-sonnet-5-5", title: "Claude Sonnet 5.5", ...MODEL_SHAPE, refusal_fallback: true },
-  { id: "claude-opus-5", title: "Claude Opus 5", ...MODEL_SHAPE, refusal_fallback: true },
+  { id: "claude-opus-5-5", title: "Claude Opus 5.5", ...MODEL_SHAPE, refusal_fallback: false },
+  { id: "claude-fable-5-2", title: "Claude Fable 5.2", ...MODEL_SHAPE, refusal_fallback: false },
+  { id: "claude-sonnet-5-5", title: "Claude Sonnet 5.5", ...MODEL_SHAPE, refusal_fallback: false },
+  { id: "claude-opus-5", title: "Claude Opus 5", ...MODEL_SHAPE, refusal_fallback: false },
   { id: "claude-haiku-5-5", title: "Claude Haiku 5.5", ...MODEL_SHAPE, refusal_fallback: false },
 ] as const;
 
