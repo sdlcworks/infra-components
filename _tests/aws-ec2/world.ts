@@ -200,6 +200,12 @@ export function keyedWorld(options: WorldOptions = {}) {
     return settle(instance);
   };
   const answer = (name: string, input: any): any => {
+    if (name === "DescribeInstanceTypesCommand")
+      return { InstanceTypes: [{ ProcessorInfo: { SupportedArchitectures: ["x86_64"] }, HibernationSupported: true, VCpuInfo: { DefaultVCpus: 2 }, MemoryInfo: { SizeInMiB: 8192 }, BurstablePerformanceSupported: false }] };
+    if (name === "DescribeSubnetsCommand")
+      return { Subnets: [{ SubnetId: input.SubnetIds[0], VpcId: "vpc-test-invalid", AvailabilityZone: "test-region-1a" }] };
+    if (name === "DescribeSecurityGroupsCommand")
+      return { SecurityGroups: input.GroupIds.map((GroupId: string) => ({ GroupId, VpcId: "vpc-test-invalid", IpPermissions: [] })) };
     if (name === "StopInstancesCommand") {
       for (const id of input.InstanceIds) {
         const instance = standing(id);
@@ -298,7 +304,7 @@ export function keyedWorld(options: WorldOptions = {}) {
       if (fault) throw providerError(fault);
       return structuredClone(answer(command.constructor.name, command.input));
     } },
-    iam: { send: async () => { throw new Error("unexpected iam"); } },
+    iam: { send: async () => ({ InstanceProfile: { Arn: "arn:test:invalid:instance-profile/machine" } }) },
     s3: store.s3,
     now: () => new Date(clock),
     sleep: async (milliseconds: number) => { clock += milliseconds; },
@@ -311,6 +317,17 @@ export function keyedWorld(options: WorldOptions = {}) {
       })),
       metadata: {},
     });
+  const stockContext = (act: string, demand: Record<string, unknown> = {}) => {
+    const { definition, configuration, credentials, runners } = context(null, "act", "run-1", "machine-1", { configuration: { attachedVolume: { mode: "none" }, ...(demand.configuration as object ?? {}) } });
+    const filling = act === "stock-fill";
+    return {
+      actIdentity: `${act}-act`, act, scope: stockScope, credentials, runners,
+      allocationState: allocationWith(null, false),
+      definition: filling || act === "stock-observe" ? definition : null,
+      posture: "running", memberId: null, imageDesignation: null, roster: [],
+      ...demand, configuration,
+    } as any;
+  };
   const advance = (milliseconds: number) => { clock += milliseconds; };
   const context = (allocationState: any, actIdentity: string, launchingRun = "run-1", key = "machine-1", composition: Record<string, unknown> = {}) => {
     const base = launchContext({ cognitionFacet: null, machineSession: null });
@@ -350,7 +367,7 @@ export function keyedWorld(options: WorldOptions = {}) {
     }
     throw new Error("launch never settled");
   };
-  return { volumes, instances, images, calls, testify, advance, storeCalls: store.calls, objects: store.objects, dependencies, addVolume, context, launchOnce, conduct };
+  return { volumes, instances, images, calls, testify, advance, stockContext, elapsed: () => clock - Date.parse("2026-12-20T00:00:00Z"), storeCalls: store.calls, objects: store.objects, dependencies, addVolume, context, launchOnce, conduct };
 }
 
 export const designation = (imageIdentity: string, witness: Record<string, unknown> = {}) => ({

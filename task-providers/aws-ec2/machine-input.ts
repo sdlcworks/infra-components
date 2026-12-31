@@ -1,6 +1,8 @@
 import type { RunInstancesCommandInput, Tag } from "@aws-sdk/client-ec2";
 import type { AwsEc2Configuration } from "./schemas";
 
+export const SETTLE_POLL_MILLISECONDS = 1000;
+
 export function ebsShape(volume: AwsEc2Configuration["rootVolume"] | Extract<AwsEc2Configuration["attachedVolume"], { mode: "create-per-run" | "persistent-keyed" }>) {
   return {
     VolumeType: volume.volumeType,

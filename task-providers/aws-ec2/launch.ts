@@ -31,11 +31,11 @@ import type { AwsEc2Dependencies } from "./index";
 import { advanceKeyedVolume } from "./keyed-volumes";
 import { accountedPath, readDecision, recordDecision } from "./launch-decision";
 import { TRANSITION_WAIT_MILLISECONDS } from "./lifecycle";
-import { machineInput } from "./machine-input";
+import { SETTLE_POLL_MILLISECONDS, machineInput } from "./machine-input";
 import type { AwsEc2AllocationState, AwsEc2Configuration, AwsEc2Credentials, AwsEc2RunState } from "./schemas";
 
 type Context = TaskRealizationContext<AwsEc2Configuration, AwsEc2Credentials, AwsEc2AllocationState, AwsEc2RunState>;
-export const SETTLE_POLL_MILLISECONDS = 1000;
+
 const protectedTagKeys = ["sdlc:run-digest", "sdlc:configuration-digest", "sdlc:archive-sha256", "sdlc:tree-sha256", "sdlc:client-token"];
 
 export function buildRunInstancesInput(context: Context, carriage: Pick<AwsRunCarriageState, "runPrefix" | "archiveSha256" | "treeSha256">, image: BootImage): RunInstancesCommandInput {

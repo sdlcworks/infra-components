@@ -156,6 +156,7 @@ export function classifyAwsError(
     : {}) as AwsError;
   const code = String(candidate.name ?? candidate.code ?? candidate.Code ?? "");
   const detail = errorDetail(candidate);
+  if (code === "RequestLimitExceeded") return taskProviderLostAnswer(operation, detail);
   if (code === "IdempotentParameterMismatch")
     return taskProviderRefusal("aws-idempotency-conflict", detail);
   if (/AccessDenied|Unauthorized|AuthFailure/.test(code))
@@ -177,6 +178,17 @@ export function classifyAwsError(
   return kind === "mutation"
     ? taskProviderLostAnswer(operation, detail)
     : taskProviderRefusal("aws-read-failed", detail);
+}
+
+export function providerOutcome(
+  operation: string,
+  kind: "read" | "mutation",
+  error: unknown,
+): TaskProviderRefusal | TaskProviderLostAnswer {
+  const named = typeof error === "object" && error !== null && "kind" in error ? error.kind : null;
+  return named === "refusal" || named === "lost-answer"
+    ? error as TaskProviderRefusal | TaskProviderLostAnswer
+    : classifyAwsError(operation, kind, error);
 }
 
 export function awsNativeJSON(value: unknown): JSONValue {

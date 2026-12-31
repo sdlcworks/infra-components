@@ -88,3 +88,11 @@ export function loadStockMember(): Promise<typeof import("../../task-providers/a
 export function loadStockGuest(): Promise<typeof import("../../task-providers/aws-ec2/stock-guest")> {
   return realization("stock-guest.ts");
 }
+
+export function loadStock(): Promise<typeof import("../../task-providers/aws-ec2/stock")> {
+  return realization("stock.ts");
+}
+
+export function loadClaim(): Promise<typeof import("../../task-providers/aws-ec2/claim")> {
+  return realization("claim.ts");
+}
