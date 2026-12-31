@@ -72,3 +72,15 @@ export function loadLaunchDecision(): Promise<typeof import("../../task-provider
 export function loadImageElection(): Promise<typeof import("../../task-providers/aws-ec2/image-election")> {
   return realization("image-election.ts");
 }
+
+export function loadStockMarks(): Promise<typeof import("../../task-providers/aws-ec2/stock-marks")> {
+  return realization("stock-marks.ts");
+}
+
+export function loadStockShape(): Promise<typeof import("../../task-providers/aws-ec2/stock-shape")> {
+  return realization("stock-shape.ts");
+}
+
+export function loadStockMember(): Promise<typeof import("../../task-providers/aws-ec2/stock-member")> {
+  return realization("stock-member.ts");
+}

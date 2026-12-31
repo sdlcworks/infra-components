@@ -133,7 +133,19 @@ export const reservedTags = (key: string, reservation: string): Tag[] => [
 
 const providerError = (name: string) => Object.assign(new Error(name), { name, $metadata: { httpStatusCode: 400 } });
 
-export function keyedWorld(options: { pageSize?: number; fault?: (command: string, input: any) => string | null } = {}) {
+const STOP_MILLISECONDS = 17_000;
+const START_MILLISECONDS = 6_000;
+const TERMINATE_MILLISECONDS = 5_000;
+export const stockScope = "f".repeat(64);
+export const memberPrefix = (memberId: string, scope = stockScope) => `task-runs/stock/${scope}/members/${memberId}`;
+
+type WorldOptions = {
+  pageSize?: number;
+  terminationHangs?: boolean;
+  fault?: (command: string, input: any) => string | null;
+  before?: (command: string, input: any) => void | Promise<void>;
+};
+export function keyedWorld(options: WorldOptions = {}) {
   const volumes = new Map<string, WorldVolume>();
   const tokens = new Map<string, string>();
   const instances = new Map<string, any>();
@@ -171,7 +183,51 @@ export function keyedWorld(options: { pageSize?: number; fault?: (command: strin
     if (Name === "client-token") return Values.includes(record.ClientToken);
     throw new Error("unexpected filter " + Name);
   });
+  const settle = (instance: any) => {
+    if (instance.settling && clock >= instance.settling.at) {
+      instance.State = { Name: instance.settling.to };
+      delete instance.settling;
+    }
+    return instance;
+  };
+  const transition = (instance: any, through: string, to: string, milliseconds: number) => {
+    instance.State = { Name: through };
+    instance.settling = { to, at: clock + milliseconds };
+  };
+  const standing = (id: string) => {
+    const instance = instances.get(id);
+    if (!instance) throw providerError("InvalidInstanceID.NotFound");
+    return settle(instance);
+  };
   const answer = (name: string, input: any): any => {
+    if (name === "StopInstancesCommand") {
+      for (const id of input.InstanceIds) {
+        const instance = standing(id);
+        if (instance.State.Name === "stopping" || instance.State.Name === "stopped") continue;
+        if (instance.State.Name !== "running") throw providerError("IncorrectInstanceState");
+        transition(instance, "stopping", "stopped", STOP_MILLISECONDS);
+        instance.StateReason = { Code: input.Hibernate ? "Client.UserInitiatedHibernate" : "Client.UserInitiatedShutdown" };
+      }
+      return {};
+    }
+    if (name === "StartInstancesCommand") {
+      for (const id of input.InstanceIds) {
+        const instance = standing(id);
+        if (instance.State.Name === "pending" || instance.State.Name === "running") continue;
+        if (instance.State.Name !== "stopped") throw providerError("IncorrectInstanceState");
+        transition(instance, "pending", "running", START_MILLISECONDS);
+        delete instance.StateReason;
+      }
+      return {};
+    }
+    if (name === "TerminateInstancesCommand") {
+      for (const id of input.InstanceIds) {
+        const instance = standing(id);
+        if (instance.State.Name === "terminated") continue;
+        transition(instance, "shutting-down", "terminated", options.terminationHangs ? Number.POSITIVE_INFINITY : TERMINATE_MILLISECONDS);
+      }
+      return {};
+    }
     if (name === "DescribeImagesCommand") {
       if (input.ImageIds)
         return { Images: input.ImageIds.map((id: string) => {
@@ -218,9 +274,11 @@ export function keyedWorld(options: { pageSize?: number; fault?: (command: strin
     }
     if (name === "DescribeInstancesCommand") {
       const found = input.InstanceIds
-        ? input.InstanceIds.map((id: string) => instances.get(id))
-        : [...instances.values()].filter((instance) => matches(instance, input.Filters ?? []));
-      return { Reservations: [{ Instances: found }] };
+        ? input.InstanceIds.map(standing)
+        : [...instances.values()].map(settle).filter((instance) => matches(instance, input.Filters ?? []));
+      const start = Number(input.NextToken ?? 0);
+      const end = start + (input.InstanceIds ? found.length : options.pageSize ?? 1000);
+      return { Reservations: found.slice(start, end).map((instance: any) => ({ Instances: [instance] })), ...(end < found.length ? { NextToken: String(end) } : {}) };
     }
     if (name === "CreateTagsCommand" || name === "DeleteTagsCommand") {
       for (const id of input.Resources) {
@@ -235,6 +293,7 @@ export function keyedWorld(options: { pageSize?: number; fault?: (command: strin
   const dependencies = {
     ec2: { send: async (command: any) => {
       calls.push(command.constructor.name);
+      await options.before?.(command.constructor.name, command.input);
       const fault = options.fault?.(command.constructor.name, command.input);
       if (fault) throw providerError(fault);
       return structuredClone(answer(command.constructor.name, command.input));
@@ -245,6 +304,14 @@ export function keyedWorld(options: { pageSize?: number; fault?: (command: strin
     sleep: async (milliseconds: number) => { clock += milliseconds; },
     fetchContent: async () => runner,
   } as any;
+  const testify = (memberId: string, memberStanding: "prepared" | "faulted" = "prepared") =>
+    store.objects.set(`${memberPrefix(memberId)}/testimony.json`, {
+      body: new TextEncoder().encode(JSON.stringify({
+        version: 1, at: new Date(clock).toISOString(), bootId: "boot-1", standing: memberStanding, fault: memberStanding === "faulted" ? "prewarm-failed" : null,
+      })),
+      metadata: {},
+    });
+  const advance = (milliseconds: number) => { clock += milliseconds; };
   const context = (allocationState: any, actIdentity: string, launchingRun = "run-1", key = "machine-1", composition: Record<string, unknown> = {}) => {
     const base = launchContext({ cognitionFacet: null, machineSession: null });
     return {
@@ -283,7 +350,7 @@ export function keyedWorld(options: { pageSize?: number; fault?: (command: strin
     }
     throw new Error("launch never settled");
   };
-  return { volumes, instances, images, calls, storeCalls: store.calls, objects: store.objects, dependencies, addVolume, context, launchOnce, conduct };
+  return { volumes, instances, images, calls, testify, advance, storeCalls: store.calls, objects: store.objects, dependencies, addVolume, context, launchOnce, conduct };
 }
 
 export const designation = (imageIdentity: string, witness: Record<string, unknown> = {}) => ({
