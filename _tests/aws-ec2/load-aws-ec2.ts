@@ -57,6 +57,10 @@ export function loadRetireAllocations(): Promise<typeof import("../../task-provi
   return realization("retire-allocations.ts");
 }
 
-export function loadPool(): Promise<typeof import("../../task-providers/aws-ec2/pool")> {
-  return realization("pool.ts");
+export function loadE2b(): Promise<typeof import("../../task-providers/e2b/index")> {
+  return import(join(import.meta.dir, "..", "..", "task-providers", "e2b", "index.ts"));
+}
+
+export function loadKubernetes(): Promise<typeof import("../../task-providers/kubernetes/index")> {
+  return import(join(import.meta.dir, "..", "..", "task-providers", "kubernetes", "index.ts"));
 }

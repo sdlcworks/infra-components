@@ -35,7 +35,7 @@ const retireAllocations: TaskAllocationRetirementHandler<KubernetesConfiguration
 export function createKubernetesProvider(dependencies: KubernetesDependencies, overrides: Partial<Record<"provisionAllocations" | "launch" | "observe" | "cancel" | "retire", KubernetesHandler>> = {}) {
   return new TaskProvider<KubernetesConfiguration, KubernetesCredentials, KubernetesAllocationState, KubernetesRunState>({
     configurationSchema: KubernetesConfigurationSchema, credentialSchema: KubernetesCredentialsSchema, allocationStateSchema: KubernetesAllocationStateSchema, runStateSchema: KubernetesRunStateSchema, computeConstraintsSchema: KubernetesComputeConstraintsSchema,
-    capabilities: { "provision-allocations": true, launch: true, observe: true, pause: false, resume: false, cancel: true, retire: true, "retire-allocations": true },
+    capabilities: { "provision-allocations": true, launch: true, observe: true, pause: false, resume: false, cancel: true, retire: true, "retire-allocations": true, "stock-fill": false, "stock-reap": false, "stock-posture": false, "stock-observe": false, "image-prepare": false, "image-retire": false },
     runtimeEnvelope: { maximumRuntimeSeconds: null, admitsTimeoutAbsent: true },
     admitTask: ({ computeDemand, relationshipConfig, allocationState }) => {
       const demand = KubernetesComputeConstraintsSchema.parse(computeDemand);

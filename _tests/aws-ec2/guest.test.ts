@@ -29,10 +29,10 @@ const configuration = () => ({
 test("EC2 user-data installs and enables a boot-persistent service for the guest bootstrap", () => {
   const config = configuration();
   const prefix = "task-runs/relationships/config/runs/example";
-  const script = awsCloudInitProgram(config, prefix);
+  const script = awsCloudInitProgram(config, prefix, "e".repeat(64));
   const bootstrap = script.match(/cat > \/usr\/local\/lib\/sdlc-guest-bootstrap\.sh <<'([^']+)'\n([\s\S]*?)\n\1\n/)?.[2];
   assert.ok(bootstrap);
-  assert.ok(bootstrap.includes("__ARCHIVE_SHA256__"));
+  assert.ok(bootstrap.includes("e".repeat(64)));
   for (const path of ["task/archive", "runner/task-runner", "guest/carriage.mjs", "delivery.json", "launch-ready.json"]) {
     assert.ok(bootstrap.includes(`s3://'${config.statusCarriage.bucket}'/'${prefix}'/${path} `), path);
   }

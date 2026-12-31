@@ -27,73 +27,21 @@ import { awsCloudInitProgram, awsGuestCarriageProgram } from "./guest";
 import type { AwsEc2Dependencies } from "./index";
 import { advanceKeyedVolume } from "./keyed-volumes";
 import { TRANSITION_WAIT_MILLISECONDS } from "./lifecycle";
-import { claimPooledInstance, poolConfigurationOf, poolLog, poolShape, replenishPool } from "./pool";
+import { machineInput } from "./machine-input";
 import type { AwsEc2AllocationState, AwsEc2Configuration, AwsEc2Credentials, AwsEc2RunState } from "./schemas";
 
 type Context = TaskRealizationContext<AwsEc2Configuration, AwsEc2Credentials, AwsEc2AllocationState, AwsEc2RunState>;
 const protectedTagKeys = ["sdlc:run-digest", "sdlc:configuration-digest", "sdlc:archive-sha256", "sdlc:tree-sha256", "sdlc:client-token"];
 
-export function ebsShape(volume: AwsEc2Configuration["rootVolume"] | Extract<AwsEc2Configuration["attachedVolume"], { mode: "create-per-run" | "persistent-keyed" }>) {
-  return {
-    VolumeType: volume.volumeType,
-    VolumeSize: volume.sizeGiB,
-    Encrypted: volume.encrypted,
-    ...(volume.iops === null ? {} : { Iops: volume.iops }),
-    ...(volume.throughputMiBps === null ? {} : { Throughput: volume.throughputMiBps }),
-    ...(volume.kmsKeyId === null ? {} : { KmsKeyId: volume.kmsKeyId }),
-  };
-}
-
 export function buildRunInstancesInput(context: Context, carriage: Pick<AwsRunCarriageState, "runPrefix" | "archiveSha256" | "treeSha256">): RunInstancesCommandInput {
-  const configuration = context.configuration;
   const allocation = context.allocationState!;
   const clientToken = sha256(`sdlc-task-ec2-v1\0${context.runId}`);
   const tags = [sha256(context.runId), allocation.configurationDigest, carriage.archiveSha256, carriage.treeSha256, clientToken].map((Value, index) => ({ Key: protectedTagKeys[index], Value }));
-  const blockDeviceMappings: NonNullable<RunInstancesCommandInput["BlockDeviceMappings"]> = [{
-    DeviceName: allocation.image.rootDeviceName,
-    Ebs: { ...ebsShape(configuration.rootVolume), DeleteOnTermination: true },
-  }];
-  if (configuration.attachedVolume.mode === "create-per-run")
-    blockDeviceMappings.push({ DeviceName: configuration.attachedVolume.deviceName, Ebs: { ...ebsShape(configuration.attachedVolume), ...(configuration.attachedVolume.snapshotId === null ? {} : { SnapshotId: configuration.attachedVolume.snapshotId }), DeleteOnTermination: configuration.attachedVolume.deleteOnRetire } });
-  const userData = awsCloudInitProgram(configuration, carriage.runPrefix).replace("__ARCHIVE_SHA256__", carriage.archiveSha256);
-  return {
-    ImageId: configuration.machine.imageId,
-    InstanceType: configuration.machine.instanceType as any,
-    MinCount: 1,
-    MaxCount: 1,
-    ClientToken: clientToken,
-    HibernationOptions: { Configured: true },
-    NetworkInterfaces: [{ DeviceIndex: 0, DeleteOnTermination: true, SubnetId: configuration.machine.subnetId, Groups: configuration.machine.securityGroupIds, AssociatePublicIpAddress: configuration.machine.associatePublicIpv4Address }],
-    IamInstanceProfile: { Arn: configuration.machine.instanceProfileArn },
-    ...(configuration.machine.keyName === null ? {} : { KeyName: configuration.machine.keyName }),
-    Placement: { Tenancy: configuration.machine.tenancy },
-    CapacityReservationSpecification: { CapacityReservationPreference: configuration.machine.capacityReservationPreference },
-    ...(configuration.machine.cpuCredits.mode === "not-applicable" ? {} : { CreditSpecification: { CpuCredits: configuration.machine.cpuCredits.mode } }),
-    EbsOptimized: configuration.machine.ebsOptimized,
-    MetadataOptions: { HttpEndpoint: "enabled", HttpTokens: "required", HttpPutResponseHopLimit: configuration.machine.metadata.httpPutResponseHopLimit },
-    DisableApiStop: false,
-    DisableApiTermination: false,
-    InstanceInitiatedShutdownBehavior: "terminate",
-    BlockDeviceMappings: blockDeviceMappings,
-    UserData: Buffer.from(userData).toString("base64"),
-    TagSpecifications: [
-      { ResourceType: "instance", Tags: tags },
-      { ResourceType: "volume", Tags: tags },
-    ],
-  };
-}
-
-export function cloudInitUserData(
-  configuration: AwsEc2Configuration,
-  runPrefix: string,
-  archiveSha256: string,
-): string {
-  return Buffer.from(
-    awsCloudInitProgram(configuration, runPrefix).replace(
-      "__ARCHIVE_SHA256__",
-      archiveSha256,
-    ),
-  ).toString("base64");
+  return machineInput(
+    context.configuration,
+    { id: context.configuration.machine.imageId, rootDeviceName: allocation.image.rootDeviceName },
+    { clientToken, userData: awsCloudInitProgram(context.configuration, carriage.runPrefix, carriage.archiveSha256), tags, volumeTags: tags },
+  );
 }
 
 function exactInstance(instance: any, input: RunInstancesCommandInput, allocation: AwsEc2AllocationState) {
@@ -143,18 +91,6 @@ export function createLaunch(dependencies: AwsEc2Dependencies) {
         });
       }
       const classedContext = { ...context, configuration: classed.configuration };
-      const pool = poolConfigurationOf(context.configuration);
-      const shape = pool ? poolShape(classed.configuration, context.allocationState, carriage) : null;
-      const poolContent = async () => {
-        const { archive } = packageEc2Program(
-          context.definition.program, context.configuration.statusCarriage.maximumObjectBytes,
-        );
-        return {
-          archive,
-          runner: await dependencies.fetchContent(runner.path),
-          flakeSelector: context.definition.entry.flakeSelector,
-        };
-      };
       const settle = async (
         claimed: { instanceId: string; clientToken: string; rootVolumeId: string },
       ): Promise<TaskEnactmentAccount<AwsEc2AllocationState, AwsEc2RunState>> => {
@@ -190,14 +126,6 @@ export function createLaunch(dependencies: AwsEc2Dependencies) {
           return { ...base, outcome: taskProviderRefusal("ec2-attached-volume-association-conflict", awsNativeJSON(described)) };
         const association = stateAssociation(carriage);
         await putAwsObjectImmutable(dependencies.s3, { bucket: carriage.bucket, runPrefix: carriage.runPrefix, maximumObjectBytes: context.configuration.statusCarriage.maximumObjectBytes }, "launch-ready.json", new TextEncoder().encode(canonical({ instanceId, rootVolumeId: claimed.rootVolumeId, attachedVolumeId })), association);
-        if (pool && shape) {
-          try {
-            await replenishPool(dependencies, classedContext, classed.configuration, pool, shape, await poolContent());
-          } catch (error) {
-            // The reservoir refills on the next launch; a claim never fails on it.
-            poolLog(`replenish: pool ${shape.digest} failed ${canonical(classifyAwsError("Replenish", "mutation", error))}`);
-          }
-        }
         const state = String(instance?.State?.Name ?? "pending") as AwsEc2RunState["lastProviderState"];
         const runState: AwsEc2RunState = { version: 1, configurationDigest: context.allocationState!.configurationDigest, clientToken: claimed.clientToken, instanceId, rootVolumeId: claimed.rootVolumeId, attachedVolumeId, attachedVolumeOwnership: ownership, carriage, launchAssociationDigest: sha256(canonical({ instanceId, rootVolumeId: claimed.rootVolumeId, attachedVolumeId, clientToken: claimed.clientToken })), lastProviderState: state, pauseWitnessedAt: null, commandSequence: 0, supervisorCommandSequence: 0 };
         return { ...base, runState, providerTestimony: { kind: "witnessed", standing: state === "running" ? "live" : "pending", observedAt: dependencies.now().toISOString(), native: awsNativeJSON(described) }, outcome: { kind: "witnessed" } };
@@ -208,18 +136,6 @@ export function createLaunch(dependencies: AwsEc2Dependencies) {
         stateAssociation(carriage),
         context,
       );
-      if (pool && shape && !context.runState?.instanceId) {
-        let claimed: Awaited<ReturnType<typeof claimPooledInstance>> = null;
-        try {
-          claimed = await claimPooledInstance(dependencies, classedContext, pool, shape, carriage);
-        } catch (error) {
-          // A failed claim never refuses the ask. A spare it left assigned retires
-          // itself once launch-ready names the fresh machine.
-          const failure = typeof error === "object" && error !== null && "kind" in error ? error : classifyAwsError("Claim", "mutation", error);
-          poolLog(`claim: pool ${shape.digest} failed, launching fresh ${canonical(failure)}`);
-        }
-        if (claimed) return await settle(claimed);
-      }
       const input = buildRunInstancesInput(classedContext, carriage);
       let output: any;
       try {

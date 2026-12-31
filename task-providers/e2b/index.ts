@@ -40,7 +40,7 @@ export function createE2bProvider(handlers: Record<keyof typeof acts, Handler> &
     allocationStateSchema: E2bAllocationStateSchema,
     runStateSchema: E2bRunStateSchema,
     computeConstraintsSchema: E2bComputeConstraintsSchema,
-    capabilities: { "provision-allocations": true, launch: true, observe: true, pause: true, resume: true, cancel: true, retire: true, "retire-allocations": true },
+    capabilities: { "provision-allocations": true, launch: true, observe: true, pause: true, resume: true, cancel: true, retire: true, "retire-allocations": true, "stock-fill": false, "stock-reap": false, "stock-posture": false, "stock-observe": false, "image-prepare": false, "image-retire": false },
     runtimeEnvelope: { maximumRuntimeSeconds: null, admitsTimeoutAbsent: true },
     admitTask: ({ computeDemand, relationshipConfig, allocationState }) => {
       const demand = E2bComputeConstraintsSchema.parse(computeDemand);

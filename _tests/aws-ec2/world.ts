@@ -102,6 +102,8 @@ export const launchContext = (materials: { cognitionFacet: unknown; machineSessi
     pauseWitnessedAt: null, commandSequence: 0, supervisorCommandSequence: 0,
   },
   environmentStatus: { deliveryClaimed: null, entryStarted: null, entryExited: null, commandAcknowledgements: [] },
+  provisionStanding: null,
+  imageDesignation: null,
   runners: { linuxAmd64: { path: "/runners/amd64", sha256: digest }, linuxArm64: { path: "/runners/arm64", sha256: digest }, maximumOutputBytes: 65536 },
 }) as any;
 

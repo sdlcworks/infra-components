@@ -72,6 +72,12 @@ export function createAwsEc2Provider(
       cancel: true,
       retire: true,
       "retire-allocations": true,
+      "stock-fill": false,
+      "stock-reap": false,
+      "stock-posture": false,
+      "stock-observe": false,
+      "image-prepare": false,
+      "image-retire": false,
     },
     runtimeEnvelope: { maximumRuntimeSeconds: null, admitsTimeoutAbsent: true },
     admitTask: ({ computeDemand, relationshipConfig, allocationState }) => {

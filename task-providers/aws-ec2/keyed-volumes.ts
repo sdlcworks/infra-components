@@ -10,8 +10,8 @@ import {
 } from "@sdlcworks/components/task";
 import { awsNativeJSON, sha256 } from "./aws-common";
 import type { AwsEc2Dependencies } from "./index";
-import { ebsShape } from "./launch";
 import { TRANSITION_WAIT_MILLISECONDS } from "./lifecycle";
+import { ebsShape } from "./machine-input";
 import type {
   AwsEc2AllocationState,
   AwsEc2Configuration,

@@ -93,6 +93,8 @@ function world() {
     },
     runState: null,
     environmentStatus: { deliveryClaimed: null, entryStarted: null, entryExited: null, commandAcknowledgements: [] },
+    provisionStanding: null,
+    imageDesignation: null,
     runners: { linuxAmd64: { path: runnerPath, sha256: sha256(runner) }, linuxArm64: { path: runnerPath, sha256: sha256(runner) }, maximumOutputBytes: 65_536 },
   });
   return { configuration, dependencies, context };
