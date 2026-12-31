@@ -23,6 +23,7 @@ import {
   stateAssociation,
   type AwsRunCarriageState,
 } from "./aws-common";
+import { awaitRunning, claimWaitingMachine, endClaimedMember } from "./claim";
 import { ordinaryEc2Input, packageEc2Program, putWorkingMaterials } from "./delivery";
 import { machineClassConfiguration } from "./machine-class";
 import { awsCloudInitProgram, awsGuestCarriageProgram } from "./guest";
@@ -31,17 +32,16 @@ import type { AwsEc2Dependencies } from "./index";
 import { advanceKeyedVolume } from "./keyed-volumes";
 import { accountedPath, readDecision, recordDecision } from "./launch-decision";
 import { TRANSITION_WAIT_MILLISECONDS } from "./lifecycle";
-import { SETTLE_POLL_MILLISECONDS, machineInput } from "./machine-input";
+import { RUN_TAG_KEYS, SETTLE_POLL_MILLISECONDS, machineInput, runTags } from "./machine-input";
 import type { AwsEc2AllocationState, AwsEc2Configuration, AwsEc2Credentials, AwsEc2RunState } from "./schemas";
+import type { StockWorld } from "./stock-member";
+import { stockShape } from "./stock-shape";
 
 type Context = TaskRealizationContext<AwsEc2Configuration, AwsEc2Credentials, AwsEc2AllocationState, AwsEc2RunState>;
 
-const protectedTagKeys = ["sdlc:run-digest", "sdlc:configuration-digest", "sdlc:archive-sha256", "sdlc:tree-sha256", "sdlc:client-token"];
-
 export function buildRunInstancesInput(context: Context, carriage: Pick<AwsRunCarriageState, "runPrefix" | "archiveSha256" | "treeSha256">, image: BootImage): RunInstancesCommandInput {
-  const allocation = context.allocationState!;
   const clientToken = sha256(`sdlc-task-ec2-v1\0${context.runId}`);
-  const tags = [sha256(context.runId), allocation.configurationDigest, carriage.archiveSha256, carriage.treeSha256, clientToken].map((Value, index) => ({ Key: protectedTagKeys[index], Value }));
+  const tags = runTags(context, carriage, clientToken);
   return machineInput(
     context.configuration,
     image,
@@ -52,7 +52,7 @@ export function buildRunInstancesInput(context: Context, carriage: Pick<AwsRunCa
 function exactInstance(instance: any, input: RunInstancesCommandInput, allocation: AwsEc2AllocationState) {
   const tags = Object.fromEntries((instance?.Tags ?? []).map((tag: any) => [tag.Key, tag.Value]));
   const expectedTags = Object.fromEntries((input.TagSpecifications?.find((item) => item.ResourceType === "instance")?.Tags ?? []).map((tag) => [tag.Key, tag.Value]));
-  return instance && instance.ImageId === input.ImageId && instance.InstanceType === input.InstanceType && instance.SubnetId === allocation.network.subnetId && instance.IamInstanceProfile?.Arn === allocation.instanceProfileArn && instance.HibernationOptions?.Configured === true && protectedTagKeys.every((key) => tags[key] === expectedTags[key]);
+  return instance && instance.ImageId === input.ImageId && instance.InstanceType === input.InstanceType && instance.SubnetId === allocation.network.subnetId && instance.IamInstanceProfile?.Arn === allocation.instanceProfileArn && instance.HibernationOptions?.Configured === true && RUN_TAG_KEYS.every((key) => tags[key] === expectedTags[key]);
 }
 
 export function createLaunch(dependencies: AwsEc2Dependencies) {
@@ -133,18 +133,38 @@ export function createLaunch(dependencies: AwsEc2Dependencies) {
         const runState: AwsEc2RunState = { version: 1, configurationDigest: context.allocationState!.configurationDigest, clientToken: claimed.clientToken, instanceId, rootVolumeId: claimed.rootVolumeId, attachedVolumeId, attachedVolumeOwnership: ownership, carriage, launchAssociationDigest: sha256(canonical({ instanceId, rootVolumeId: claimed.rootVolumeId, attachedVolumeId, clientToken: claimed.clientToken })), lastProviderState: state, pauseWitnessedAt: null, commandSequence: 0, supervisorCommandSequence: 0 };
         return { ...base, runState, ...(path === undefined ? {} : { provisionPath: path }), providerTestimony: { kind: "witnessed", standing: state === "running" ? "live" : "pending", observedAt: dependencies.now().toISOString(), native: awsNativeJSON(described) }, outcome: { kind: "witnessed" } };
       };
+      const world: StockWorld = { dependencies, configuration: context.configuration, scope: context.provisionStanding?.scope ?? "" };
       let decision = await readDecision(dependencies, location);
       if (decision === null) {
-        const { image, election } = await electImage(dependencies, classed.configuration, context.allocationState, context.imageDesignation);
-        decision = await recordDecision(dependencies, location, {
-          version: 1,
-          path: { path: "fresh", reason: "no-provision-declared", imageElection: election },
-          machine: { kind: "own", imageId: image.id, rootDeviceName: image.rootDeviceName },
-        });
+        const taken = staged
+          ? { kind: "none" as const, reason: "no-provision-declared" as const }
+          : await claimWaitingMachine(world, context, stockShape(context.configuration, context.definition, context.runners), carriage);
+        if (taken.kind === "claimed") {
+          const { instanceId, ...claimed } = taken.claim;
+          decision = await recordDecision(dependencies, location, {
+            version: 1,
+            path: { path: "claimed", ...claimed },
+            machine: { kind: "waiting", instanceId },
+          });
+          if (decision.machine.kind !== "waiting" || decision.machine.instanceId !== instanceId)
+            await endClaimedMember(world, taken.claim, context.actIdentity);
+        } else {
+          const { image, election } = await electImage(dependencies, classed.configuration, context.allocationState, staged ? null : context.imageDesignation);
+          decision = await recordDecision(dependencies, location, {
+            version: 1,
+            path: { path: "fresh", reason: taken.reason, imageElection: election },
+            machine: { kind: "own", imageId: image.id, rootDeviceName: image.rootDeviceName },
+          });
+        }
       }
-      if (decision.machine.kind === "waiting")
-        return { ...base, outcome: taskProviderRefusal("ec2-claimed-machine-gone", { instanceId: decision.machine.instanceId }) };
       const path = accountedPath(decision, context);
+      if (decision.machine.kind === "waiting") {
+        const attaches = volume.mode === "persistent-keyed" || volume.mode === "existing";
+        const instance = await awaitRunning(world, decision.machine.instanceId, attaches ? ["running"] : undefined);
+        const rootVolumeId = instance.BlockDeviceMappings?.find((mapping) => mapping.DeviceName === instance.RootDeviceName)?.Ebs?.VolumeId;
+        if (!rootVolumeId) return { ...base, outcome: taskProviderLostAnswer("DescribeInstances", null) };
+        return await settle({ instanceId: instance.InstanceId!, clientToken: instance.ClientToken!, rootVolumeId });
+      }
       const image = { id: decision.machine.imageId, rootDeviceName: decision.machine.rootDeviceName };
       if (!staged)
         await stageRunContent({ s3: dependencies.s3, state: carriage, maximumObjectBytes: location.maximumObjectBytes, archive: program.archive, runner, fetchContent: dependencies.fetchContent });
@@ -160,7 +180,7 @@ export function createLaunch(dependencies: AwsEc2Dependencies) {
         } catch (secondError) {
           const second = classifyAwsError("RunInstances", "mutation", secondError);
           if (second.kind === "refusal") return { ...base, outcome: second };
-          const recovered = await dependencies.ec2.send(new DescribeInstancesCommand({ Filters: [{ Name: "client-token", Values: [input.ClientToken!] }, ...protectedTagKeys.map((key) => ({ Name: `tag:${key}`, Values: [(input.TagSpecifications?.[0]?.Tags ?? []).find((tag) => tag.Key === key)?.Value!] }))] }));
+          const recovered = await dependencies.ec2.send(new DescribeInstancesCommand({ Filters: [{ Name: "client-token", Values: [input.ClientToken!] }, ...RUN_TAG_KEYS.map((key) => ({ Name: `tag:${key}`, Values: [(input.TagSpecifications?.[0]?.Tags ?? []).find((tag) => tag.Key === key)?.Value!] }))] }));
           const instances = (recovered.Reservations ?? []).flatMap((reservation: any) => reservation.Instances ?? []);
           if (instances.length === 0) return { ...base, outcome: taskProviderLostAnswer("RunInstances", { clientToken: input.ClientToken! }) };
           if (instances.length !== 1 || !exactInstance(instances[0], input, context.allocationState))

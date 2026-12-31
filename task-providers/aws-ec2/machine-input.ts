@@ -1,7 +1,18 @@
 import type { RunInstancesCommandInput, Tag } from "@aws-sdk/client-ec2";
-import type { AwsEc2Configuration } from "./schemas";
+import { sha256, type AwsRunCarriageState } from "./aws-common";
+import type { AwsEc2AllocationState, AwsEc2Configuration } from "./schemas";
 
 export const SETTLE_POLL_MILLISECONDS = 1000;
+export const RUN_TAG_KEYS = ["sdlc:run-digest", "sdlc:configuration-digest", "sdlc:archive-sha256", "sdlc:tree-sha256", "sdlc:client-token"];
+
+export function runTags(
+  context: { runId: string; allocationState: AwsEc2AllocationState | null },
+  carriage: Pick<AwsRunCarriageState, "archiveSha256" | "treeSha256">,
+  clientToken: string,
+): Tag[] {
+  return [sha256(context.runId), context.allocationState!.configurationDigest, carriage.archiveSha256, carriage.treeSha256, clientToken]
+    .map((Value, index) => ({ Key: RUN_TAG_KEYS[index], Value }));
+}
 
 export function ebsShape(volume: AwsEc2Configuration["rootVolume"] | Extract<AwsEc2Configuration["attachedVolume"], { mode: "create-per-run" | "persistent-keyed" }>) {
   return {

@@ -370,6 +370,25 @@ export function keyedWorld(options: WorldOptions = {}) {
   return { volumes, instances, images, calls, testify, advance, stockContext, elapsed: () => clock - Date.parse("2026-12-20T00:00:00Z"), storeCalls: store.calls, objects: store.objects, dependencies, addVolume, context, launchOnce, conduct };
 }
 
+export function addWaitingMachine(
+  world: ReturnType<typeof keyedWorld>,
+  Tags: Array<{ Key?: string; Value?: string }>,
+  memberId: string,
+  fields: { testified?: boolean; instance?: Record<string, unknown> } = {},
+) {
+  const InstanceId = `i-${memberId}`;
+  const instance: any = {
+    InstanceId, ClientToken: sha256(`sdlc-stock-member\0${memberId}`), LaunchTime: "2026-12-19T00:00:00.000Z", ImageId: "ami-test-invalid",
+    InstanceType: "base.type", SubnetId: "subnet-test-invalid", IamInstanceProfile: { Arn: "arn:test:invalid:instance-profile/machine" },
+    HibernationOptions: { Configured: true }, State: { Name: "running" }, RootDeviceName: "/dev/sda1", Tags,
+    BlockDeviceMappings: [{ DeviceName: "/dev/sda1", Ebs: { VolumeId: `root-${InstanceId}` } }],
+    ...fields.instance,
+  };
+  world.instances.set(InstanceId, instance);
+  if (fields.testified !== false) world.testify(memberId);
+  return instance;
+}
+
 export const designation = (imageIdentity: string, witness: Record<string, unknown> = {}) => ({
   placement: "aws-ec2",
   compositionIdentity: "c".repeat(64),
