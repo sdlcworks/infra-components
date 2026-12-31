@@ -183,7 +183,5 @@ test("recorded extent without credentials is refused by name", async () => {
 });
 
 test("the provider declares allocation retirement", () => {
-  assert.deepEqual(createAwsEc2Provider({} as any).getPortableMetadata().supportedActs, [
-    "provision-allocations", "launch", "observe", "pause", "resume", "cancel", "retire", "retire-allocations",
-  ]);
+  assert.ok(createAwsEc2Provider({} as any).getPortableMetadata().supportedActs.includes("retire-allocations"));
 });

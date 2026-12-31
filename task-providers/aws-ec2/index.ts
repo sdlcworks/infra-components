@@ -2,12 +2,15 @@ import {
   TaskProvider,
   taskProviderRefusal,
   type TaskAllocationRetirementHandler,
+  type TaskImageStewardshipHandler,
   type TaskProviderLifecycleHandler,
+  type TaskStockKeepingHandler,
 } from "@sdlcworks/components/task";
 import type { AwsCommonDependencies } from "./aws-common";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { createAwsEc2Clients } from "./client";
+import { createStewardImage } from "./image";
 import { createLaunch } from "./launch";
 import {
   createCancel,
@@ -29,6 +32,7 @@ import {
   type AwsEc2Credentials,
   type AwsEc2RunState,
 } from "./schemas";
+import { createKeepStock } from "./stock";
 
 export type AwsEc2Dependencies = AwsCommonDependencies & {
   ec2: { send(command: unknown): Promise<any> };
@@ -44,6 +48,8 @@ type Handler = TaskProviderLifecycleHandler<
 
 type Handlers = Partial<Record<"provisionAllocations" | "launch" | "observe" | "pause" | "resume" | "cancel" | "retire", Handler>> & {
   retireAllocations?: TaskAllocationRetirementHandler<AwsEc2Configuration, AwsEc2Credentials, AwsEc2AllocationState>;
+  keepStock?: TaskStockKeepingHandler<AwsEc2Configuration, AwsEc2Credentials, AwsEc2AllocationState>;
+  stewardImage?: TaskImageStewardshipHandler<AwsEc2Configuration, AwsEc2Credentials>;
 };
 
 export function createAwsEc2Provider(
@@ -72,12 +78,12 @@ export function createAwsEc2Provider(
       cancel: true,
       retire: true,
       "retire-allocations": true,
-      "stock-fill": false,
-      "stock-reap": false,
-      "stock-posture": false,
-      "stock-observe": false,
-      "image-prepare": false,
-      "image-retire": false,
+      "stock-fill": true,
+      "stock-reap": true,
+      "stock-posture": true,
+      "stock-observe": true,
+      "image-prepare": true,
+      "image-retire": true,
     },
     runtimeEnvelope: { maximumRuntimeSeconds: null, admitsTimeoutAbsent: true },
     admitTask: ({ computeDemand, relationshipConfig, allocationState }) => {
@@ -105,6 +111,8 @@ export function createAwsEc2Provider(
       cancel: handlers.cancel ?? createCancel(dependencies),
       retire: handlers.retire ?? createRetire(dependencies),
       retireAllocations: handlers.retireAllocations ?? createRetireAllocations(() => dependencies),
+      keepStock: handlers.keepStock ?? createKeepStock(() => dependencies),
+      stewardImage: handlers.stewardImage ?? createStewardImage(() => dependencies),
     },
   });
 }
@@ -142,6 +150,8 @@ const provider = createAwsEc2Provider({} as AwsEc2Dependencies, {
   cancel: invocationHandler(createCancel),
   retire: invocationHandler(createRetire),
   retireAllocations: createRetireAllocations(invocationDependencies),
+  keepStock: createKeepStock(invocationDependencies),
+  stewardImage: createStewardImage(invocationDependencies),
 });
 
 export default provider;
