@@ -84,3 +84,7 @@ export function loadStockShape(): Promise<typeof import("../../task-providers/aw
 export function loadStockMember(): Promise<typeof import("../../task-providers/aws-ec2/stock-member")> {
   return realization("stock-member.ts");
 }
+
+export function loadStockGuest(): Promise<typeof import("../../task-providers/aws-ec2/stock-guest")> {
+  return realization("stock-guest.ts");
+}

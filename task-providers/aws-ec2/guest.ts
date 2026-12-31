@@ -197,17 +197,13 @@ try {
   return encoder.encode(program);
 }
 
-export function awsCloudInitProgram(
-  configuration: AwsEc2Configuration,
-  runPrefix: string,
-  archiveSha256: string,
-): string {
+export const shellQuoted = (value: string) => `'${value.split("'").join(`'"'"'`)}'`;
+
+export function mountDataProgram(configuration: AwsEc2Configuration): string {
   const guest = configuration.guest;
-  const q = (value: string) => `'${value.split("'").join(`'"'"'`)}'`;
+  const q = shellQuoted;
   const workspace = q(guest.workspaceRoot);
-  const bucket = q(configuration.statusCarriage.bucket);
-  const prefix = q(runPrefix);
-  const mountData = configuration.attachedVolume.mode === "persistent-keyed" ? `
+  return configuration.attachedVolume.mode === "persistent-keyed" ? `
 volume_id=$(${q(guest.nodePath)} -e 'const id=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).attachedVolumeId;if(!/^vol-[0-9a-f]+$/.test(id))process.exit(1);process.stdout.write(id.replace("-",""))' ${workspace}/launch-ready.json)
 device="/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_$volume_id"
 while [ ! -b "$device" ]; do sleep 1; done
@@ -221,22 +217,18 @@ fi
 install -d ${q(guest.dataMountPath)}
 findmnt --mountpoint ${q(guest.dataMountPath)} --source "$device" >/dev/null ||
 mount "$device" ${q(guest.dataMountPath)}` : "";
+}
+
+export function guestServiceProgram(configuration: AwsEc2Configuration, bootstrap: string): string {
+  const guest = configuration.guest;
   return `#!${guest.shellPath}
 set -euo pipefail
 install -d /usr/local/lib
 cat > /usr/local/lib/sdlc-guest-bootstrap.sh <<'SDLC_GUEST_BOOTSTRAP'
 set -euo pipefail
-export PATH=${q(guest.pathDirectories.join(":"))}
-install -d -m 0700 ${workspace}
-${guest.awsCliPath} s3 cp s3://${bucket}/${prefix}/task/archive ${workspace}/task.archive
-${guest.awsCliPath} s3 cp s3://${bucket}/${prefix}/runner/task-runner ${workspace}/task-runner
-${guest.awsCliPath} s3 cp s3://${bucket}/${prefix}/guest/carriage.mjs ${workspace}/carriage.mjs
-${guest.awsCliPath} s3 cp s3://${bucket}/${prefix}/delivery.json ${workspace}/delivery.json
-${guest.nodePath} -e 'const fs=require("fs"),crypto=require("crypto"),p=process.argv[1],d=process.argv[2];if(crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex")!==d)process.exit(1)' ${workspace}/task.archive ${archiveSha256}
-${guest.tarPath} -tzf ${workspace}/task.archive | while IFS= read -r member; do case "$member" in /*|../*|*/../*|*/..) exit 1;; esac; done
-while ! ${guest.awsCliPath} s3 cp s3://${bucket}/${prefix}/launch-ready.json ${workspace}/launch-ready.json; do sleep 1; done${mountData}
-chmod 0700 ${workspace}/task-runner
-SDLC_DELIVERY=${workspace}/delivery.json ${guest.nodePath} ${workspace}/carriage.mjs
+export PATH=${shellQuoted(guest.pathDirectories.join(":"))}
+install -d -m 0700 ${shellQuoted(guest.workspaceRoot)}
+${bootstrap}
 SDLC_GUEST_BOOTSTRAP
 cat > /etc/systemd/system/sdlc-guest.service <<'SDLC_GUEST_SERVICE'
 [Unit]
@@ -255,4 +247,25 @@ WantedBy=multi-user.target
 SDLC_GUEST_SERVICE
 systemctl daemon-reload && systemctl enable --now sdlc-guest.service
 `;
+}
+
+export function awsCloudInitProgram(
+  configuration: AwsEc2Configuration,
+  runPrefix: string,
+  archiveSha256: string,
+): string {
+  const guest = configuration.guest;
+  const q = shellQuoted;
+  const workspace = q(guest.workspaceRoot);
+  const bucket = q(configuration.statusCarriage.bucket);
+  const prefix = q(runPrefix);
+  return guestServiceProgram(configuration, `${guest.awsCliPath} s3 cp s3://${bucket}/${prefix}/task/archive ${workspace}/task.archive
+${guest.awsCliPath} s3 cp s3://${bucket}/${prefix}/runner/task-runner ${workspace}/task-runner
+${guest.awsCliPath} s3 cp s3://${bucket}/${prefix}/guest/carriage.mjs ${workspace}/carriage.mjs
+${guest.awsCliPath} s3 cp s3://${bucket}/${prefix}/delivery.json ${workspace}/delivery.json
+${guest.nodePath} -e 'const fs=require("fs"),crypto=require("crypto"),p=process.argv[1],d=process.argv[2];if(crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex")!==d)process.exit(1)' ${workspace}/task.archive ${archiveSha256}
+${guest.tarPath} -tzf ${workspace}/task.archive | while IFS= read -r member; do case "$member" in /*|../*|*/../*|*/..) exit 1;; esac; done
+while ! ${guest.awsCliPath} s3 cp s3://${bucket}/${prefix}/launch-ready.json ${workspace}/launch-ready.json; do sleep 1; done${mountDataProgram(configuration)}
+chmod 0700 ${workspace}/task-runner
+SDLC_DELIVERY=${workspace}/delivery.json ${guest.nodePath} ${workspace}/carriage.mjs`);
 }
