@@ -150,6 +150,8 @@ export function keyedWorld(options: WorldOptions = {}) {
   const tokens = new Map<string, string>();
   const instances = new Map<string, any>();
   const images = new Map<string, any>();
+  const snapshots = new Map<string, { SnapshotId: string; Tags: Tag[] }>();
+  const busySnapshots = new Set<string>();
   const calls: string[] = [];
   const store = bucket();
   const runner = new TextEncoder().encode("runner");
@@ -243,6 +245,32 @@ export function keyedWorld(options: WorldOptions = {}) {
         }) };
       return { Images: [...images.values()].filter((image) =>
         (!input.Owners || input.Owners.includes(image.OwnerId) || input.Owners.includes("self")) && matches(image, input.Filters ?? [])) };
+    }
+    if (name === "CreateImageCommand") {
+      if ([...images.values()].some((image) => image.Name === input.Name)) throw providerError("InvalidAMIName.Duplicate");
+      const instance = standing(input.InstanceId);
+      const ImageId = `ami-${sha256(input.Name).slice(0, 17)}`;
+      const SnapshotId = `snap-${ImageId}`;
+      const tagsOf = (type: string) => input.TagSpecifications.find(({ ResourceType }: any) => ResourceType === type).Tags;
+      snapshots.set(SnapshotId, { SnapshotId, Tags: tagsOf("snapshot") });
+      images.set(ImageId, {
+        ImageId, Name: input.Name, State: "pending", Architecture: "x86_64", OwnerId: "owner-test-invalid", RootDeviceName: instance.RootDeviceName,
+        CreationDate: new Date(clock).toISOString(), Tags: tagsOf("image"),
+        BlockDeviceMappings: [{ DeviceName: instance.RootDeviceName, Ebs: { SnapshotId, VolumeSize: 40 } }, { DeviceName: "/dev/sdb", VirtualName: "ephemeral0" }],
+      });
+      return { ImageId };
+    }
+    if (name === "DeregisterImageCommand") {
+      if (!images.delete(input.ImageId)) throw providerError("InvalidAMIID.NotFound");
+      return {};
+    }
+    if (name === "DescribeSnapshotsCommand")
+      return { Snapshots: [...snapshots.values()].filter((snapshot) => matches(snapshot, input.Filters ?? [])) };
+    if (name === "DeleteSnapshotCommand") {
+      if (!snapshots.has(input.SnapshotId)) throw providerError("InvalidSnapshot.NotFound");
+      if (busySnapshots.has(input.SnapshotId)) throw providerError("InvalidSnapshot.InUse");
+      snapshots.delete(input.SnapshotId);
+      return {};
     }
     if (name === "DescribeVolumesCommand") return described(input);
     if (name === "CreateVolumeCommand") {
@@ -367,7 +395,7 @@ export function keyedWorld(options: WorldOptions = {}) {
     }
     throw new Error("launch never settled");
   };
-  return { volumes, instances, images, calls, testify, advance, stockContext, elapsed: () => clock - Date.parse("2026-12-20T00:00:00Z"), storeCalls: store.calls, objects: store.objects, dependencies, addVolume, context, launchOnce, conduct };
+  return { volumes, instances, images, snapshots, busySnapshots, calls, testify, advance, stockContext, elapsed: () => clock - Date.parse("2026-12-20T00:00:00Z"), storeCalls: store.calls, objects: store.objects, dependencies, addVolume, context, launchOnce, conduct };
 }
 
 export function addWaitingMachine(

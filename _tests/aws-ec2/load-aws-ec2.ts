@@ -96,3 +96,7 @@ export function loadStock(): Promise<typeof import("../../task-providers/aws-ec2
 export function loadClaim(): Promise<typeof import("../../task-providers/aws-ec2/claim")> {
   return realization("claim.ts");
 }
+
+export function loadImage(): Promise<typeof import("../../task-providers/aws-ec2/image")> {
+  return realization("image.ts");
+}

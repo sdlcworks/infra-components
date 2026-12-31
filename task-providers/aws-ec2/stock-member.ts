@@ -89,7 +89,7 @@ export async function standingClaim(world: StockWorld, memberId: string): Promis
 const isMissingInstance = (error: unknown) =>
   (error as { name?: unknown }).name === "InvalidInstanceID.NotFound";
 
-export async function terminateMember(world: StockWorld, instanceId: string): Promise<void> {
+export async function terminateMember(world: Pick<StockWorld, "dependencies">, instanceId: string): Promise<void> {
   try {
     await world.dependencies.ec2.send(new TerminateInstancesCommand({ InstanceIds: [instanceId] }));
   } catch (error) {

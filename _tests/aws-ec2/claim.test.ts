@@ -129,7 +129,7 @@ test("a fresh launch repeated never claims", async () => {
 });
 
 test("each reason holds in its order", async () => {
-  const unfillable = { name: "provision-unfillable-for-shape", detail: null };
+  const unfillable = "provision-unfillable-for-shape";
   const other = "d".repeat(64);
   const cases: Array<[string, (world: World) => void, any]> = [
     ["no-provision-declared", (world) => spare(world), null],
@@ -155,7 +155,7 @@ test("each reason holds in its order", async () => {
 test("a parked provision's ready machine is still claimed", async () => {
   const world = keyedWorld();
   spare(world);
-  const account = await launch(world, "run-1", { unfillable: { name: "provision-unfillable-for-shape", detail: null } });
+  const account = await launch(world, "run-1", { unfillable: "provision-unfillable-for-shape" });
   expect(account.provisionPath).toEqual(claimed(one, shapeOf(world)));
 });
 
