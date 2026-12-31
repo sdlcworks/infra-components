@@ -4,7 +4,8 @@ import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test } from "bun:test";
-import { loadAwsCommon, loadClient, loadLifecycle, loadSupervisorLane } from "./load-aws-ec2";
+import { loadAwsCommon, loadClient, loadLaunch, loadLifecycle, loadSupervisorLane } from "./load-aws-ec2";
+import { allocationWith, designation, keyedWorld, preparedImage } from "./world";
 
 const { createObserve, createCancel, createResume, createPause, createRetire } = await loadLifecycle();
 const { classifyAwsError } = await loadAwsCommon();
@@ -285,4 +286,19 @@ test("an unanswered request ends at the configured request timeout", async () =>
     server.closeAllConnections();
     server.close();
   }
+});
+
+test("a machine born from the designated image is in scope", async () => {
+  const w = keyedWorld();
+  w.images.set("ami-prepared", preparedImage("ami-prepared"));
+  const context = w.context(allocationWith(null, false), "launch-act", "run-1", "machine-1", {
+    imageDesignation: designation("ami-prepared"),
+    configuration: { attachedVolume: { mode: "none" }, machineClasses: { standard: { instanceType: null, ebsOptimized: null, cpuCredits: null, tenancy: null, capacityReservationPreference: null, rootVolume: null } } },
+  });
+  const { createLaunch } = await loadLaunch();
+  const launched = await createLaunch(w.dependencies)(context);
+  assert.notEqual([...w.instances.values()][0].ImageId, context.allocationState.image.id);
+  const observed = await createObserve(w.dependencies)({ ...context, imageDesignation: null, runState: launched.runState });
+  assert.deepEqual(observed.outcome, { kind: "witnessed" });
+  assert.equal((observed.providerTestimony as any).standing, "live");
 });

@@ -64,3 +64,11 @@ export function loadE2b(): Promise<typeof import("../../task-providers/e2b/index
 export function loadKubernetes(): Promise<typeof import("../../task-providers/kubernetes/index")> {
   return import(join(import.meta.dir, "..", "..", "task-providers", "kubernetes", "index.ts"));
 }
+
+export function loadLaunchDecision(): Promise<typeof import("../../task-providers/aws-ec2/launch-decision")> {
+  return realization("launch-decision.ts");
+}
+
+export function loadImageElection(): Promise<typeof import("../../task-providers/aws-ec2/image-election")> {
+  return realization("image-election.ts");
+}

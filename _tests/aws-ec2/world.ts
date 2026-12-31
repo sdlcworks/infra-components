@@ -137,6 +137,8 @@ export function keyedWorld(options: { pageSize?: number; fault?: (command: strin
   const volumes = new Map<string, WorldVolume>();
   const tokens = new Map<string, string>();
   const instances = new Map<string, any>();
+  const images = new Map<string, any>();
+  const calls: string[] = [];
   const store = bucket();
   const runner = new TextEncoder().encode("runner");
   let clock = Date.parse("2026-12-20T00:00:00Z");
@@ -161,7 +163,25 @@ export function keyedWorld(options: { pageSize?: number; fault?: (command: strin
     const end = start + (options.pageSize ?? 1000);
     return { Volumes: matching.slice(start, end).map((volume) => ({ ...volume })), ...(end < matching.length ? { NextToken: String(end) } : {}) };
   };
+  const matches = (record: any, filters: any[]) => filters.every(({ Name, Values }) => {
+    if (Name === "instance-state-name" || Name === "state") return Values.includes(record.State?.Name ?? record.State);
+    if (Name === "tag-key") return record.Tags.some((tag: Tag) => Values.includes(tag.Key));
+    if (Name.startsWith("tag:")) return record.Tags.some((tag: Tag) => `tag:${tag.Key}` === Name && Values.includes(tag.Value));
+    if (Name === "name") return Values.some((pattern: string) => new RegExp(`^${pattern.replaceAll(".", "\\.").replaceAll("*", ".*")}$`).test(record.Name));
+    if (Name === "client-token") return Values.includes(record.ClientToken);
+    throw new Error("unexpected filter " + Name);
+  });
   const answer = (name: string, input: any): any => {
+    if (name === "DescribeImagesCommand") {
+      if (input.ImageIds)
+        return { Images: input.ImageIds.map((id: string) => {
+          const image = images.get(id);
+          if (!image) throw providerError("InvalidAMIID.NotFound");
+          return image;
+        }) };
+      return { Images: [...images.values()].filter((image) =>
+        (!input.Owners || input.Owners.includes(image.OwnerId) || input.Owners.includes("self")) && matches(image, input.Filters ?? [])) };
+    }
     if (name === "DescribeVolumesCommand") return described(input);
     if (name === "CreateVolumeCommand") {
       const known = tokens.get(input.ClientToken);
@@ -190,7 +210,7 @@ export function keyedWorld(options: { pageSize?: number; fault?: (command: strin
       if (!instances.has(InstanceId))
         instances.set(InstanceId, {
           InstanceId, ClientToken: input.ClientToken, LaunchTime: new Date(clock).toISOString(), ImageId: input.ImageId, InstanceType: input.InstanceType, SubnetId: input.NetworkInterfaces[0].SubnetId,
-          IamInstanceProfile: input.IamInstanceProfile, HibernationOptions: { Configured: true }, State: { Name: "running" },
+          IamInstanceProfile: input.IamInstanceProfile, HibernationOptions: input.HibernationOptions, State: { Name: "running" }, RootDeviceName: input.BlockDeviceMappings[0].DeviceName,
           Tags: input.TagSpecifications[0].Tags,
           BlockDeviceMappings: [{ DeviceName: input.BlockDeviceMappings[0].DeviceName, Ebs: { VolumeId: `root-${InstanceId}` } }],
         });
@@ -199,10 +219,7 @@ export function keyedWorld(options: { pageSize?: number; fault?: (command: strin
     if (name === "DescribeInstancesCommand") {
       const found = input.InstanceIds
         ? input.InstanceIds.map((id: string) => instances.get(id))
-        : [...instances.values()].filter((instance) => input.Filters.every(({ Name, Values }: any) =>
-            Name === "instance-state-name" ? Values.includes(instance.State.Name)
-              : Name === "tag-key" ? instance.Tags.some((tag: Tag) => Values.includes(tag.Key))
-              : instance.Tags.some((tag: Tag) => `tag:${tag.Key}` === Name && Values.includes(tag.Value))));
+        : [...instances.values()].filter((instance) => matches(instance, input.Filters ?? []));
       return { Reservations: [{ Instances: found }] };
     }
     if (name === "CreateTagsCommand" || name === "DeleteTagsCommand") {
@@ -217,6 +234,7 @@ export function keyedWorld(options: { pageSize?: number; fault?: (command: strin
   };
   const dependencies = {
     ec2: { send: async (command: any) => {
+      calls.push(command.constructor.name);
       const fault = options.fault?.(command.constructor.name, command.input);
       if (fault) throw providerError(fault);
       return structuredClone(answer(command.constructor.name, command.input));
@@ -227,7 +245,7 @@ export function keyedWorld(options: { pageSize?: number; fault?: (command: strin
     sleep: async (milliseconds: number) => { clock += milliseconds; },
     fetchContent: async () => runner,
   } as any;
-  const context = (allocationState: any, actIdentity: string, launchingRun = "run-1", key = "machine-1") => {
+  const context = (allocationState: any, actIdentity: string, launchingRun = "run-1", key = "machine-1", composition: Record<string, unknown> = {}) => {
     const base = launchContext({ cognitionFacet: null, machineSession: null });
     return {
       ...base,
@@ -240,7 +258,10 @@ export function keyedWorld(options: { pageSize?: number; fault?: (command: strin
         client: { endpoint: { mode: "aws-standard" }, s3AddressingStyle: "virtual-hosted", connectionTimeoutMilliseconds: 1000, requestTimeoutMilliseconds: 1000, maximumAttempts: 1 },
         statusCarriage: { ...base.configuration.statusCarriage, retention: "retain" },
         attachedVolume: keyedVolume,
+        ...(composition.configuration as object ?? {}),
       },
+      provisionStanding: composition.provisionStanding ?? null,
+      imageDesignation: composition.imageDesignation ?? null,
       allocationState,
       runState: null,
       runners: { ...base.runners, linuxAmd64: { path: "/runners/amd64", sha256: sha256(Buffer.from(runner)) } },
@@ -262,8 +283,23 @@ export function keyedWorld(options: { pageSize?: number; fault?: (command: strin
     }
     throw new Error("launch never settled");
   };
-  return { volumes, instances, objects: store.objects, dependencies, addVolume, context, launchOnce, conduct };
+  return { volumes, instances, images, calls, storeCalls: store.calls, objects: store.objects, dependencies, addVolume, context, launchOnce, conduct };
 }
+
+export const designation = (imageIdentity: string, witness: Record<string, unknown> = {}) => ({
+  placement: "aws-ec2",
+  compositionIdentity: "c".repeat(64),
+  imageIdentity,
+  witness: {
+    version: 1, region: "test-region-1", ownerId: "owner-test-invalid", architecture: "x86_64",
+    rootDeviceName: "/dev/sda1", rootGiB: 40, snapshotIds: ["snap-1"], ...witness,
+  },
+});
+export const preparedImage = (ImageId: string, fields: Record<string, unknown> = {}) => ({
+  ImageId, Name: ImageId, State: "available", Architecture: "x86_64", OwnerId: "owner-test-invalid", RootDeviceName: "/dev/sda1",
+  CreationDate: "2026-12-20T00:00:00.000Z", Tags: [], BlockDeviceMappings: [{ DeviceName: "/dev/sda1", Ebs: { SnapshotId: "snap-1", VolumeSize: 40 } }],
+  ...fields,
+});
 
 export const allocationWith = (existingVolume: unknown, attachedVolume = true) => {
   const { allocationState } = launchContext({ cognitionFacet: null, machineSession: null });

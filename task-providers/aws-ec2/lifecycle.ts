@@ -99,8 +99,7 @@ export async function readScopedInstance(
     instance.State?.Name === "terminated" || instance.State?.Name === "shutting-down";
   const allocationMatches =
     !allocation ||
-    (instance.ImageId === allocation.image.id &&
-      instance.InstanceType === allocation.instanceType.name &&
+    (instance.InstanceType === allocation.instanceType.name &&
       instance.SubnetId === allocation.network.subnetId &&
       instance.IamInstanceProfile?.Arn === allocation.instanceProfileArn);
   const exact =

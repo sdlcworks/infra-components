@@ -17,29 +17,34 @@ import {
   putAwsObjectImmutable,
   selectRunner,
   sha256,
-  stagePreparedAwsDelivery,
+  runCarriageState,
+  stageRunContent,
+  stageRunDelivery,
   stateAssociation,
   type AwsRunCarriageState,
 } from "./aws-common";
 import { ordinaryEc2Input, packageEc2Program, putWorkingMaterials } from "./delivery";
 import { machineClassConfiguration } from "./machine-class";
 import { awsCloudInitProgram, awsGuestCarriageProgram } from "./guest";
+import { electImage, type BootImage } from "./image-election";
 import type { AwsEc2Dependencies } from "./index";
 import { advanceKeyedVolume } from "./keyed-volumes";
+import { accountedPath, readDecision, recordDecision } from "./launch-decision";
 import { TRANSITION_WAIT_MILLISECONDS } from "./lifecycle";
 import { machineInput } from "./machine-input";
 import type { AwsEc2AllocationState, AwsEc2Configuration, AwsEc2Credentials, AwsEc2RunState } from "./schemas";
 
 type Context = TaskRealizationContext<AwsEc2Configuration, AwsEc2Credentials, AwsEc2AllocationState, AwsEc2RunState>;
+export const SETTLE_POLL_MILLISECONDS = 1000;
 const protectedTagKeys = ["sdlc:run-digest", "sdlc:configuration-digest", "sdlc:archive-sha256", "sdlc:tree-sha256", "sdlc:client-token"];
 
-export function buildRunInstancesInput(context: Context, carriage: Pick<AwsRunCarriageState, "runPrefix" | "archiveSha256" | "treeSha256">): RunInstancesCommandInput {
+export function buildRunInstancesInput(context: Context, carriage: Pick<AwsRunCarriageState, "runPrefix" | "archiveSha256" | "treeSha256">, image: BootImage): RunInstancesCommandInput {
   const allocation = context.allocationState!;
   const clientToken = sha256(`sdlc-task-ec2-v1\0${context.runId}`);
   const tags = [sha256(context.runId), allocation.configurationDigest, carriage.archiveSha256, carriage.treeSha256, clientToken].map((Value, index) => ({ Key: protectedTagKeys[index], Value }));
   return machineInput(
     context.configuration,
-    { id: context.configuration.machine.imageId, rootDeviceName: allocation.image.rootDeviceName },
+    image,
     { clientToken, userData: awsCloudInitProgram(context.configuration, carriage.runPrefix, carriage.archiveSha256), tags, volumeTags: tags },
   );
 }
@@ -71,25 +76,23 @@ export function createLaunch(dependencies: AwsEc2Dependencies) {
         }
       }
       const runner = selectRunner(context.configuration.machine.architecture, context.runners);
-      let carriage = context.runState?.carriage;
-      if (!carriage) {
-        const { archive, archiveSha256, treeSha256 } = packageEc2Program(
-          context.definition.program, context.configuration.statusCarriage.maximumObjectBytes,
-        );
-        carriage = await stagePreparedAwsDelivery({
-          s3: dependencies.s3,
-          carriage: context.configuration.statusCarriage,
-          runId: context.runId,
-          configuration: context.configuration,
-          content: { archiveSha256, treeSha256, entry: context.definition.entry.flakeSelector },
-          archive,
-          inputDocument: ordinaryEc2Input(context.inputDocument, context.definition.meta.confidentialInputPaths),
-          maximumOutputBytes: context.runners.maximumOutputBytes,
-          runner,
-          guestProgram: awsGuestCarriageProgram(context.configuration),
-          fetchContent: dependencies.fetchContent,
-        });
-      }
+      const program = packageEc2Program(context.definition.program, context.configuration.statusCarriage.maximumObjectBytes);
+      const delivery = {
+        carriage: context.configuration.statusCarriage,
+        runId: context.runId,
+        configuration: context.configuration,
+        content: { archiveSha256: program.archiveSha256, treeSha256: program.treeSha256, entry: context.definition.entry.flakeSelector },
+        inputDocument: ordinaryEc2Input(context.inputDocument, context.definition.meta.confidentialInputPaths),
+        maximumOutputBytes: context.runners.maximumOutputBytes,
+        runnerSha256: runner.sha256,
+      };
+      const staged = context.runState !== null;
+      const carriage = context.runState?.carriage ?? runCarriageState(delivery);
+      const location = { bucket: carriage.bucket, runPrefix: carriage.runPrefix, maximumObjectBytes: context.configuration.statusCarriage.maximumObjectBytes };
+      await Promise.all([
+        ...(staged ? [] : [stageRunDelivery({ ...delivery, s3: dependencies.s3, guestProgram: awsGuestCarriageProgram(context.configuration) })]),
+        putWorkingMaterials(dependencies.s3, location, stateAssociation(carriage), context),
+      ]);
       const classedContext = { ...context, configuration: classed.configuration };
       const settle = async (
         claimed: { instanceId: string; clientToken: string; rootVolumeId: string },
@@ -125,18 +128,27 @@ export function createLaunch(dependencies: AwsEc2Dependencies) {
         if (attachedVolumeId && !instance?.BlockDeviceMappings?.some((mapping: any) => mapping.Ebs?.VolumeId === attachedVolumeId))
           return { ...base, outcome: taskProviderRefusal("ec2-attached-volume-association-conflict", awsNativeJSON(described)) };
         const association = stateAssociation(carriage);
-        await putAwsObjectImmutable(dependencies.s3, { bucket: carriage.bucket, runPrefix: carriage.runPrefix, maximumObjectBytes: context.configuration.statusCarriage.maximumObjectBytes }, "launch-ready.json", new TextEncoder().encode(canonical({ instanceId, rootVolumeId: claimed.rootVolumeId, attachedVolumeId })), association);
+        await putAwsObjectImmutable(dependencies.s3, location, "launch-ready.json", new TextEncoder().encode(canonical({ instanceId, rootVolumeId: claimed.rootVolumeId, attachedVolumeId })), association);
         const state = String(instance?.State?.Name ?? "pending") as AwsEc2RunState["lastProviderState"];
         const runState: AwsEc2RunState = { version: 1, configurationDigest: context.allocationState!.configurationDigest, clientToken: claimed.clientToken, instanceId, rootVolumeId: claimed.rootVolumeId, attachedVolumeId, attachedVolumeOwnership: ownership, carriage, launchAssociationDigest: sha256(canonical({ instanceId, rootVolumeId: claimed.rootVolumeId, attachedVolumeId, clientToken: claimed.clientToken })), lastProviderState: state, pauseWitnessedAt: null, commandSequence: 0, supervisorCommandSequence: 0 };
-        return { ...base, runState, providerTestimony: { kind: "witnessed", standing: state === "running" ? "live" : "pending", observedAt: dependencies.now().toISOString(), native: awsNativeJSON(described) }, outcome: { kind: "witnessed" } };
+        return { ...base, runState, ...(path === undefined ? {} : { provisionPath: path }), providerTestimony: { kind: "witnessed", standing: state === "running" ? "live" : "pending", observedAt: dependencies.now().toISOString(), native: awsNativeJSON(described) }, outcome: { kind: "witnessed" } };
       };
-      await putWorkingMaterials(
-        dependencies.s3,
-        { bucket: carriage.bucket, runPrefix: carriage.runPrefix, maximumObjectBytes: context.configuration.statusCarriage.maximumObjectBytes },
-        stateAssociation(carriage),
-        context,
-      );
-      const input = buildRunInstancesInput(classedContext, carriage);
+      let decision = await readDecision(dependencies, location);
+      if (decision === null) {
+        const { image, election } = await electImage(dependencies, classed.configuration, context.allocationState, context.imageDesignation);
+        decision = await recordDecision(dependencies, location, {
+          version: 1,
+          path: { path: "fresh", reason: "no-provision-declared", imageElection: election },
+          machine: { kind: "own", imageId: image.id, rootDeviceName: image.rootDeviceName },
+        });
+      }
+      if (decision.machine.kind === "waiting")
+        return { ...base, outcome: taskProviderRefusal("ec2-claimed-machine-gone", { instanceId: decision.machine.instanceId }) };
+      const path = accountedPath(decision, context);
+      const image = { id: decision.machine.imageId, rootDeviceName: decision.machine.rootDeviceName };
+      if (!staged)
+        await stageRunContent({ s3: dependencies.s3, state: carriage, maximumObjectBytes: location.maximumObjectBytes, archive: program.archive, runner, fetchContent: dependencies.fetchContent });
+      const input = buildRunInstancesInput(classedContext, carriage, image);
       let output: any;
       try {
         output = await dependencies.ec2.send(new RunInstancesCommand(input));
@@ -161,12 +173,12 @@ export function createLaunch(dependencies: AwsEc2Dependencies) {
       let rootVolumeId: string | undefined;
       const settleDeadline = dependencies.now().getTime() + TRANSITION_WAIT_MILLISECONDS;
       for (let attempt = 0; !rootVolumeId && (attempt === 0 || dependencies.now().getTime() < settleDeadline); attempt += 1) {
-        if (attempt > 0) await dependencies.sleep(Math.min(context.configuration.lifecycle.providerPollMilliseconds, Math.max(0, settleDeadline - dependencies.now().getTime())));
+        if (attempt > 0) await dependencies.sleep(Math.min(SETTLE_POLL_MILLISECONDS, Math.max(0, settleDeadline - dependencies.now().getTime())));
         const described = await dependencies.ec2.send(new DescribeInstancesCommand({ InstanceIds: [instanceId] }));
         const instance = described.Reservations?.[0]?.Instances?.[0];
         if (!exactInstance(instance, input, context.allocationState))
           return { ...base, providerTestimony: { kind: "witnessed", standing: "conflict", observedAt: dependencies.now().toISOString(), native: awsNativeJSON(described) }, outcome: taskProviderRefusal("ec2-launch-identity-conflict", null) };
-        rootVolumeId = instance.BlockDeviceMappings?.find((mapping: any) => mapping.DeviceName === context.allocationState!.image.rootDeviceName)?.Ebs?.VolumeId;
+        rootVolumeId = instance.BlockDeviceMappings?.find((mapping: any) => mapping.DeviceName === image.rootDeviceName)?.Ebs?.VolumeId;
       }
       if (!rootVolumeId) return { ...base, outcome: taskProviderLostAnswer("DescribeInstances", null) };
       return await settle({ instanceId, clientToken: input.ClientToken!, rootVolumeId });

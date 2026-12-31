@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { loadLaunch, loadMachineClass, loadProvision } from "./load-aws-ec2";
+import { bucket } from "./world";
 
 const { createLaunch } = await loadLaunch();
 const { createProvisionAllocations } = await loadProvision();
@@ -111,7 +112,7 @@ async function launchRequest(computeConstraints: Record<string, unknown>, inputD
       throw new Error("unexpected ec2 " + command.constructor.name);
     },
   };
-  const dependencies = { ec2, iam: { send: async () => ({}) }, s3: { send: async () => ({}) }, now: () => new Date(), sleep: async () => {} } as any;
+  const dependencies = { ec2, iam: { send: async () => ({}) }, s3: bucket().s3, now: () => new Date(), sleep: async () => {} } as any;
   await createLaunch(dependencies)(context(computeConstraints, inputDocument));
   expect(requests.length).toBeGreaterThan(0);
   return requests[0];

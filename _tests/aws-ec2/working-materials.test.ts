@@ -293,7 +293,7 @@ test("launch loses the answer when the root volume never maps within its time bo
 test("a slow provider poll cadence never stretches the root volume wait past its time bound", async () => {
   const { account, slept } = await launchSettling(Number.POSITIVE_INFINITY, 45_000);
   assert.equal(account.outcome.kind, "lost-answer");
-  assert.deepEqual(slept, [30_000]);
+  assert.deepEqual(slept, Array(30).fill(1000));
 });
 
 test("launch waits for its own volume that is still being created", async () => {

@@ -11,7 +11,6 @@ import {
   type EnvironmentStatusReport,
   type JSONValue,
   type RunnerArtifactCatalogue,
-  type TaskDefinitionRuntime,
   type TaskProviderLostAnswer,
   type TaskProviderRefusal,
 } from "@sdlcworks/components/task";
@@ -287,6 +286,34 @@ export async function putAwsObjectImmutable(
   }
 }
 
+const CONDITIONAL_WRITE_ATTEMPTS = 3;
+
+export async function createAwsObject(
+  s3: S3Sender,
+  location: Pick<AwsObjectLocation, "bucket" | "runPrefix">,
+  relativeKey: string,
+  bytes: Uint8Array,
+): Promise<"created" | "exists"> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      await s3.send(
+        new PutObjectCommand({
+          Bucket: location.bucket,
+          Key: `${location.runPrefix}/${relativeKey}`,
+          Body: bytes,
+          IfNoneMatch: "*",
+        }),
+      );
+      return "created";
+    } catch (error) {
+      const code = (error as AwsError).name ?? (error as AwsError).code;
+      if (code === "PreconditionFailed") return "exists";
+      if (code !== "ConditionalRequestConflict" || attempt === CONDITIONAL_WRITE_ATTEMPTS)
+        throw classifyAwsError("PutObject", "mutation", error);
+    }
+  }
+}
+
 export async function getAwsObjectOptional(
   s3: S3Sender,
   location: AwsObjectLocation,
@@ -341,13 +368,13 @@ export function awsDeliverySha256(delivery: Uint8Array): string {
 
 export function awsDeliveryDocument(
   runId: string,
-  content: { archiveSha256: string; treeSha256: string } & ({ uri: string } | { entry: string }),
+  content: { archiveSha256: string; treeSha256: string; entry: string },
   inputDocument: JSONValue,
   runnerSha256: string,
   bucket: string,
   runPrefix: string,
   association: AwsObjectAssociation,
-  maximumOutputBytes?: number,
+  maximumOutputBytes: number,
 ): Uint8Array {
   return encoder.encode(
     canonical({
@@ -356,88 +383,96 @@ export function awsDeliveryDocument(
       content,
       inputDocument,
       runnerSha256,
-      ...(maximumOutputBytes === undefined ? {} : { maximumOutputBytes }),
+      maximumOutputBytes,
       carriage: { bucket, runPrefix, association },
     }),
   );
 }
 
-type AwsDeliveryStaging = {
-  s3: S3Sender;
+type AwsRunDelivery = {
   carriage: AwsStatusCarriage;
   runId: string;
   configuration: unknown;
+  content: { archiveSha256: string; treeSha256: string; entry: string };
   inputDocument: JSONValue;
-  runner: { path: string; sha256: string };
-  guestProgram: Uint8Array;
-  fetchContent: (uri: string) => Promise<Uint8Array>;
+  runnerSha256: string;
+  maximumOutputBytes: number;
 };
 
-export async function stageAwsDelivery(args: AwsDeliveryStaging & {
-  definition: TaskDefinitionRuntime | { content: { uri: string; archiveSha256: string; treeSha256: string } };
-}): Promise<AwsRunCarriageState> {
-  if (!("content" in args.definition))
-    throw taskProviderRefusal("task-archive-required", null);
-  const content = args.definition.content;
-  return stagePreparedAwsDelivery({ ...args, content, archive: await args.fetchContent(content.uri) });
-}
-
-export async function stagePreparedAwsDelivery(args: AwsDeliveryStaging & {
-  content: Parameters<typeof awsDeliveryDocument>[1];
-  archive: Uint8Array;
-  maximumOutputBytes?: number;
-}): Promise<AwsRunCarriageState> {
+function composeRunDelivery(args: AwsRunDelivery): { state: AwsRunCarriageState; delivery: Uint8Array } {
   const carriage = AwsStatusCarriageSchema.parse(args.carriage);
-  const { archive, content } = args;
-  if (archive.byteLength > carriage.maximumObjectBytes)
-    throw taskProviderRefusal("aws-object-too-large", null);
-  if (sha256(archive) !== content.archiveSha256)
-    throw taskProviderRefusal("task-archive-digest-mismatch", null);
-  const runner = await args.fetchContent(args.runner.path);
-  if (runner.byteLength > carriage.maximumObjectBytes)
-    throw taskProviderRefusal("aws-object-too-large", null);
-  if (sha256(runner) !== args.runner.sha256)
-    throw taskProviderRefusal("task-runner-digest-mismatch", null);
+  const { archiveSha256, treeSha256 } = args.content;
   const configurationDigest = sha256(canonical(args.configuration));
   const runDigest = sha256(args.runId);
   const runPrefix = awsRunPrefix(carriage, configurationDigest, runDigest);
-  const association: AwsObjectAssociation = {
-    runDigest,
-    configurationDigest,
-    archiveSha256: content.archiveSha256,
-    treeSha256: content.treeSha256,
-    runnerSha256: args.runner.sha256,
-  };
   const delivery = awsDeliveryDocument(
     args.runId,
-    content,
+    args.content,
     args.inputDocument,
-    args.runner.sha256,
+    args.runnerSha256,
     carriage.bucket,
     runPrefix,
-    association,
+    { runDigest, configurationDigest, archiveSha256, treeSha256, runnerSha256: args.runnerSha256 },
     args.maximumOutputBytes,
   );
-  const location = {
-    bucket: carriage.bucket,
-    runPrefix,
-    maximumObjectBytes: carriage.maximumObjectBytes,
-  };
-  await putAwsObjectImmutable(args.s3, location, "task/archive", archive, association);
-  await putAwsObjectImmutable(args.s3, location, "runner/task-runner", runner, association);
-  await putAwsObjectImmutable(args.s3, location, "delivery.json", delivery, association);
-  await putAwsObjectImmutable(args.s3, location, "guest/carriage.mjs", args.guestProgram, association);
   return {
-    version: 1,
-    bucket: carriage.bucket,
-    runPrefix,
-    archiveSha256: content.archiveSha256,
-    treeSha256: content.treeSha256,
-    runnerSha256: args.runner.sha256,
-    deliverySha256: awsDeliverySha256(delivery),
-    lastEnvironmentSequence: 0,
-    lastCommandSequence: 0,
+    delivery,
+    state: {
+      version: 1,
+      bucket: carriage.bucket,
+      runPrefix,
+      archiveSha256,
+      treeSha256,
+      runnerSha256: args.runnerSha256,
+      deliverySha256: awsDeliverySha256(delivery),
+      lastEnvironmentSequence: 0,
+      lastCommandSequence: 0,
+    },
   };
+}
+
+export const runCarriageState = (args: AwsRunDelivery): AwsRunCarriageState => composeRunDelivery(args).state;
+
+export async function stageRunDelivery(
+  args: AwsRunDelivery & { s3: S3Sender; guestProgram: Uint8Array },
+): Promise<AwsRunCarriageState> {
+  const { state, delivery } = composeRunDelivery(args);
+  const location = { ...state, maximumObjectBytes: args.carriage.maximumObjectBytes };
+  const association = stateAssociation(state);
+  await Promise.all([
+    putAwsObjectImmutable(args.s3, location, "delivery.json", delivery, association),
+    putAwsObjectImmutable(args.s3, location, "guest/carriage.mjs", args.guestProgram, association),
+  ]);
+  return state;
+}
+
+export async function verifiedRunner(
+  runner: { path: string; sha256: string },
+  fetchContent: (uri: string) => Promise<Uint8Array>,
+): Promise<Uint8Array> {
+  const bytes = await fetchContent(runner.path);
+  if (sha256(bytes) !== runner.sha256)
+    throw taskProviderRefusal("task-runner-digest-mismatch", null);
+  return bytes;
+}
+
+export async function stageRunContent(args: {
+  s3: S3Sender;
+  state: AwsRunCarriageState;
+  maximumObjectBytes: number;
+  archive: Uint8Array;
+  runner: { path: string; sha256: string };
+  fetchContent: (uri: string) => Promise<Uint8Array>;
+}): Promise<void> {
+  if (sha256(args.archive) !== args.state.archiveSha256)
+    throw taskProviderRefusal("task-archive-digest-mismatch", null);
+  const runner = await verifiedRunner(args.runner, args.fetchContent);
+  const location = { ...args.state, maximumObjectBytes: args.maximumObjectBytes };
+  const association = stateAssociation(args.state);
+  await Promise.all([
+    putAwsObjectImmutable(args.s3, location, "task/archive", args.archive, association),
+    putAwsObjectImmutable(args.s3, location, "runner/task-runner", runner, association),
+  ]);
 }
 
 const emptyEnvironmentStatus: EnvironmentStatusReport = {
